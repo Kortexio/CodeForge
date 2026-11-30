@@ -111,7 +111,7 @@ export function getChatViewHtml(assets: ChatViewAssets): string {
     align-self: stretch; background: transparent; border: 0;
     padding: 4px 2px 8px; max-width: 100%;
   }
-  .msg.pending { opacity: 0.85; }
+  .msg.pending { opacity: 1; }
   .role {
     font-size: 0.72em; color: var(--vscode-descriptionForeground);
     margin-bottom: 4px; letter-spacing: 0.02em;
@@ -202,14 +202,20 @@ export function getChatViewHtml(assets: ChatViewAssets): string {
     border-left: 2px solid color-mix(in srgb, var(--vscode-foreground) 20%, transparent);
     color: var(--vscode-descriptionForeground); font-size: 0.9em;
   }
-  /* Cursor-style: one muted line under the user message while the agent works. */
+  /* Cursor-style: muted Now line when no tool is running. */
   .thinking-live {
-    margin: 2px 0 10px;
+    margin: 2px 0 8px;
     padding: 0;
     color: var(--vscode-descriptionForeground);
     font-size: 0.92em;
     line-height: 1.4;
-    opacity: 0.85;
+    opacity: 0.9;
+  }
+  .thinking-live .spin-arc {
+    display: inline-block; width: 0.75em; height: 0.75em; margin-right: 6px;
+    border: 1.5px solid var(--vscode-descriptionForeground);
+    border-right-color: transparent; border-radius: 50%;
+    vertical-align: -0.05em; animation: spin 0.8s linear infinite;
   }
   .continue-row { margin: 8px 0 4px; }
   .continue-btn {
@@ -248,13 +254,22 @@ export function getChatViewHtml(assets: ChatViewAssets): string {
   .turn-tools { display: flex; flex-direction: column; gap: 1px; margin: 2px 0 8px; align-self: stretch; }
   .step-row {
     font-size: 0.8em; color: var(--vscode-descriptionForeground);
-    padding: 2px 2px; line-height: 1.4;
+    padding: 2px 2px; line-height: 1.45;
   }
-  .step-row summary {
-    list-style: none; cursor: pointer; display: flex; align-items: baseline; gap: 6px;
+  .step-row summary, .step-row > .step-line {
+    list-style: none; cursor: default; display: flex; align-items: baseline; gap: 6px;
   }
+  .step-row summary { cursor: pointer; }
   .step-row summary::-webkit-details-marker { display: none; }
-  .step-row .chev { opacity: 0.55; flex-shrink: 0; width: 0.9em; text-align: center; }
+  .step-row .chev {
+    opacity: 0.55; flex-shrink: 0; width: 0.9em; text-align: center;
+    display: inline-flex; align-items: center; justify-content: center;
+  }
+  .step-row .verb { color: var(--vscode-descriptionForeground); }
+  .step-row .step-target {
+    color: var(--vscode-textLink-foreground); cursor: pointer; text-decoration: none;
+  }
+  .step-row .step-target:hover { text-decoration: underline; }
   .step-row .body {
     margin: 2px 0 4px 1.4em; white-space: pre-wrap; max-height: 120px; overflow: auto;
     font-size: 0.95em; opacity: 0.9;
@@ -262,7 +277,13 @@ export function getChatViewHtml(assets: ChatViewAssets): string {
   .step-row.failed { color: var(--vscode-errorForeground, #f48771); }
   .step-row.failed .chev { color: var(--vscode-testing-iconFailed, #f14c4c); }
   .step-row.running { color: var(--vscode-foreground); }
-  .step-row.running .chev { color: var(--vscode-charts-blue, #3794ff); }
+  .step-row.running .chev {
+    opacity: 1; width: 0.75em; height: 0.75em; border-radius: 50%;
+    border: 1.5px solid var(--vscode-charts-blue, #3794ff);
+    border-right-color: transparent; animation: spin 0.8s linear infinite;
+    color: transparent; font-size: 0;
+  }
+  .step-row.running .verb { color: var(--vscode-foreground); }
 
   .canvas-panel {
     display: none; flex: 1; flex-direction: column; min-height: 0;
@@ -414,7 +435,11 @@ export function getChatViewHtml(assets: ChatViewAssets): string {
     display: grid; place-items: center; padding: 0;
   }
   .send { background: var(--vscode-button-background); color: var(--vscode-button-foreground); }
-  .stop { background: var(--vscode-inputValidation-errorBackground, #5a1d1d); color: var(--vscode-errorForeground, #f48771); }
+  .stop {
+    background: var(--vscode-button-secondaryBackground, var(--vscode-input-background));
+    color: var(--vscode-foreground);
+    border: 1px solid var(--vscode-panel-border);
+  }
   .send:disabled { opacity: 0.5; cursor: default; }
   .queue-panel {
     display: none; flex-direction: column; gap: 6px;
@@ -1125,12 +1150,60 @@ export function getChatViewHtml(assets: ChatViewAssets): string {
     return label;
   }
 
-  function groupTurnItems(items) {
+  function isProtocolNoiseLabel(label) {
+    var t = String(label || '').trim();
+    if (!t) return true;
+    if (/^(hook|Lesson|LLM |Repaired|Retry|Nuked|Switched|Parsed|Truncated|Build-fix|Prior context|Turn summary|Stopped)/i.test(t)) return true;
+    if (/^contextBudget\\b/i.test(t)) return true;
+    if (/\\bindexed\\b/i.test(t)) return true;
+    return false;
+  }
+
+  function splitVerbTarget(t) {
+    var label = prettyToolLabel(t);
+    var target = String(t.target || '').trim();
+    var openPath = String(t.path || '').trim();
+    if (target) {
+      var idx = label.lastIndexOf(target);
+      var verb = idx > 0 ? label.slice(0, idx).trim() : label;
+      if (!verb) verb = label;
+      return { verb: verb, target: target, path: openPath || '' };
+    }
+    var m = label.match(/^(Reading|Listing|Writing|Editing|Deleting|Renaming|Inspecting|Grepping|Searching|Running)\\s+(.+)$/i);
+    if (m) return { verb: m[1], target: m[2], path: openPath || '' };
+    return { verb: label, target: '', path: openPath || '' };
+  }
+
+  function rowFromItem(t, st) {
+    var parts = splitVerbTarget(t);
+    return {
+      kind: t.kind === 'tool' ? 'tool' : 'activity',
+      id: t.toolCallId || t.id || '',
+      label: prettyToolLabel(t),
+      verb: parts.verb,
+      target: parts.target,
+      path: parts.path,
+      detail: cleanDetail(t.detail),
+      open: st === 'running',
+      status: st,
+      failed: st === 'failed',
+    };
+  }
+
+  function groupTurnItems(items, opts) {
+    var collapse = !!(opts && opts.collapse);
     var rows = [];
     var exploreBuf = [];
     var shellOkBuf = [];
     function flushExplore() {
       if (!exploreBuf.length) return;
+      if (!collapse || exploreBuf.length === 1) {
+        exploreBuf.forEach(function (t) {
+          rows.push(rowFromItem(t, 'ok'));
+        });
+        exploreBuf = [];
+        return;
+      }
       var files = 0, searches = 0;
       exploreBuf.forEach(function (t) {
         if (t.tool === 'search' || t.tool === 'retrieve') searches++;
@@ -1141,45 +1214,55 @@ export function getChatViewHtml(assets: ChatViewAssets): string {
       if (searches) parts.push(searches + ' search' + (searches === 1 ? '' : 'es'));
       rows.push({
         kind: 'explore',
+        id: '',
         label: 'Explored ' + parts.join(', '),
+        verb: 'Explored ' + parts.join(', '),
+        target: '',
+        path: '',
         detail: exploreBuf.map(function (t) { return prettyToolLabel(t); }).join('\\n'),
         open: false,
         status: 'ok',
+        failed: false,
       });
       exploreBuf = [];
     }
     function flushShellOk() {
       if (!shellOkBuf.length) return;
-      if (shellOkBuf.length === 1) {
-        rows.push({
-          kind: 'tool',
-          label: prettyToolLabel(shellOkBuf[0]),
-          detail: cleanDetail(shellOkBuf[0].detail),
-          open: false,
-          status: 'ok',
+      if (!collapse || shellOkBuf.length === 1) {
+        shellOkBuf.forEach(function (t) {
+          rows.push(rowFromItem(t, 'ok'));
         });
-      } else {
-        rows.push({
-          kind: 'explore',
-          label: 'Ran ' + shellOkBuf.length + ' commands',
-          detail: shellOkBuf.map(function (t) { return prettyToolLabel(t); }).join('\\n'),
-          open: false,
-          status: 'ok',
-        });
+        shellOkBuf = [];
+        return;
       }
+      rows.push({
+        kind: 'explore',
+        id: '',
+        label: 'Ran ' + shellOkBuf.length + ' commands',
+        verb: 'Ran ' + shellOkBuf.length + ' commands',
+        target: '',
+        path: '',
+        detail: shellOkBuf.map(function (t) { return prettyToolLabel(t); }).join('\\n'),
+        open: false,
+        status: 'ok',
+        failed: false,
+      });
       shellOkBuf = [];
     }
     items.forEach(function (t) {
-      if (t.kind === 'thought' || t.kind === 'context' || t.kind === 'thinking' || t.kind === 'compact') {
+      if (t.kind === 'thought' || t.kind === 'protocol') return;
+      if (t.kind === 'context' || t.kind === 'thinking' || t.kind === 'compact') {
+        var pst = t.toolStatus || 'ok';
+        rows.push(rowFromItem(t, pst));
         return;
       }
       var st = t.toolStatus || (t.success === false ? 'failed' : t.success ? 'ok' : 'running');
-      if (t.kind === 'tool' && st === 'ok' && (t.tool === 'read' || t.tool === 'list' || t.tool === 'search' || t.tool === 'retrieve' || t.tool === 'outline')) {
+      if (collapse && t.kind === 'tool' && st === 'ok' && (t.tool === 'read' || t.tool === 'list' || t.tool === 'search' || t.tool === 'retrieve' || t.tool === 'outline')) {
         flushShellOk();
         exploreBuf.push(t);
         return;
       }
-      if (t.kind === 'tool' && st === 'ok' && (t.tool === 'shell' || t.tool === 'dotnet')) {
+      if (collapse && t.kind === 'tool' && st === 'ok' && (t.tool === 'shell' || t.tool === 'dotnet')) {
         flushExplore();
         shellOkBuf.push(t);
         return;
@@ -1187,24 +1270,12 @@ export function getChatViewHtml(assets: ChatViewAssets): string {
       flushExplore();
       flushShellOk();
       if (t.kind === 'tool') {
-        rows.push({
-          kind: 'tool',
-          label: prettyToolLabel(t),
-          detail: cleanDetail(t.detail),
-          open: st === 'running',
-          status: st,
-          failed: st === 'failed',
-        });
+        rows.push(rowFromItem(t, st));
         return;
       }
       if (t.kind === 'checkpoint') {
-        if (/^(hook|Lesson|Oracle|LLM |Repaired|Retry|Nuked|Switched|Parsed|Truncated|Build-fix|context |Phase:|Prior context|Turn summary|Stopped)/i.test(String(t.label || '')) ||
-            /\\bindexed\\b/i.test(String(t.label || '')) ||
-            /^contextBudget\\b/i.test(String(t.label || '')) ||
-            /^Thinking/i.test(String(t.label || ''))) {
-          return;
-        }
-        rows.push({ kind: 'activity', label: t.label, detail: cleanDetail(t.detail), open: false, status: 'ok' });
+        if (isProtocolNoiseLabel(t.label)) return;
+        rows.push(rowFromItem(t, 'ok'));
       }
     });
     flushExplore();
@@ -1212,21 +1283,32 @@ export function getChatViewHtml(assets: ChatViewAssets): string {
     return rows;
   }
 
-  function renderStepRows(items) {
-    var rows = groupTurnItems(items);
+  function renderStepLabelHtml(r) {
+    var mark = r.status === 'failed' ? '✕' : r.status === 'running' ? '' : '›';
+    var chev = '<span class="chev">' + mark + '</span>';
+    var verb = '<span class="verb">' + escapeHtml(r.verb || r.label || '') + '</span>';
+    if (r.target) {
+      var pathAttr = r.path ? ' data-path="' + escapeHtml(r.path) + '"' : '';
+      return chev + verb + ' <span class="step-target"' + pathAttr + '>' + escapeHtml(r.target) + '</span>';
+    }
+    return chev + verb;
+  }
+
+  function renderStepRows(items, opts) {
+    var rows = groupTurnItems(items, opts);
     if (!rows.length) return '';
     return '<div class="turn-tools">' + rows.map(function (r) {
       var cls = 'step-row' + (r.failed ? ' failed' : '') + (r.status === 'running' ? ' running' : '');
-      var mark = r.status === 'failed' ? '✕' : r.status === 'running' ? '●' : '›';
+      var idAttr = r.id ? ' data-step-id="' + escapeHtml(r.id) + '"' : '';
+      var labelHtml = renderStepLabelHtml(r);
       var detail = r.detail
         ? '<div class="body">' + escapeHtml(r.detail) + '</div>'
         : '';
       if (!r.detail && r.status !== 'running') {
-        return '<div class="' + cls + '"><span class="chev">' + mark + '</span><span>' +
-          escapeHtml(r.label) + '</span></div>';
+        return '<div class="' + cls + '"' + idAttr + '><div class="step-line">' + labelHtml + '</div></div>';
       }
-      return '<details class="' + cls + '"' + (r.open ? ' open' : '') + '>' +
-        '<summary><span class="chev">' + mark + '</span><span>' + escapeHtml(r.label) + '</span></summary>' +
+      return '<details class="' + cls + '"' + idAttr + (r.open ? ' open' : '') + '>' +
+        '<summary>' + labelHtml + '</summary>' +
         detail + '</details>';
     }).join('') + '</div>';
   }
@@ -1256,12 +1338,19 @@ export function getChatViewHtml(assets: ChatViewAssets): string {
     } catch (e) { return ''; }
   }
 
-  function renderThinking(reasoning, isPending, liveStatus, hasBody) {
-    // While pending: the live line is only a placeholder until real prose arrives.
+  function turnHasRunningTool(turnItems) {
+    return (turnItems || []).some(function (t) {
+      return t.toolStatus === 'running';
+    });
+  }
+
+  function renderThinking(reasoning, isPending, liveStatus, hasBody, hideLive) {
     if (isPending) {
-      if (hasBody) return '';
+      // Running tool row is the current-step indicator — do not duplicate it.
+      if (hideLive) return '';
       var status = String(liveStatus || 'Planning next moves').trim() || 'Planning next moves';
-      return '<div class="thinking-live" aria-live="polite">' + escapeHtml(status) + '</div>';
+      return '<div class="thinking-live" aria-live="polite"><span class="spin-arc"></span>' +
+        escapeHtml(status) + '</div>';
     }
     if (!reasoning) return '';
     return '<details class="thinking">' +
@@ -1308,8 +1397,9 @@ export function getChatViewHtml(assets: ChatViewAssets): string {
 
   function timelineSignature(items) {
     if (!items || !items.length) return '0';
-    var last = items[items.length - 1];
-    return items.length + ':' + String(last.id || '') + ':' + String(last.toolStatus || '') + ':' + String(last.label || '');
+    return items.map(function (t) {
+      return [t.id || '', t.toolStatus || '', t.label || '', t.target || ''].join('~');
+    }).join('|');
   }
 
   function messageSignature(m) {
@@ -1317,8 +1407,79 @@ export function getChatViewHtml(assets: ChatViewAssets): string {
       m.continueAvailable ? '1' : '0'].join('|');
   }
 
+  function ensureThinkingLive(node, bodyEl, status, hideLive) {
+    var live = node.querySelector('.thinking-live');
+    if (hideLive) {
+      if (live) live.remove();
+      return null;
+    }
+    var text = String(status || 'Planning next moves').trim() || 'Planning next moves';
+    if (!live) {
+      live = document.createElement('div');
+      live.className = 'thinking-live';
+      live.setAttribute('aria-live', 'polite');
+      live.innerHTML = '<span class="spin-arc"></span>';
+      var textNode = document.createTextNode(text);
+      live.appendChild(textNode);
+      if (bodyEl) node.insertBefore(live, bodyEl);
+      else node.appendChild(live);
+      return live;
+    }
+    var next = text;
+    var curText = Array.prototype.filter.call(live.childNodes, function (n) {
+      return n.nodeType === 3;
+    }).map(function (n) { return n.textContent; }).join('');
+    if (curText !== next) {
+      Array.prototype.slice.call(live.childNodes).forEach(function (n) {
+        if (n.nodeType === 3) live.removeChild(n);
+      });
+      if (!live.querySelector('.spin-arc')) {
+        var spin = document.createElement('span');
+        spin.className = 'spin-arc';
+        live.insertBefore(spin, live.firstChild);
+      }
+      live.appendChild(document.createTextNode(next));
+    }
+    return live;
+  }
+
+  function patchTurnTools(node, turnItems, collapse) {
+    var rows = groupTurnItems(turnItems, { collapse: collapse });
+    var wrap = node.querySelector('.turn-tools');
+    if (!rows.length) {
+      if (wrap) wrap.remove();
+      return;
+    }
+    if (!wrap) {
+      wrap = document.createElement('div');
+      wrap.className = 'turn-tools';
+      var live = node.querySelector('.thinking-live');
+      var bodyEl = node.querySelector('.msg-body');
+      if (live) node.insertBefore(wrap, live);
+      else if (bodyEl) node.insertBefore(wrap, bodyEl);
+      else node.insertBefore(wrap, node.firstChild);
+    }
+    var html = rows.map(function (r) {
+      var cls = 'step-row' + (r.failed ? ' failed' : '') + (r.status === 'running' ? ' running' : '');
+      var idAttr = r.id ? ' data-step-id="' + escapeHtml(r.id) + '"' : '';
+      var labelHtml = renderStepLabelHtml(r);
+      var detail = r.detail
+        ? '<div class="body">' + escapeHtml(r.detail) + '</div>'
+        : '';
+      if (!r.detail && r.status !== 'running') {
+        return '<div class="' + cls + '"' + idAttr + '><div class="step-line">' + labelHtml + '</div></div>';
+      }
+      return '<details class="' + cls + '"' + idAttr + (r.open ? ' open' : '') + '>' +
+        '<summary>' + labelHtml + '</summary>' + detail + '</details>';
+    }).join('');
+    if (wrap.innerHTML !== html) {
+      wrap.innerHTML = html;
+      bindStepTargetClicks(wrap);
+    }
+  }
+
   /** Cheap patch for the common case: only the last assistant bubble is growing. */
-  function patchLastMessage(messages) {
+  function patchLastMessage(messages, turnItems) {
     if (canvasOpen) return false;
     var last = messages[messages.length - 1];
     if (!last || last.role !== 'assistant' || last.status !== 'pending') return false;
@@ -1327,10 +1488,10 @@ export function getChatViewHtml(assets: ChatViewAssets): string {
     var split = splitThink(last.content);
     var body = split.content;
     var hasBody = !!String(body || '').trim();
-    var live = node.querySelector('.thinking-live');
+    var hideLive = turnHasRunningTool(turnItems);
     var bodyEl = node.querySelector('.msg-body');
+    patchTurnTools(node, turnItems || [], false);
     if (hasBody) {
-      if (live) live.remove();
       if (!bodyEl) {
         bodyEl = document.createElement('div');
         bodyEl.className = 'msg-body md streaming';
@@ -1338,17 +1499,8 @@ export function getChatViewHtml(assets: ChatViewAssets): string {
       }
       var next = renderMarkdown(normalizeAssistantContent(body));
       if (bodyEl.innerHTML !== next) bodyEl.innerHTML = next;
-    } else if (!live) {
-      var line = document.createElement('div');
-      line.className = 'thinking-live';
-      line.setAttribute('aria-live', 'polite');
-      line.textContent = String(last.liveStatus || 'Planning next moves').trim() || 'Planning next moves';
-      if (bodyEl) node.insertBefore(line, bodyEl);
-      else node.appendChild(line);
-    } else {
-      var status = String(last.liveStatus || 'Planning next moves').trim() || 'Planning next moves';
-      if (live.textContent !== status) live.textContent = status;
     }
+    ensureThinkingLive(node, node.querySelector('.msg-body'), last.liveStatus, hideLive);
     var nearBottom = messagesEl.scrollHeight - messagesEl.scrollTop - messagesEl.clientHeight < 120;
     if (nearBottom) messagesEl.scrollTop = messagesEl.scrollHeight;
     return true;
@@ -1362,24 +1514,26 @@ export function getChatViewHtml(assets: ChatViewAssets): string {
       renderedSignatures = [];
       return;
     }
+    var lastIdx = messages.length - 1;
+    var lastMsg = messages[lastIdx];
+    var lastTurnItems = lastMsg && lastMsg.role === 'assistant'
+      ? timeline.filter(function (t) { return t.turn === userTurnIndex(messages, lastIdx); })
+      : [];
     // Incremental: append-only history with a growing last bubble is by far the common case
     // during a turn. Full innerHTML here would rebuild every bubble on every token.
+    // Timeline changes for the pending turn are patched in place via patchTurnTools.
     if (renderedSignatures.length === messages.length &&
-        timelineSignature(timeline) === renderedTimelineSig &&
         messages.slice(0, -1).every(function (m, i) { return messageSignature(m) === renderedSignatures[i]; }) &&
-        patchLastMessage(messages)) {
+        lastMsg && lastMsg.role === 'assistant' && lastMsg.status === 'pending' &&
+        patchLastMessage(messages, lastTurnItems)) {
       renderedSignatures[renderedSignatures.length - 1] = messageSignature(messages[messages.length - 1]);
+      renderedTimelineSig = timelineSignature(timeline);
       return;
     }
     var roleLabel = mode === 'ask' ? 'Ask' : mode === 'plan' ? 'Plan' : 'Agent';
-    var lastTurn = -1;
-    messages.forEach(function (m, idx) {
-      if (m.role === 'user') lastTurn = userTurnIndex(messages, idx);
-    });
     var html = '';
     messages.forEach(function (m, idx) {
       if (m.role === 'user') {
-        var turn = userTurnIndex(messages, idx);
         var canRestore = !busy;
         html += '<div class="msg user" data-idx="' + idx + '">' +
           '<div class="bubble"><div class="msg-body">' + escapeHtml(m.content) + '</div></div>' +
@@ -1395,8 +1549,10 @@ export function getChatViewHtml(assets: ChatViewAssets): string {
       var isPending = m.status === 'pending';
       var time = formatTime(m.timestamp);
       var hasBody = !!String(body || '').trim();
+      var turnItems = timeline.filter(function (t) { return t.turn === userTurnIndex(messages, idx); });
+      var hideLive = isPending && turnHasRunningTool(turnItems);
       var turnRows = isPending || hasBody || reasoning
-        ? renderStepRows(timeline.filter(function (t) { return t.turn === userTurnIndex(messages, idx); }))
+        ? renderStepRows(turnItems, { collapse: !isPending })
         : '';
       html += '<div class="msg assistant ' + (m.status || '') + '" data-idx="' + idx + '">' +
         (isPending ? '' : (
@@ -1406,7 +1562,7 @@ export function getChatViewHtml(assets: ChatViewAssets): string {
           '</div>'
         )) +
         turnRows +
-        renderThinking(reasoning, isPending, m.liveStatus, hasBody) +
+        renderThinking(reasoning, isPending, m.liveStatus, hasBody, hideLive) +
         (hasBody
           ? '<div class="msg-body md' + (isPending ? ' streaming' : '') + '">' +
             renderMarkdown(normalizeAssistantContent(body)) + '</div>'
@@ -1472,8 +1628,20 @@ export function getChatViewHtml(assets: ChatViewAssets): string {
         vscode.postMessage({ type: 'runPython', code: code, fromRunButton: true });
       });
     });
+    bindStepTargetClicks(messagesEl);
     enhanceMathAndMermaid(messagesEl, messages);
     messagesEl.scrollTop = messagesEl.scrollHeight;
+  }
+
+  function bindStepTargetClicks(root) {
+    root.querySelectorAll('.step-target[data-path]').forEach(function (el) {
+      el.addEventListener('click', function (e) {
+        e.preventDefault();
+        e.stopPropagation();
+        var p = el.getAttribute('data-path') || '';
+        if (p) vscode.postMessage({ type: 'openPath', path: p });
+      });
+    });
   }
 
   function copyText(text) {

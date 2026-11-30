@@ -129,6 +129,7 @@ import {
 	isComputerTool,
 } from '../computer/guard';
 import { buildKnowledgeMarkdown, knowledgePrefetchEnabled } from './knowledgePrefetch';
+import { toolActivityPath, toolActivityTarget } from './activityUi';
 import {
 	NO_VERIFICATION_NOTE,
 	DIAG_ONLY_FINISH_NOTE,
@@ -1520,6 +1521,10 @@ export interface AgentActivityEvent {
 	/** Correlate running → done for tool cards in the chat stream. */
 	toolCallId?: string;
 	toolStatus?: 'running' | 'ok' | 'failed';
+	/** Basename / pattern / command token for the chat row (UI only). */
+	target?: string;
+	/** Workspace-relative path for openPath (UI only). */
+	path?: string;
 }
 
 export interface AgentHistoryMessage {
@@ -1933,14 +1938,31 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 		kind: 'context',
 		label: 'Lean context (step 1)',
 		detail: lean.markdown.slice(0, 400),
+		toolCallId: 'phase:lean',
+		toolStatus: 'ok',
 	});
 
 	clearComputerGrant();
 	const computerTurnId = `${opts.sessionId ?? 'nosession'}:${opts.turnIndex ?? 0}:${Date.now()}`;
-	const knowledge =
-		knowledgePrefetchEnabled() && !opts.coachMode && !statusQuestion
-			? await buildKnowledgeMarkdown({ task: opts.task })
-			: { markdown: '' };
+	let knowledge: { markdown: string; usedWeb?: boolean; repoHits?: number } = { markdown: '' };
+	if (knowledgePrefetchEnabled() && !opts.coachMode && !statusQuestion) {
+		opts.onActivity?.({
+			kind: 'context',
+			label: 'Gathering evidence…',
+			toolCallId: 'phase:prefetch',
+			toolStatus: 'running',
+		});
+		knowledge = await buildKnowledgeMarkdown({ task: opts.task });
+		opts.onActivity?.({
+			kind: 'context',
+			label: knowledge.usedWeb
+				? 'Web evidence ready'
+				: `Repo evidence · ${knowledge.repoHits ?? 0} hits`,
+			toolCallId: 'phase:prefetch',
+			toolStatus: 'ok',
+			detail: knowledge.markdown.slice(0, 200),
+		});
+	}
 	const system = [systemBase, lean.markdown, knowledge.markdown].filter(Boolean).join('\n\n');
 
 	let messages: ChatMessage[] = [
@@ -3767,6 +3789,8 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 					toolCallId: call.id,
 					toolStatus: success ? 'ok' : 'failed',
 					success,
+					target: toolActivityTarget(name, args),
+					path: toolActivityPath(args),
 					detail: cleanToolDetailForUi(output).slice(0, 400),
 				});
 
@@ -4361,6 +4385,8 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 					tool: name,
 					toolCallId: call.id,
 					toolStatus: 'running',
+					target: toolActivityTarget(name, args),
+					path: toolActivityPath(args),
 					detail: JSON.stringify(summarizeArgs(name, args)).slice(0, 200),
 				});
 

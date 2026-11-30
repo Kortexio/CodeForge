@@ -12,6 +12,11 @@ import * as path from 'path';
 import { VSCodeAIBridge } from '../bridge/vscodeBridge';
 import { AiSettingsStore } from '../settings/aiSettingsStore';
 import { runAgentWithTools, AgentActivityEvent, type AgentLoopOptions } from '../agent/agentLoop';
+import {
+	isProtocolNoiseLabel,
+	phaseActivityId,
+	shortenLiveStatusLabel,
+} from '../agent/activityUi';
 import { SteeringQueue } from '../agent/steeringQueue';
 import {
 	cachedLlamaSlots,
@@ -91,6 +96,10 @@ interface TimelineItem {
 	success?: boolean;
 	toolCallId?: string;
 	toolStatus?: 'running' | 'ok' | 'failed';
+	/** Basename / pattern / command token (UI only — not sent to the model). */
+	target?: string;
+	/** Workspace-relative path for openPath (UI only). */
+	path?: string;
 	/** User-turn index (0-based). */
 	turn?: number;
 	ts: number;
@@ -119,6 +128,7 @@ interface WebviewMessage {
 	uriList?: unknown;
 	blobs?: unknown;
 	url?: unknown;
+	path?: unknown;
 	id?: unknown;
 	messageIndex?: unknown;
 	code?: unknown;
@@ -170,6 +180,11 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
 	private _currentTurn = 0;
 	/** Last timestamp a streamed delta repainted the pending bubble (throttle). */
 	private _lastStreamPaint = 0;
+	/** Base Now-line text without stall suffix. */
+	private _liveStatusBase = '';
+	/** When the current step last changed (for stall suffix). */
+	private _lastStepAt = 0;
+	private _stallTimer: ReturnType<typeof setInterval> | undefined;
 	/** Protocol telemetry for the in-flight turn (flushed when the turn ends). */
 	private _protocolAgg: ProtocolAggregator | undefined;
 	private _protocolMeta:
@@ -503,6 +518,25 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
 					}
 					break;
 				}
+				case 'openPath': {
+					const rel = String(message.path ?? '').trim();
+					if (!rel || /[\n\r]/.test(rel)) break;
+					try {
+						const abs = absFromRel(rel);
+						const uri = vscode.Uri.file(abs);
+						const doc = await vscode.workspace.openTextDocument(uri);
+						await vscode.window.showTextDocument(doc, { preview: true });
+					} catch {
+						try {
+							const uri = vscode.Uri.file(rel);
+							const doc = await vscode.workspace.openTextDocument(uri);
+							await vscode.window.showTextDocument(doc, { preview: true });
+						} catch {
+							void vscode.window.showWarningMessage(`Could not open ${rel}`);
+						}
+					}
+					break;
+				}
 				case 'removeQueued':
 					this.removeQueued(String(message.id ?? ''));
 					break;
@@ -781,6 +815,8 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
 					: this._mode === 'plan'
 						? 'Planning next moves'
 						: 'Planning next moves';
+			this._liveStatusBase = pending.liveStatus;
+			this._lastStepAt = Date.now();
 		}
 		this._turnReasoning = '';
 		this._turnTimings = undefined;
@@ -790,6 +826,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
 			model: model || 'unknown',
 			startedAt: Date.now(),
 		};
+		this.startStallTimer();
 		this.updateView();
 		this.pushQueue();
 
@@ -869,6 +906,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
 			this._abort = undefined;
 			this._pendingImages = [];
 			this._running = false;
+			this.stopStallTimer();
 			void this.refreshEditSummary();
 			this.pushConfig();
 			this.pushQueue();
@@ -1162,75 +1200,134 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
 			}
 			return;
 		}
-		// Live wait label (Cursor-style): Thinking / Reading / Grepping / Planning…
-		if (event.kind === 'thinking') {
-			this.setPendingLiveStatus(event.label || 'Thinking…');
+		if (event.kind === 'protocol') return;
+
+		const label = String(event.label || '').trim();
+		if (event.kind === 'checkpoint' && isProtocolNoiseLabel(label)) {
 			return;
 		}
-		if (event.kind === 'compact') {
-			this.setPendingLiveStatus(event.label || 'Compacting…');
+
+		if (event.kind === 'thinking' || event.kind === 'compact' || event.kind === 'context') {
+			this.setPendingLiveStatus(
+				label ||
+					(event.kind === 'compact'
+						? 'Compacting…'
+						: event.kind === 'context'
+							? 'Gathering context…'
+							: 'Thinking…')
+			);
+			this.upsertTimelineItem({
+				id: phaseActivityId(event.kind, event.toolCallId),
+				kind: event.kind,
+				label:
+					label ||
+					(event.kind === 'compact'
+						? 'Compacting…'
+						: event.kind === 'context'
+							? 'Gathering context…'
+							: 'Thinking…'),
+				detail: event.detail,
+				toolCallId: phaseActivityId(event.kind, event.toolCallId),
+				toolStatus: event.toolStatus || 'ok',
+				target: event.target,
+				path: event.path,
+			});
 			return;
 		}
-		if (event.kind === 'context') {
-			this.setPendingLiveStatus(event.label || 'Loading context…');
-			return;
-		}
+
 		if (event.kind === 'checkpoint') {
-			const label = String(event.label || '');
 			if (/^Phase:\s*plan/i.test(label) || /\bplanning\b/i.test(label)) {
-				this.setPendingLiveStatus('Planning…');
+				this.setPendingLiveStatus(label || 'Planning…');
 			} else if (
-				/Incomplete intent|Thin final|retry tools|ask for findings/i.test(label)
+				/Incomplete intent|Thin final|retry tools|ask for findings|Oracle|Verification|context |Phase:/i.test(
+					label
+				)
 			) {
 				this.setPendingLiveStatus(label);
 			}
-			if (
-				/^(hook|Lesson|Oracle|LLM |Repaired|Retry|Nuked|Switched|Parsed|Truncated|Build-fix|context |Phase:|Prior context|Turn summary|Stopped)/i.test(
-					label
-				) ||
-				/\bindexed\b/i.test(label) ||
-				/^contextBudget\b/i.test(label) ||
-				/^Thinking/i.test(label)
-			) {
-				return;
-			}
+			this.upsertTimelineItem({
+				id: event.toolCallId || `checkpoint:${label.slice(0, 40)}:${this._currentTurn}`,
+				kind: 'checkpoint',
+				label,
+				detail: event.detail,
+				toolCallId: event.toolCallId,
+				toolStatus: 'ok',
+				target: event.target,
+				path: event.path,
+			});
+			return;
 		}
+
 		if (event.kind === 'tool') {
-			if (event.toolStatus === 'running') {
-				this.setPendingLiveStatus(event.label || `Running ${event.tool || 'tool'}…`);
-			} else if (event.toolStatus === 'ok' || event.toolStatus === 'failed' || event.success !== undefined) {
-				// Between tools the model thinks again.
-				this.setPendingLiveStatus('Thinking…');
-			}
-		}
-		if (event.kind === 'tool' && event.toolCallId) {
-			const existing = this._timeline.find(
-				t => t.kind === 'tool' && t.toolCallId === event.toolCallId
-			);
-			if (existing) {
-				existing.label = event.label;
-				existing.detail = event.detail;
-				existing.success = event.success;
-				existing.toolStatus = event.toolStatus;
-				existing.ts = Date.now();
-				existing.turn = this._currentTurn;
-				this.updateView();
+			const toolLabel = label || `Running ${event.tool || 'tool'}…`;
+			// Keep the concrete step after ok/failed — never reset to generic Thinking.
+			this.setPendingLiveStatus(toolLabel);
+			if (event.toolCallId) {
+				this.upsertTimelineItem({
+					id: event.toolCallId,
+					kind: 'tool',
+					label: toolLabel,
+					detail: event.detail,
+					tool: event.tool,
+					success: event.success,
+					toolCallId: event.toolCallId,
+					toolStatus: event.toolStatus,
+					target: event.target,
+					path: event.path,
+				});
 				return;
 			}
 		}
-		const item: TimelineItem = {
+
+		this.upsertTimelineItem({
 			id: event.toolCallId || `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
 			kind: event.kind,
-			label: event.label,
+			label,
 			detail: event.detail,
 			tool: event.tool,
 			success: event.success,
 			toolCallId: event.toolCallId,
 			toolStatus: event.toolStatus,
+			target: event.target,
+			path: event.path,
+		});
+	}
+
+	private upsertTimelineItem(
+		item: Omit<TimelineItem, 'ts' | 'turn'> & { turn?: number; ts?: number }
+	): void {
+		const id = item.id;
+		const existing = this._timeline.find(
+			t => t.id === id || (item.toolCallId && t.toolCallId === item.toolCallId)
+		);
+		if (existing) {
+			existing.label = item.label;
+			existing.detail = item.detail;
+			existing.success = item.success;
+			existing.toolStatus = item.toolStatus;
+			existing.tool = item.tool;
+			existing.target = item.target;
+			existing.path = item.path;
+			existing.kind = item.kind;
+			existing.ts = Date.now();
+			existing.turn = this._currentTurn;
+			this.updateView();
+			return;
+		}
+		this._timeline.push({
+			id,
+			kind: item.kind,
+			label: item.label,
+			detail: item.detail,
+			tool: item.tool,
+			success: item.success,
+			toolCallId: item.toolCallId || id,
+			toolStatus: item.toolStatus,
+			target: item.target,
+			path: item.path,
 			turn: this._currentTurn,
 			ts: Date.now(),
-		};
-		this._timeline.push(item);
+		});
 		if (this._timeline.length > 120) {
 			this._timeline = this._timeline.slice(-120);
 		}
@@ -1969,44 +2066,60 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
 		if (!last || last.role !== 'assistant' || last.status !== 'pending') return;
 		if (last.content === text) return;
 		last.content = text;
-		delete last.liveStatus;
+		// Keep liveStatus — prosa must not hide the current step.
 		this.updateView();
 	}
 
 	private setPendingLiveStatus(text: string): void {
 		this._turnObserver?.onStatus(text);
-		let cleaned = String(text || '')
-			.replace(/\s+/g, ' ')
-			.trim();
+		let cleaned = shortenLiveStatusLabel(text);
 		if (!cleaned) return;
-		if (/^Thinking/i.test(cleaned)) cleaned = 'Thinking';
-		else if (/^Working/i.test(cleaned) || /^Continuing/i.test(cleaned)) cleaned = 'Planning next moves';
-		else if (/^Planning/i.test(cleaned)) cleaned = 'Planning next moves';
-		else if (/^Oracle:/i.test(cleaned) || /Checking build/i.test(cleaned)) cleaned = 'Checking build';
-		else if (/^Compacting/i.test(cleaned)) cleaned = 'Compacting context';
-		else if (/^Loading context/i.test(cleaned)) cleaned = 'Gathering context';
-		else if (/^Reading\b/i.test(cleaned)) {
-			const file = cleaned.replace(/^Reading\s+/i, '').split(/[/\\]/).pop() || '';
-			cleaned = file ? `Reading ${file}` : 'Reading files';
-		} else if (/^Grepping\b/i.test(cleaned)) cleaned = 'Grepping';
-		else if (/^Searching\b/i.test(cleaned)) cleaned = 'Searching codebase';
-		else if (/^Listing\b/i.test(cleaned)) cleaned = 'Listing files';
-		else if (/^Writing\b/i.test(cleaned)) cleaned = 'Writing files';
-		else if (/^Editing\b/i.test(cleaned)) cleaned = 'Editing files';
-		else if (/^Deleting\b|^Renaming\b|^Inspecting\b/i.test(cleaned)) cleaned = 'Updating files';
-		else if (/^Running\b/i.test(cleaned)) cleaned = 'Running command';
-		else if (/^Updating status/i.test(cleaned)) cleaned = 'Updating status';
-		else if (/^\[(subagent|coach)\]/i.test(cleaned)) {
-			cleaned = cleaned.replace(/^\[(subagent|coach)\]\s*/i, '').trim() || cleaned;
-			cleaned = ChatViewProvider.liveNarrationSnippet(cleaned);
-		} else {
-			// Streamed assistant prose (or unknown status) — show intent, not a dead "Planning…" stub.
+		if (
+			!/^(Reading|Listing|Writing|Editing|Deleting|Renaming|Inspecting|Grepping|Searching|Running|Gathering|Lean|Repo|Web|Compacting|Checking|Thinking|Planning|Updating)\b/i.test(
+				cleaned
+			)
+		) {
 			cleaned = ChatViewProvider.liveNarrationSnippet(cleaned);
 		}
+		cleaned = cleaned.slice(0, 160);
 		const last = this._messages[this._messages.length - 1];
 		if (!last || last.role !== 'assistant' || last.status !== 'pending') return;
+		this._liveStatusBase = cleaned;
+		this._lastStepAt = Date.now();
 		if (last.liveStatus === cleaned) return;
-		last.liveStatus = cleaned.slice(0, 160);
+		last.liveStatus = cleaned;
+		this.updateView();
+	}
+
+	private startStallTimer(): void {
+		this.stopStallTimer();
+		this._lastStepAt = Date.now();
+		this._stallTimer = setInterval(() => this.tickStallSuffix(), 1000);
+	}
+
+	private stopStallTimer(): void {
+		if (this._stallTimer) {
+			clearInterval(this._stallTimer);
+			this._stallTimer = undefined;
+		}
+	}
+
+	/** Suffix `· Ns` on the Now line only when no step changed for 4s and no tool is running. */
+	private tickStallSuffix(): void {
+		if (!this._running) return;
+		const last = this._messages[this._messages.length - 1];
+		if (!last || last.role !== 'assistant' || last.status !== 'pending') return;
+		const running = this._timeline.some(
+			t => t.turn === this._currentTurn && t.toolStatus === 'running'
+		);
+		if (running) return;
+		const elapsedMs = Date.now() - this._lastStepAt;
+		if (elapsedMs < 4000) return;
+		const base = this._liveStatusBase || last.liveStatus || 'Planning next moves';
+		const secs = Math.floor(elapsedMs / 1000);
+		const next = `${base.replace(/\s·\s\d+s$/, '')} · ${secs}s`.slice(0, 160);
+		if (last.liveStatus === next) return;
+		last.liveStatus = next;
 		this.updateView();
 	}
 
