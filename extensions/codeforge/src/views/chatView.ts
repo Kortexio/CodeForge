@@ -17,6 +17,7 @@ import {
 	phaseActivityId,
 	shortenLiveStatusLabel,
 } from '../agent/activityUi';
+import { stripOperationalFooter } from './assistantContent';
 import { SteeringQueue } from '../agent/steeringQueue';
 import {
 	cachedLlamaSlots,
@@ -2609,9 +2610,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
 
 /** Strip operational footers / checkpoint dumps before sending chat history to the LLM. */
 function truncateForLlmHistory(content: string): string {
-	let text = content || '';
-	// Drop trailing --- Actions/Checkpoints blocks (legacy replies)
-	text = text.replace(/\n\n---\n[\s\S]*$/m, '').trim();
+	let text = stripOperationalFooter(content || '');
 	// Drop leading bullet action logs if the whole message is just that
 	if (/^Actions:\n/m.test(text) && text.length > 800 && !/\n\n/.test(text.slice(0, 200))) {
 		text = text.split(/\n\n/)[0] ?? text;

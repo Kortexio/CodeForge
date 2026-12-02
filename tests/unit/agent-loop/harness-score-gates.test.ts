@@ -153,6 +153,53 @@ describe('harness score gates', () => {
 		expect(result.reply).toMatch(/no automated verification \(notes only, nothing to build or test\)/);
 	}, 60_000);
 
+	it('finishes without recording a verify command when Oracle-after-writes is off', async () => {
+		const result = await runLoop({
+			files: { 'src/a.js': 'module.exports = 1;\n' },
+			guardrailOverrides: [{ id: 'guard.require-build-after-writes', enabled: false }],
+			task: 'Change src/a.js to export 2.',
+			script: [
+				callTool('read', { path: 'src/a.js' }),
+				callTool('edit', {
+					path: 'src/a.js',
+					old_string: 'module.exports = 1;',
+					new_string: 'module.exports = 2;',
+				}),
+				...Array.from({ length: 4 }, () => reply({ content: 'src/a.js now exports 2.' })),
+			],
+			maxSteps: 10,
+		});
+		expect(result.activities.filter(a => a.label === 'Finish refused — no verification recorded')).toHaveLength(0);
+		expect(result.files.has('.CodeForge/oracle.json')).toBe(false);
+		expect(result.reply).toMatch(/src\/a\.js now exports 2/);
+	}, 60_000);
+
+	it('does not run the oracle on finish when Oracle-after-writes is off', async () => {
+		const result = await runLoop({
+			files: {
+				'.CodeForge/oracle.json': '{"command":"node -e 0"}',
+				'src/a.js': 'module.exports = 1;\n',
+			},
+			guardrailOverrides: [{ id: 'guard.require-build-after-writes', enabled: false }],
+			task: 'Change src/a.js to export 2.',
+			script: [
+				callTool('read', { path: 'src/a.js' }),
+				callTool('edit', {
+					path: 'src/a.js',
+					old_string: 'module.exports = 1;',
+					new_string: 'module.exports = 2;',
+				}),
+				reply({ content: 'src/a.js now exports 2.' }),
+			],
+			maxSteps: 8,
+		});
+		expect(result.files.get('src/a.js')).toBe('module.exports = 2;\n');
+		expect(result.activities.filter(a => (a.label ?? '').startsWith('Oracle'))).toHaveLength(0);
+		expect(result.activities.filter(a => a.label === 'Finish refused — no verification recorded')).toHaveLength(0);
+		expect(result.reply).toMatch(/src\/a\.js now exports 2/);
+		expect(result.reply).not.toMatch(/Oracle:/);
+	}, 60_000);
+
 	it('after a green verification, asks to run the changed code once, without naming a language', async () => {
 		const result = await runLoop({
 			files: {

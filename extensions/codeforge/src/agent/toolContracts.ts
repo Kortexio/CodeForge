@@ -146,8 +146,7 @@ export const TOOL_DESCRIPTIONS = {
 		'.NET CLI structured actions: new | sln_add | add_reference | add_package | build | test. Prefer this over raw shell for dotnet commands. Requires action; other fields depend on action.',
 	set_verify_command: [
 		'Record how this workspace is verified: the shell commands that build and test it, run in order from the workspace root (saved to .CodeForge/oracle.json).',
-		'Find them in the project first (README, CI config, build/manifest files, task runners). The harness runs them right away and returns the result, then reruns them after changes and before you finish; exit code 0 is green.',
-		'A command the shell cannot find is not recorded. If the project has no build or test at all, pass `none` with the reason instead of commands.',
+		'Find them in the project first (README, CI config, build/manifest files, task runners). The harness runs them right away and returns the result. When the Oracle-after-writes guardrail is on, it reruns them after writes and before you finish. A command the shell cannot find is not recorded. Exit code 0 is green. If the project has no build or test at all, pass `none` with the reason instead of commands.',
 	].join(' '),
 	list: 'List one directory (non-recursive by default). path required. Set recursive true only for shallow trees; prefer a subfolder over the workspace root.',
 	search:

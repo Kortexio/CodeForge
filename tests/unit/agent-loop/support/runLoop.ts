@@ -43,6 +43,8 @@ export type RunLoopOptions = {
 	diagnostics?: Map<string, unknown> | Record<string, unknown>;
 	/** Same entry as chat/headless: runOrchestrated first, single loop when it declines. */
 	orchestrated?: boolean;
+	/** Toggle built-in guardrails after the store loads (id = guardrail item id). */
+	guardrailOverrides?: Array<{ id: string; enabled: boolean }>;
 };
 
 export type RunLoopResult = {
@@ -187,6 +189,15 @@ export async function runLoop(opts: RunLoopOptions): Promise<RunLoopResult> {
 			'../../../../extensions/codeforge/src/governance/governanceStore'
 		);
 		initGovernanceStore(ctx);
+		if (opts.guardrailOverrides?.length) {
+			const { getGovernanceStore } = await import(
+				'../../../../extensions/codeforge/src/governance/governanceStore'
+			);
+			const store = getGovernanceStore();
+			for (const override of opts.guardrailOverrides) {
+				await store.setEnabled('guardrail', override.id, override.enabled);
+			}
+		}
 
 		const { VSCodeAIBridge } = await import(
 			'../../../../extensions/codeforge/src/bridge/vscodeBridge'

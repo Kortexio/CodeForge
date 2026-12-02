@@ -3,6 +3,8 @@
  * All user-facing strings are English.
  */
 
+import { stripOperationalFooter } from './assistantContent';
+
 export interface ChatViewAssets {
 	cspSource: string;
 	cspNonce: string;
@@ -1796,9 +1798,7 @@ export function getChatViewHtml(assets: ChatViewAssets): string {
   }
 
   function normalizeAssistantContent(raw) {
-    var text = String(raw || '');
-    text = text.replace(/\\n\\n---\\n[\\s\\S]*$/m, '').trim();
-    return text;
+    return (${stripOperationalFooter.toString()})(raw);
   }
 
   function preprocessLatex(content) {

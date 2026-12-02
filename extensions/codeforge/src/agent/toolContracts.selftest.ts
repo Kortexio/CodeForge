@@ -142,7 +142,7 @@ for (const name of expected) {
 }
 assert(
 	/README, CI config, build\/manifest files/.test(toolDescription('set_verify_command')) &&
-		/exit code 0 is green/.test(toolDescription('set_verify_command')) &&
+		/exit code 0 is green/i.test(toolDescription('set_verify_command')) &&
 		!/dotnet|npm|pytest|cargo/i.test(toolDescription('set_verify_command')),
 	'verification contract: the agent finds the commands; no stack named'
 );

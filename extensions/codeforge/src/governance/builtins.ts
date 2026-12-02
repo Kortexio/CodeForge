@@ -32,7 +32,7 @@ export function builtinSkills(): SkillItem[] {
 				'Loop: understand the target → change one concern (`edit` for existing files, `write` for new files) → build/test → fix the reported errors → repeat.',
 				'Confirm that the types, methods and routes you use exist (search/symbols) before calling them.',
 				'After a failed build/test, fix the listed errors first; unrelated refactors can wait.',
-				'The task is done when build/test is green — the IDE runs the check when you finish. If you cannot finish, reply with `blocked: <reason>`.',
+				'The task is done when build/test is green. When the Oracle-after-writes guardrail is on, the IDE runs the recorded verification after writes and before you finish. If you cannot finish, reply with `blocked: <reason>`.',
 				'Final reply: what changed and how to run it.',
 			].join('\n'),
 		},

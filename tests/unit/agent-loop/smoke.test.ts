@@ -38,6 +38,9 @@ describe('runLoop smoke', () => {
 			],
 			maxSteps: 8,
 			isolated: true,
+			// The weak-profile retrieve-first gate (17d73ef) refuses this open-ended
+			// search before retrieve; this test targets the scoping of search itself.
+			weakProfile: false,
 		});
 		const second = JSON.stringify(result.requests[1]?.body.messages ?? []);
 		expect(second).not.toMatch(/RelativePattern/);

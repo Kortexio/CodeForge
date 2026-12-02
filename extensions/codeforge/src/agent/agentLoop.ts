@@ -3223,6 +3223,7 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 					!opts.askMode &&
 					!opts.exploreOnly &&
 					!opts.coachMode &&
+					gates.cfg.requireBuildAfterWrites &&
 					noVerificationNudges < MAX_NO_VERIFICATION_NUDGES &&
 					step + 1 < stepBudget
 				) {
@@ -3243,6 +3244,7 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 					changedFiles &&
 					!opts.planMode &&
 					!opts.coachMode &&
+					gates.cfg.requireBuildAfterWrites &&
 					hasVerifyCommands() &&
 					(writesSinceOracle > 0 || !gates.hasVerifiedGreen())
 				) {
@@ -4935,8 +4937,9 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 				break;
 			}
 
-			// Oracle after a batch of writes: the project's build/test speaks instead of advice text.
+			// Oracle after a batch of writes: only when the Oracle-after-writes guardrail is on.
 			if (
+				gates.cfg.requireBuildAfterWrites &&
 				hasVerifyCommands() &&
 				!opts.planMode &&
 				writesSinceOracle >= gates.cfg.maxWritesWithoutBuild &&
