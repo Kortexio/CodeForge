@@ -23,16 +23,16 @@ export function builtinSkills(): SkillItem[] {
 			id: 'skill.agent-workflow',
 			kind: 'skill',
 			title: 'Agent workflow',
-			description: 'Understand → edit one concern → build/test → fix loop',
+			description: 'Understand → edit one concern → verify only when Oracle-after-writes is on',
 			triggers: ['agent', 'implement', 'fix', 'build', 'criar', 'implementar'],
 			enabled: true,
 			builtin: true,
 			updatedAt: now(),
 			content: [
-				'Loop: understand the target → change one concern (`edit` for existing files, `write` for new files) → build/test → fix the reported errors → repeat.',
+				'Loop: understand the target → change one concern (`edit` for existing files, `write` for new files). When the Oracle-after-writes guardrail is on, the IDE runs the recorded verification; fix the errors it reports. When it is off, do not run the build or test suite unless the user asked.',
 				'Confirm that the types, methods and routes you use exist (search/symbols) before calling them.',
 				'After a failed build/test, fix the listed errors first; unrelated refactors can wait.',
-				'The task is done when build/test is green. When the Oracle-after-writes guardrail is on, the IDE runs the recorded verification after writes and before you finish. If you cannot finish, reply with `blocked: <reason>`.',
+				'When the Oracle-after-writes guardrail is on, the task is done when that verification is green; the IDE runs it after writes and before you finish. When it is off, finish without running the build or test suite unless the user asked. If you cannot finish, reply with `blocked: <reason>`.',
 				'Final reply: what changed and how to run it.',
 			].join('\n'),
 		},
@@ -109,7 +109,7 @@ export function builtinRules(): RuleItem[] {
 			builtin: true,
 			updatedAt: now(),
 			content:
-				'After meaningful edits, run the project build or test (dotnet build/test, npm test, pytest). When it fails, fix those errors before adding features.',
+				'When the Oracle-after-writes guardrail is on, the IDE runs the recorded verification after edits. Do not run that suite yourself. When the guardrail is off, do not run the build or test suite unless the user asked. After a failed verification, fix those errors before adding features.',
 		},
 	];
 }

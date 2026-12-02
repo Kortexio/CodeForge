@@ -198,6 +198,9 @@ describe('harness score gates', () => {
 		expect(result.activities.filter(a => a.label === 'Finish refused — no verification recorded')).toHaveLength(0);
 		expect(result.reply).toMatch(/src\/a\.js now exports 2/);
 		expect(result.reply).not.toMatch(/Oracle:/);
+		const system = JSON.stringify(result.requests[0]?.body?.messages ?? []);
+		expect(system).toContain('The Oracle-after-writes guardrail is off');
+		expect(system).not.toContain('The IDE runs them after writes and when you finish');
 	}, 60_000);
 
 	it('after a green verification, asks to run the changed code once, without naming a language', async () => {

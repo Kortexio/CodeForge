@@ -1872,7 +1872,9 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 			: weakProfile && seedActiveTools.has('retrieve')
 				? 'For “where is X?”, call retrieve with the symptom or symbol, then read — do not use delegate_task on this profile.'
 				: '',
-		`Verification: this workspace's build/test commands live in ${ORACLE_FILE}. If none are recorded, find how the project builds and tests (README, CI config, build files) and record them with set_verify_command. The IDE runs them after writes and when you finish; done when green. If blocked, reply \`blocked: <reason>\`.`,
+		gates.cfg.requireBuildAfterWrites
+			? `Verification: this workspace's build/test commands live in ${ORACLE_FILE}. If none are recorded, find how the project builds and tests (README, CI config, build files) and record them with set_verify_command. The IDE runs them after writes and when you finish; done when green. If blocked, reply \`blocked: <reason>\`.`
+			: `Verification: build/test commands may be recorded in ${ORACLE_FILE}. The Oracle-after-writes guardrail is off. Do not run the build or test suite, and do not call set_verify_command, unless the user asked. The IDE will not run them at the end of the turn.`,
 		opts.planMode
 			? 'In plan mode you may reason carefully before exploring (/think).'
 			: modelProfile.thinking.toolRounds

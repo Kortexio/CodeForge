@@ -17,7 +17,7 @@ import {
 } from './types';
 
 const STATE_KEY = 'codeforge.ai.governance.v1';
-const BUILTIN_GOVERNANCE_VERSION = 5;
+const BUILTIN_GOVERNANCE_VERSION = 6;
 
 /** v5: replaced by resources/skills/dotnet-error-cookbook.md (hints attached per error code). */
 const REMOVED_SKILL_IDS = new Set(['skill.dotnet-build-fix']);
@@ -95,7 +95,7 @@ function applyBuiltinDefaultsV2(state: GovernanceState): GovernanceState {
 		}
 	}
 
-	state.version = BUILTIN_GOVERNANCE_VERSION;
+	state.version = 3;
 	return state;
 }
 
@@ -120,6 +120,27 @@ function applyBuiltinDefaultsV4(state: GovernanceState): GovernanceState {
 	for (const g of state.guardrails) {
 		if (DISABLED_IN_V4.has(g.id)) g.enabled = false;
 	}
+	state.version = 5;
+	return state;
+}
+
+/** v6: stop telling the model to run the test suite when Oracle-after-writes is off. */
+function applyBuiltinDefaultsV6(state: GovernanceState): GovernanceState {
+	const builtins = builtinGovernanceState();
+	const refresh = <T extends { id: string; builtin?: boolean }>(list: T[], fresh: T[], keys: (keyof T)[]) => {
+		const byId = new Map(fresh.map(x => [x.id, x]));
+		for (const item of list) {
+			const b = byId.get(item.id);
+			if (!b) continue;
+			for (const k of keys) {
+				item[k] = b[k];
+			}
+		}
+	};
+	refresh(state.skills, builtins.skills, ['title', 'description', 'content', 'triggers']);
+	refresh(state.rules, builtins.rules, ['title', 'description', 'content']);
+	refresh(state.policies, builtins.policies, ['title', 'description', 'content']);
+	refresh(state.guardrails, builtins.guardrails, ['title', 'description', 'content', 'params']);
 	state.version = BUILTIN_GOVERNANCE_VERSION;
 	return state;
 }
@@ -160,7 +181,10 @@ export class GovernanceStore {
 			if ((state.version ?? 1) < 3) {
 				state = applyBuiltinDefaultsV2(state);
 			}
-			state = applyBuiltinDefaultsV4(state);
+			if ((state.version ?? 1) < 5) {
+				state = applyBuiltinDefaultsV4(state);
+			}
+			state = applyBuiltinDefaultsV6(state);
 			if (!this.migrating) {
 				this.migrating = true;
 				void this.save(state).finally(() => {
