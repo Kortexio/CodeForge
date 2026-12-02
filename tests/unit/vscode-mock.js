@@ -64,7 +64,21 @@ module.exports = {
 		registerInlineCompletionItemProvider: () => ({ dispose() {} }),
 	},
 	Uri: {
-		file: (p) => ({ fsPath: p, toString: () => p }),
+		file: (p) => ({ fsPath: p, scheme: 'file', path: p, toString: () => p }),
+		parse: (s) => {
+			const str = String(s || '');
+			if (/^file:\/\//i.test(str)) {
+				let rest = str.replace(/^file:\/\//i, '');
+				try {
+					rest = decodeURIComponent(rest);
+				} catch {
+					/* keep */
+				}
+				if (/^\/[a-zA-Z]:/.test(rest)) rest = rest.slice(1);
+				return { fsPath: rest.replace(/\//g, '\\'), scheme: 'file', path: rest, toString: () => str };
+			}
+			return { fsPath: str, scheme: 'unknown', path: str, toString: () => str };
+		},
 		joinPath: (base, ...parts) => ({
 			fsPath: [base.fsPath || base, ...parts].join('/'),
 		}),

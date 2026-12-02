@@ -36,6 +36,7 @@
           { "name": "help", "description": "List available slash commands" },
           { "name": "clear", "description": "Start a new chat" },
           { "name": "ask", "description": "Switch to Ask mode (read/search/web)" },
+          { "name": "explore", "description": "Switch to Explore mode (find in repo — no edits/shell/oracle)" },
           { "name": "plan", "description": "Switch to Plan mode (explore + wiki plan only)" },
           { "name": "agent", "description": "Switch to Agent mode" },
           { "name": "auto", "description": "Allow all edits + shell this session (Agent mode)" },
@@ -96,6 +97,12 @@
         "title": "New Chat",
         "category": "CodeForge AI",
         "icon": "$(add)"
+      },
+      {
+        "command": "codeforge.openWorkspaceFolder",
+        "title": "Open Workspace Folder",
+        "category": "CodeForge AI",
+        "icon": "$(folder-opened)"
       },
       {
         "command": "codeforge.chatHistory",
@@ -289,10 +296,11 @@
           "enum": [
             "ask",
             "plan",
+            "explore",
             "agent"
           ],
           "default": "agent",
-          "description": "Default AI interaction mode (Ask = answers only, Plan = explore + wiki plan, Agent = tools with approvals). Use the Allow all permission chip for session auto-approve."
+          "description": "Default AI interaction mode (Ask = answers only, Explore = find in repo without edits/shell/oracle, Plan = explore + wiki plan, Agent = tools with approvals). Use the Allow all permission chip for session auto-approve."
         },
         "codeforge.ai.weakModelMode": {
           "type": "string",
@@ -510,6 +518,8 @@
       "workbench.secondarySideBar.defaultVisibility": "visible",
       "workbench.activityBar.location": "default",
       "chat.commandCenter.enabled": false,
+      "chat.agentsControl.enabled": "hidden",
+      "chat.unifiedAgentsBar.enabled": false,
       "chat.disableAIFeatures": true
     },
     "menus": {

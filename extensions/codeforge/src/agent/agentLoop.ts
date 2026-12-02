@@ -128,7 +128,11 @@ import {
 	grantComputerTurn,
 	isComputerTool,
 } from '../computer/guard';
-import { buildKnowledgeMarkdown, knowledgePrefetchEnabled } from './knowledgePrefetch';
+import {
+	buildKnowledgeMarkdown,
+	knowledgePrefetchEnabled,
+	retrieveQueryForTask,
+} from './knowledgePrefetch';
 import { toolActivityPath, toolActivityTarget } from './activityUi';
 import {
 	NO_VERIFICATION_NOTE,
@@ -211,11 +215,14 @@ import {
 	serializeOracleConfig,
 	type OracleResult,
 } from './oracle';
+import { appendKindLine } from './toolFailureKind';
+import { createExploreCap, EXPLORE_CAP_REFUSAL } from './exploreCap';
 import {
 	ASK_ALLOWED_TOOLS,
 	buildDotnetCommand,
 	currentPhase,
 	DOTNET_TOOL,
+	EXPLORE_ALLOWED_TOOLS,
 	isPartialRewrite,
 	isStatusQuestion,
 	LARGE_FILE_LINES,
@@ -1645,6 +1652,7 @@ export interface AgentLoopOptions {
 
 const PLAN_MODE_TOOLS = new Set<string>(PLAN_ALLOWED_TOOLS);
 const ASK_MODE_TOOLS = new Set<string>(ASK_ALLOWED_TOOLS);
+const EXPLORE_MODE_TOOLS = new Set<string>(EXPLORE_ALLOWED_TOOLS);
 
 export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string> {
 	const checkpointSize = opts.maxSteps ?? 30;
@@ -1807,6 +1815,13 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 				'Reply with one JSON object only (rounds + habit or NO_ENTRY). No file edits.',
 				'The harness writes habits.json and regenerates how-to-work/SKILL.md.',
 			].join('\n')
+		: opts.exploreOnly
+		? [
+				'### EXPLORE MODE (active)',
+				'Find answers in the repo with read, list, search, retrieve, and symbols.',
+				'Do not write, edit, delete, or run shell/dotnet.',
+				'Return a short findings summary and cite paths as path:startLine-endLine.',
+			].join('\n')
 		: opts.askMode
 		? [
 				'### ASK MODE (active)',
@@ -1850,10 +1865,13 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 		]
 			.filter(Boolean)
 			.join(' '),
+		!weakProfile &&
 		vscode.workspace.getConfiguration('codeforge.ai').get<boolean>('exploreSubagent') &&
 		seedActiveTools.has('delegate_task')
 			? 'For broad “where is X across the repo” questions, call delegate_task with mode explore (read-only). Prefer retrieve for focused lookups.'
-			: '',
+			: weakProfile && seedActiveTools.has('retrieve')
+				? 'For “where is X?”, call retrieve with the symptom or symbol, then read — do not use delegate_task on this profile.'
+				: '',
 		`Verification: this workspace's build/test commands live in ${ORACLE_FILE}. If none are recorded, find how the project builds and tests (README, CI config, build files) and record them with set_verify_command. The IDE runs them after writes and when you finish; done when green. If blocked, reply \`blocked: <reason>\`.`,
 		opts.planMode
 			? 'In plan mode you may reason carefully before exploring (/think).'
@@ -1928,24 +1946,52 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 		trace?.setSession?.(opts.sessionId);
 	}
 
-	// First round: lean bootstrap (OpenCode-style). Full packet comes on later refresh.
+	// First round: lean bootstrap + slim packet (retrieve). Full packet still on compact.
 	const lean = await buildLeanContextPacket({
 		workspaceRoot: opts.workspaceRoot,
 		model: opts.model,
 	});
-	opts.onContextBadge?.(lean.badge);
-	opts.onActivity?.({
-		kind: 'context',
-		label: 'Lean context (step 1)',
-		detail: lean.markdown.slice(0, 400),
-		toolCallId: 'phase:lean',
-		toolStatus: 'ok',
-	});
+	const slimCap = weakProfile ? 4500 : 9000;
+	let slimPacketMd = '';
+	try {
+		const slim = await buildContextPacket({
+			task: opts.task,
+			workspaceRoot: opts.workspaceRoot,
+			includeRetrieve: true,
+			retrieveK: weakProfile ? 6 : 8,
+			sessionId: opts.sessionId ?? undefined,
+		});
+		opts.onContextBadge?.(slim.badge.indexed ? slim.badge : lean.badge);
+		slimPacketMd = slim.markdown.length > slimCap
+			? `${slim.markdown.slice(0, slimCap)}\n…[+${slim.markdown.length - slimCap} chars clipped]`
+			: slim.markdown;
+		opts.onActivity?.({
+			kind: 'context',
+			label: 'Lean context (step 1)',
+			detail: `${lean.markdown.slice(0, 200)}\n${slimPacketMd.slice(0, 200)}`,
+			toolCallId: 'phase:lean',
+			toolStatus: 'ok',
+		});
+	} catch {
+		opts.onContextBadge?.(lean.badge);
+		opts.onActivity?.({
+			kind: 'context',
+			label: 'Lean context (step 1)',
+			detail: lean.markdown.slice(0, 400),
+			toolCallId: 'phase:lean',
+			toolStatus: 'ok',
+		});
+	}
 
 	clearComputerGrant();
 	const computerTurnId = `${opts.sessionId ?? 'nosession'}:${opts.turnIndex ?? 0}:${Date.now()}`;
 	let knowledge: { markdown: string; usedWeb?: boolean; repoHits?: number } = { markdown: '' };
-	if (knowledgePrefetchEnabled() && !opts.coachMode && !statusQuestion) {
+	if (
+		knowledgePrefetchEnabled() &&
+		!opts.coachMode &&
+		!opts.exploreOnly &&
+		!statusQuestion
+	) {
 		opts.onActivity?.({
 			kind: 'context',
 			label: 'Gathering evidence…',
@@ -1963,7 +2009,9 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 			detail: knowledge.markdown.slice(0, 200),
 		});
 	}
-	const system = [systemBase, lean.markdown, knowledge.markdown].filter(Boolean).join('\n\n');
+	const system = [systemBase, lean.markdown, slimPacketMd, knowledge.markdown]
+		.filter(Boolean)
+		.join('\n\n');
 
 	let messages: ChatMessage[] = [
 		{ role: 'system', content: system },
@@ -1989,6 +2037,15 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 	const buildReadLedger = () => formatReadLedger(readWindows);
 	const listPathsSeen = new Set<string>();
 	const retrieveQueriesSeen = new Set<string>();
+	const exploreCap = createExploreCap({
+		enabled: weakProfile,
+		limit: 8,
+		refuseAfter: 4,
+	});
+	/** Last structured tool/oracle failure text for retrieve/prefetch queries. */
+	let lastToolSymptom = '';
+	/** Weak retrieve-first: search stays blocked until retrieve has run once this turn. */
+	let retrieveRanThisTurn = false;
 	const warnedFingerprints = new Set<string>();
 	/** Shell (and other) fingerprints that already failed once this run — block identical retry. */
 	const failedFingerprints = new Map<string, number>();
@@ -2091,7 +2148,10 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 	const MAX_ORACLE_REJECTIONS = 6;
 	let gateFinishRejections = 0;
 	const MAX_GATE_FINISH_REJECTIONS = 2;
-	let oracleCfg = opts.planMode || opts.askMode ? undefined : detectOracle(opts.workspaceRoot, nodeOracleFs);
+	let oracleCfg =
+		opts.planMode || opts.askMode || opts.exploreOnly
+			? undefined
+			: detectOracle(opts.workspaceRoot, nodeOracleFs);
 	let noVerificationNudges = 0;
 	const MAX_NO_VERIFICATION_NUDGES = 2;
 	let lastProgressMarker = '';
@@ -2157,11 +2217,14 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 		const failed = result.commands[result.commands.length - 1] ?? '';
 		if (!result.ok && commandNotFound(result.output)) {
 			oracleCfg = previous;
-			return [
-				`Not recorded: the shell could not find the program in \`${failed}\`.`,
-				clipToolOutput('shell', result.output, 600),
-				'Use a command that exists in this environment (check the project docs and the installed tools), then call set_verify_command again.',
-			].join('\n');
+			return appendKindLine(
+				[
+					`Not recorded: the shell could not find the program in \`${failed}\`.`,
+					clipToolOutput('shell', result.output, 600),
+					'Use a command that exists in this environment (check the project docs and the installed tools), then call set_verify_command again.',
+				].join('\n'),
+				'command_not_found'
+			);
 		}
 		await opts.bridge.writeRaw(ORACLE_FILE, serializeOracleConfig(candidate));
 		opts.onActivity?.({ kind: 'checkpoint', label: 'Verification recorded', detail: candidate.commands.join(' → ') });
@@ -2281,7 +2344,13 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 	let activeInternalPlan: InternalPlan | undefined;
 	let pendingPlanAdvance: Promise<InternalPlan | undefined> | undefined;
 	let frozenSystem = systemWithMemory;
-	if (opts.workspaceRoot && !opts.planMode && !opts.askMode && !opts.isolated) {
+	if (
+		opts.workspaceRoot &&
+		!opts.planMode &&
+		!opts.askMode &&
+		!opts.exploreOnly &&
+		!opts.isolated
+	) {
 		try {
 			activeInternalPlan = await resolveCurrentPlan(opts.workspaceRoot, {
 				task: opts.task,
@@ -2456,7 +2525,8 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 					history,
 					facts,
 					gates.compactStickyExtra(),
-					buildReadLedger()
+					buildReadLedger(),
+					lastToolSymptom
 				);
 				sm.transition('executing');
 			} else if (tokEst > midCompactAt) {
@@ -2750,7 +2820,8 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 						history,
 						facts,
 						gates.compactStickyExtra(),
-						buildReadLedger()
+						buildReadLedger(),
+						lastToolSymptom
 					);
 					normalizeToolProtocolHistory(
 						messages as Parameters<typeof normalizeToolProtocolHistory>[0]
@@ -3102,6 +3173,7 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 						refuseDiag: shouldRefuseDiagFinish({
 							planMode: opts.planMode,
 							askMode: opts.askMode,
+							exploreOnly: opts.exploreOnly,
 							coachMode: opts.coachMode,
 							statusQuestion,
 							blocked: !!blocked,
@@ -3132,7 +3204,14 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 				const changedFiles = successfulWriteCount > 0;
 				let doneNote = '';
 				let loggedExperimentRound = false;
-				if (!oracleCfg && changedFiles && !opts.planMode && !opts.askMode && !opts.coachMode) {
+				if (
+					!oracleCfg &&
+					changedFiles &&
+					!opts.planMode &&
+					!opts.askMode &&
+					!opts.exploreOnly &&
+					!opts.coachMode
+				) {
 					oracleCfg = detectOracle(opts.workspaceRoot, nodeOracleFs);
 				}
 				if (
@@ -3142,6 +3221,7 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 					opts.workspaceRoot &&
 					!opts.planMode &&
 					!opts.askMode &&
+					!opts.exploreOnly &&
 					!opts.coachMode &&
 					noVerificationNudges < MAX_NO_VERIFICATION_NUDGES &&
 					step + 1 < stepBudget
@@ -3241,6 +3321,7 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 					shouldRequestSpecSelfCheck({
 						planMode: opts.planMode,
 						askMode: opts.askMode,
+						exploreOnly: opts.exploreOnly,
 						coachMode: opts.coachMode,
 						statusQuestion,
 						blocked: !!blocked,
@@ -3278,6 +3359,7 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 					shouldRequestRuntimeVerify({
 						planMode: opts.planMode,
 						askMode: opts.askMode,
+						exploreOnly: opts.exploreOnly,
 						coachMode: opts.coachMode,
 						statusQuestion,
 						blocked: !!blocked,
@@ -3552,6 +3634,9 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 				} = job;
 				let output = ran.output;
 				const durationMs = ran.durationMs;
+				if (name === 'retrieve') {
+					retrieveRanThisTurn = true;
+				}
 				let success: boolean;
 				if (ran.threw) {
 					success = false;
@@ -3578,6 +3663,28 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 				}
 				success = isToolSuccess(name, output);
 				anyToolCount += 1;
+				{
+					const cmdForCap =
+						name === 'dotnet'
+							? dotnetCommandLine(args)
+							: name === 'shell'
+								? String(args.command ?? '')
+								: undefined;
+					const effectfulForCap = success && isEffectfulTool(name, cmdForCap, effectfulTools);
+					const capDecision = exploreCap.onTool(name, effectfulForCap);
+					if (capDecision === 'escalate') {
+						emitProtocol('explore_cap_escalate', `streak=${exploreCap.streak()}`);
+						emitProtocol('exploreCapHits');
+						thinkingEscalation.note('loop_note');
+					} else if (capDecision === 'refuse') {
+						emitProtocol('explore_cap', `streak=${exploreCap.streak()}`);
+						emitProtocol('exploreCapHits');
+						thinkingEscalation.note('loop_note');
+					}
+					if (success && isExploreToolName(name)) {
+						emitProtocol('exploreCalls');
+					}
+				}
 				if (success) {
 					resultCache.set(fingerprint, output);
 					if (pathKey) {
@@ -3590,7 +3697,8 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 								: name === 'shell'
 									? String(args.command ?? '')
 									: undefined;
-						if (isEffectfulTool(name, cmdForRuntime, effectfulTools)) {
+						const effectfulNow = isEffectfulTool(name, cmdForRuntime, effectfulTools);
+						if (effectfulNow) {
 							effectfulCount += 1;
 							if (opts.runStats) opts.runStats.effectful += 1;
 						}
@@ -3626,6 +3734,7 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 						/old_string was not found|hunk \d+:|apply_patch:/i.test(output)
 					) {
 						thinkingEscalation.note('edit_miss');
+						output = appendKindLine(output, 'edit_not_found');
 					}
 					if (
 						name === 'browser_click' ||
@@ -3639,7 +3748,11 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 				const shellLike = name === 'shell' || name === 'dotnet';
 				if (shellLike) {
 					const cmdStr = name === 'dotnet' ? dotnetCommandLine(args) : String(args.command ?? '');
-					const buildAdvice = gates.onShellResult(cmdStr, success, output);
+					// Timeouts are not build evidence — do not flip progressMarker via buildRed.
+					const timedOut = /\[Timeout\]/i.test(output) || /^exit\s+124\b/m.test(output);
+					const buildAdvice = timedOut
+						? undefined
+						: gates.onShellResult(cmdStr, success, output);
 					if (gates.buildRed && gates.lastBuildErrors.length) {
 						facts = mergeStableFacts(facts, { openErrors: gates.lastBuildErrors });
 						if (buildAdvice) {
@@ -3655,6 +3768,9 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 					if (!success && (name === 'shell' || name === 'dotnet')) {
 						if (name === 'shell') {
 							output = enrichShellFailure(cmdStr, output, opts.workspaceRoot);
+						}
+						if (/^kind:\s+/m.test(output) || commandNotFound(output)) {
+							lastToolSymptom = clipToolOutput(name, output, 400);
 						}
 						try {
 							const learned = await learnFromShellFailure(opts.workspaceRoot, cmdStr, output);
@@ -3711,6 +3827,9 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 				}
 				if ((name === 'write' || name === 'edit' || name === 'apply_patch') && success) {
 					const alreadyApplied = /Already applied/i.test(output);
+					if (alreadyApplied) {
+						output = appendKindLine(output, 'already_applied');
+					}
 					if (!alreadyApplied) {
 						gates.onSuccessfulWrite(args.path);
 						successfulWriteCount += 1;
@@ -3884,6 +4003,12 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 					}
 				}
 
+				if ((name === 'retrieve' || name === 'search') && success) {
+					const q = String(args.query ?? args.pattern ?? '')
+						.trim()
+						.toLowerCase();
+					if (q) retrieveQueriesSeen.add(`${name}:${q}`);
+				}
 				if (name === 'retrieve' && success) {
 					output = annotateRetrieveWithReadMemory(output, readPathsSeen, readMaxEnd);
 				}
@@ -4334,6 +4459,46 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 					continue;
 				}
 
+				// Identical retrieve/search query (args may differ in k) — refuse, do not re-run.
+				if (name === 'retrieve' || name === 'search') {
+					const q = String(args.query ?? args.pattern ?? '')
+						.trim()
+						.toLowerCase();
+					const qKey = q ? `${name}:${q}` : '';
+					if (qKey && retrieveQueriesSeen.has(qKey)) {
+						await flushLane();
+						const content = repeatedExploreRefusal(
+							`(identical ${name} query already explored this run)`
+						);
+						messages.push({
+							role: 'tool',
+							tool_call_id: call.id,
+							name,
+							content,
+						});
+						actions.push(`${name} advised (query-repeat)`);
+						thinkingEscalation.note('loop_note');
+						emitProtocol('exploreQueryRepeats');
+						continue;
+					}
+				}
+
+				// Weak explore cap: refuse further explore once the streak already tripped.
+				if (isExploreToolName(name) && exploreCap.streak() >= 12) {
+					await flushLane();
+					emitProtocol('explore_cap', `streak=${exploreCap.streak()}`);
+					messages.push({
+						role: 'tool',
+						tool_call_id: call.id,
+						name,
+						content: EXPLORE_CAP_REFUSAL,
+					});
+					actions.push(`${name} refused (explore-cap)`);
+					thinkingEscalation.note('loop_note');
+					emitProtocol('exploreCapHits');
+					continue;
+				}
+
 				const extDef = getToolRegistry().get(name);
 				if (extDef && !AGENT_TOOL_NAMES.has(name) && !toolVisibleInMode(extDef, agentMode)) {
 					await refuse(
@@ -4483,6 +4648,38 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 						content: `Not run: "${name}" is not available in Ask mode (read/search/web only).`,
 					});
 					actions.push(`${name} blocked (ask mode)`);
+					continue;
+				}
+
+				if (opts.exploreOnly && !EXPLORE_MODE_TOOLS.has(name)) {
+					await flushLane();
+					messages.push({
+						role: 'tool',
+						tool_call_id: call.id,
+						name,
+						content: `Not run: "${name}" is not available in Explore mode (read/search/retrieve only — no edits or shell).`,
+					});
+					actions.push(`${name} blocked (explore mode)`);
+					continue;
+				}
+
+				// Weak Agent only: open-ended search before any retrieve → refuse (Explore chip stays free).
+				if (
+					weakProfile &&
+					!opts.exploreOnly &&
+					name === 'search' &&
+					activeToolNames.has('retrieve') &&
+					!retrieveRanThisTurn
+				) {
+					await flushLane();
+					messages.push({
+						role: 'tool',
+						tool_call_id: call.id,
+						name,
+						content:
+							'Not run: call retrieve first with the symptom or symbol, then search only with a concrete pattern from that result.',
+					});
+					actions.push(`${name} blocked (retrieve-first)`);
 					continue;
 				}
 
@@ -5478,7 +5675,8 @@ async function compactWithLlm(
 	history: AgentHistoryMessage[],
 	facts: StableFacts,
 	stickyExtra = '',
-	readLedger = ''
+	readLedger = '',
+	lastToolSymptom = ''
 ): Promise<ChatMessage[]> {
 	const trace = getTrace();
 	trace?.record({ type: 'compact', label: 'rolling summary' });
@@ -5555,7 +5753,7 @@ async function compactWithLlm(
 	}
 
 	const packet = await buildContextPacket({
-		task: opts.task,
+		task: retrieveQueryForTask(opts.task, lastToolSymptom),
 		facts,
 		workspaceRoot: opts.workspaceRoot,
 		includeRetrieve: true,
@@ -5569,6 +5767,7 @@ async function compactWithLlm(
 	if (knowledgePrefetchEnabled() && packet.retrieved.length === 0 && !opts.coachMode) {
 		const kn = await buildKnowledgeMarkdown({
 			task: opts.task,
+			symptom: lastToolSymptom || undefined,
 			retrieve: async () => [],
 		});
 		webEvidence = kn.markdown;
@@ -7504,20 +7703,25 @@ function isToolSuccess(name: string, output: string): boolean {
 
 /** Enrich failed shell results so the model can decide without guessing. */
 function enrichShellFailure(command: string, output: string, workspaceRoot?: string): string {
-	const trimmed = (output || '').trim();
 	const cwd = workspaceRoot || '(workspace root unknown)';
-	if (trimmed.length > 0 && !/exit\s*code/i.test(trimmed) && !/^exit\s+\d+/m.test(trimmed)) {
-		return [trimmed, '', `(failed — cwd: ${cwd}; command: ${command})`].join('\n');
+	let body = (output || '').trim();
+	if (body.length > 0 && !/exit\s*code/i.test(body) && !/^exit\s+\d+/m.test(body)) {
+		body = [body, '', `(failed — cwd: ${cwd}; command: ${command})`].join('\n');
+	} else if (!body.length) {
+		body = [
+			`Shell failed with empty stdout/stderr.`,
+			`cwd: ${cwd}`,
+			`command: ${command}`,
+			'(empty output usually means the program was not found or was killed)',
+		].join('\n');
 	}
-	if (trimmed.length > 0) {
-		return trimmed;
+	if (commandNotFound(body)) {
+		return appendKindLine(body, 'command_not_found');
 	}
-	return [
-		`Shell failed with empty stdout/stderr.`,
-		`cwd: ${cwd}`,
-		`command: ${command}`,
-		'(empty output usually means the program was not found or was killed)',
-	].join('\n');
+	if (/\[Timeout\]/i.test(body) || /^exit\s+124\b/m.test(body)) {
+		return appendKindLine(body, 'timeout');
+	}
+	return body;
 }
 
 function defaultBase(provider: string): string {

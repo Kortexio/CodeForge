@@ -11,7 +11,7 @@ import {
 	toolsForGroups,
 	type PermissionRuleset,
 } from './toolPermissions';
-import { profileForTurn } from './toolsets';
+import { profileForTurn, toolNamesFor } from './toolsets';
 
 function assert(cond: boolean, msg: string): void {
 	if (!cond) throw new Error(msg);
@@ -78,6 +78,13 @@ assert(
 	profileForTurn('explore', 'what does this repo do?', { askMode: true }) === 'ask',
 	'Ask mode profile'
 );
+assert(
+	profileForTurn('implement', 'where is commandNotFound?', { exploreOnly: true }) === 'explore',
+	'exploreOnly profile'
+);
+const exploreTools = filterToolsByProfile(ALL, 'explore');
+assert(exploreTools.has('retrieve') && exploreTools.has('search'), 'explore keeps retrieve/search');
+assert(!exploreTools.has('edit') && !exploreTools.has('write') && !exploreTools.has('shell'), 'explore has no writes/shell');
 
 const buildCore = filterToolsByProfile(ALL, 'build', {});
 assert(buildCore.has('write') && buildCore.has('shell'), 'build keeps write/shell');
@@ -135,5 +142,17 @@ assert(
 	!disabled(['shell', 'read'], merged).has('shell'),
 	'later allow overrides earlier deny for shell'
 );
+
+const weakNames = toolNamesFor('implement', 'add a feature', {
+	weakProfile: true,
+	allNames: ALL,
+});
+assert(weakNames.has('retrieve') || !ALL.includes('retrieve'), 'weak keeps retrieve when present');
+assert(!weakNames.has('delegate_task'), 'weak drops delegate_task');
+const strongNames = toolNamesFor('implement', 'add a feature', {
+	weakProfile: false,
+	allNames: ALL,
+});
+assert(strongNames.has('delegate_task'), 'strong keeps delegate_task');
 
 console.log('toolPermissions ok');

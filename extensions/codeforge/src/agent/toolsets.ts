@@ -11,10 +11,11 @@ import {
 	type ProfileOptions,
 	PLAN_ALLOWED_TOOLS,
 	ASK_ALLOWED_TOOLS,
+	EXPLORE_ALLOWED_TOOLS,
 } from './toolPermissions';
 import { toolDescription } from './toolContracts';
 
-export { ASK_ALLOWED_TOOLS };
+export { ASK_ALLOWED_TOOLS, EXPLORE_ALLOWED_TOOLS };
 
 export type AgentPhase = 'explore' | 'implement' | 'fix' | 'review';
 
@@ -88,7 +89,6 @@ export function toolNamesFor(
 		toolGroups?: string[];
 	}
 ): Set<string> {
-	void opts.weakProfile;
 	void opts.exploreSubagent;
 	const profile = profileForTurn(phase, task, {
 		planMode: opts.planMode,
@@ -100,7 +100,13 @@ export function toolNamesFor(
 		mcpAvailable: opts.mcpAvailable === true,
 		toolGroups: opts.toolGroups,
 	};
-	return filterToolsByProfile(opts.allNames, profile, profileOpts);
+	const names = filterToolsByProfile(opts.allNames, profile, profileOpts);
+	// Weak models: keep retrieve/diagnostics/definition; drop delegate_task so
+	// "where is X" stays on the main retrieve path (strong may still delegate).
+	if (opts.weakProfile) {
+		names.delete('delegate_task');
+	}
+	return names;
 }
 
 /** Existing files above this size are changed with edit, not rewritten (weak profile). */

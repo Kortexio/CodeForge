@@ -309,6 +309,24 @@ describe('oracle', () => {
 		expect(commandNotFound('exit 127\nbash: cargo: command not found')).toBe(true);
 		expect(commandNotFound('exit 1\nFAILED tests/test_cart.py::test_total - assert 3 == 4')).toBe(false);
 		expect(commandNotFound('exit 0\nok')).toBe(false);
+		// Clean pt-BR UTF-8 (exit 1, not 9009 — common on localized Windows).
+		expect(
+			commandNotFound(
+				"exit 1\n'cf-no-such-program-xyz' não é reconhecido como um comando interno\nou externo, um programa operável ou um arquivo em lotes."
+			)
+		).toBe(true);
+		// OEM bytes decoded as UTF-8 → U+FFFD between letters (A/B sandbox path).
+		expect(
+			commandNotFound(
+				"exit 1\n'cf-no-such-program-xyz' n\uFFFDo \uFFFD reconhecido como um comando interno\nou externo"
+			)
+		).toBe(true);
+		// latin1 mojibake of the same message.
+		expect(
+			commandNotFound(
+				"exit 1\n'x' nÃ£o Ã© reconhecido como um comando interno"
+			)
+		).toBe(true);
 	});
 
 	it('parses compiler errors and failed tests from several toolchains', () => {

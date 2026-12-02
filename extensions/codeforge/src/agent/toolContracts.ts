@@ -48,16 +48,25 @@ export function buildToolSystemContract(
 	}
 
 	const explore: string[] = [];
-	if (has('list')) explore.push('list');
-	if (has('search')) explore.push('search');
+	// Prefer retrieve / diagnostics / definition before open-ended search or list.
 	if (has('retrieve')) explore.push('retrieve');
-	if (has('read')) explore.push('read');
+	if (has('diagnostics')) explore.push('diagnostics');
 	if (has('symbols') || has('definition') || has('references')) {
 		explore.push('symbols/definition/references');
 	}
-	if (has('diagnostics')) explore.push('diagnostics');
+	if (has('read')) explore.push('read');
+	if (has('search')) explore.push('search');
+	if (has('list')) explore.push('list');
 	if (explore.length) {
 		lines.push(`Exploration: ${explore.join(', ')}.`);
+	}
+	if (has('retrieve') && has('read')) {
+		lines.push(
+			'Locate code with one retrieve on the symptom (or a known symbol), then read that path once, then mutate. Use search only with a concrete pattern already present in a tool result; do not walk the repo with serial greps.'
+		);
+	}
+	if (has('retrieve') && has('read')) {
+		lines.push('Issue independent retrieve/read calls together when useful.');
 	}
 
 	const commands: string[] = [];
@@ -83,9 +92,6 @@ export function buildToolSystemContract(
 	}
 
 	lines.push('Prefer dedicated tools over shell for file and git operations.');
-	if (has('read') || has('search')) {
-		lines.push('Issue independent read/search calls together when useful.');
-	}
 	if (has('think')) {
 		lines.push('Call `think` before a non-obvious next action; it has no side effects.');
 	}
@@ -145,9 +151,9 @@ export const TOOL_DESCRIPTIONS = {
 	].join(' '),
 	list: 'List one directory (non-recursive by default). path required. Set recursive true only for shallow trees; prefer a subfolder over the workspace root.',
 	search:
-		'Regex/text search across workspace files. pattern required; optional path to scope. Prefer search/retrieve before reading many files blindly.',
+		'Regex/text search across workspace files. pattern required; optional path to scope. Prefer after retrieve when you already have a concrete pattern from a tool result; do not serial-grep the repo.',
 	retrieve:
-		'Semantic/lexical top-k code snippets for a natural-language query. Prefer for “where is X?” over dumping whole files. query required; optional k (default 6).',
+		'Semantic/lexical top-k code snippets for a natural-language query. Prefer for “where is X?” and for locating code from a tool-error symptom before search/list. query required; optional k (default 6).',
 	delete: 'Delete a file at path. Irreversible in the workspace — use only when the task requires removal.',
 	rename:
 		'Rename or move a file (oldPath → newPath). Both paths required. Files only — to rename a symbol, edit each occurrence, then search the old name until no hits remain.',

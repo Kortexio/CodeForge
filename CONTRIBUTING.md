@@ -72,6 +72,8 @@ Do **not** add features under a legacy `src/` tree — it was removed.
 - **Unit Tests**: `npm run test:unit`
 - **Integration Tests**: `npm run test:integration`
 - **E2E Tests**: `npm run test:e2e`
+- **Release**: see [docs/release-checklist.md](docs/release-checklist.md)
+- **New models**: see [docs/harness-models.md](docs/harness-models.md)
 
 ## Reporting Issues
 

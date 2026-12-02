@@ -6,7 +6,10 @@
 import * as vscode from 'vscode';
 import { retrieveSnippets, type RetrieveHit } from '../intelligence/workspaceIndex';
 import { clipData } from './clip';
+import { retrieveQueryForTask } from './retrieveQuery';
 import { webSearch } from './webTools';
+
+export { retrieveQueryForTask } from './retrieveQuery';
 
 export const USEFUL_RETRIEVE_SCORE = 0.05;
 const RETRIEVE_CHARS = 3500;
@@ -39,6 +42,8 @@ export function formatRepoHits(hits: RetrieveHit[]): string {
 
 export async function buildKnowledgeMarkdown(opts: {
 	task: string;
+	/** Literal symptom from the last tool/oracle failure (already clipped). */
+	symptom?: string;
 	enabled?: boolean;
 	retrieve?: (query: string, k: number) => Promise<RetrieveHit[]>;
 	search?: (query: string, maxResults?: number) => Promise<string>;
@@ -47,11 +52,12 @@ export async function buildKnowledgeMarkdown(opts: {
 	if (!enabled) return { markdown: '', usedWeb: false, repoHits: 0 };
 	const task = opts.task.trim();
 	if (!task) return { markdown: '', usedWeb: false, repoHits: 0 };
+	const query = retrieveQueryForTask(task, opts.symptom);
 
-	const retrieve = opts.retrieve ?? ((query, k) => retrieveSnippets(query, k));
+	const retrieve = opts.retrieve ?? ((q, k) => retrieveSnippets(q, k));
 	let hits: RetrieveHit[] = [];
 	try {
-		hits = selectUsefulHits(await retrieve(task, 6));
+		hits = selectUsefulHits(await retrieve(query, 6));
 	} catch {
 		hits = [];
 	}
@@ -62,7 +68,7 @@ export async function buildKnowledgeMarkdown(opts: {
 	const search = opts.search ?? webSearch;
 	let web = '';
 	try {
-		web = await search(task.slice(0, 400), 5);
+		web = await search(query.slice(0, 400), 5);
 	} catch (err) {
 		web = `Error: web prefetch failed: ${err instanceof Error ? err.message : String(err)}`;
 	}

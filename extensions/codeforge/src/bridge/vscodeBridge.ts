@@ -9,6 +9,7 @@ import * as vscode from 'vscode';
 import * as path from 'path';
 import * as fs from 'fs';
 import { resolveSandboxLevel, runSandboxed } from '../sandbox/runtime';
+import { decodeConsoleBuffer } from '../sandbox/consoleDecode';
 import { killProcessTree } from '../sandbox/processKill';
 import { prepareWindowsCommand } from './shellPrep';
 import { assertWorkspaceWriteAllowed } from './workspaceWriteGate';
@@ -819,7 +820,9 @@ export class VSCodeAIBridge {
     private async runInTerminal(command: string, abortSignal?: AbortSignal): Promise<string> {
         const cwd = this.getWorkspaceRoot();
         if (!cwd) {
-            throw new Error('No workspace folder open — open a folder before running shell commands');
+            throw new Error(
+                'No workspace folder open — use File → Open Folder (or the CodeForge welcome action), then retry. Shell, list, and write need a workspace root.'
+            );
         }
 
         if (abortSignal?.aborted) {
@@ -948,7 +951,7 @@ export class VSCodeAIBridge {
             }
 
             const onChunk = (buf: Buffer) => {
-                const text = buf.toString('utf8');
+                const text = decodeConsoleBuffer(buf);
                 chunks.push(text);
                 mirror.write(text);
                 if (

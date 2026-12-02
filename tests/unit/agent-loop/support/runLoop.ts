@@ -26,6 +26,7 @@ export type RunLoopOptions = {
 	weakProfile?: boolean;
 	planMode?: boolean;
 	askMode?: boolean;
+	exploreOnly?: boolean;
 	isolated?: boolean;
 	maxSteps?: number;
 	hardCap?: number;
@@ -232,6 +233,7 @@ export async function runLoop(opts: RunLoopOptions): Promise<RunLoopResult> {
 			weakProfile: opts.weakProfile !== false,
 			planMode: opts.planMode,
 			askMode: opts.askMode,
+			exploreOnly: opts.exploreOnly,
 			isolated: opts.isolated ?? true,
 			sessionId: opts.sessionId ?? null,
 		};

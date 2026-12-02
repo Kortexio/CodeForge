@@ -12,6 +12,7 @@ import { accessSync, constants } from 'fs';
 import { McpServerConfig } from '../settings/aiSettingsStore';
 import { parseEnvFile } from './mcpJsonFile';
 import { formatMcpResult } from './mcpResultFormat';
+import { formatMcpFailureEntry } from './mcpFailureKind';
 
 const MCP_HTTP_TIMEOUT_MS = 12_000;
 
@@ -207,8 +208,8 @@ export class McpClientManager {
 					}
 				} catch (err) {
 					const msg = err instanceof Error ? err.message : String(err);
-					this.output.appendLine(`[mcp] failed ${server.name}: ${msg}`);
-					failures.push(`${server.name}: ${msg}`);
+					this.output.appendLine(`[mcp] failed ${server.name}: ${msg}\nkind: mcp_failed`);
+					failures.push(formatMcpFailureEntry(server.name, msg));
 					const proc = this.processes.get(server.id);
 					if (proc) {
 						try {
@@ -239,7 +240,7 @@ export class McpClientManager {
 			this.lastRefreshSummary =
 				failures.length === 0
 					? `Loaded ${this.tools.length} tool(s) from ${enabled.length} server(s).`
-					: `Loaded ${this.tools.length} tool(s). Failures: ${failures.join(' | ')}`;
+					: `Loaded ${this.tools.length} tool(s). Failures: ${failures.join(' | ')}\nkind: mcp_failed`;
 			this.output.appendLine(`[mcp] ${this.lastRefreshSummary}`);
 		};
 

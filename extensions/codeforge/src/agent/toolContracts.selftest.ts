@@ -30,6 +30,14 @@ assert(/Browser:/i.test(coreOnly), 'core includes browser');
 assert(/web_search/i.test(coreOnly), 'core includes web');
 assert(/Computer:/i.test(coreOnly), 'core includes computer');
 assert(!/symbols\/definition/i.test(coreOnly), 'core omits navigation when inactive');
+assert(
+	/Locate code with one retrieve on the symptom/.test(coreOnly),
+	'retrieve-first locate rule in core contract'
+);
+assert(
+	/Issue independent retrieve\/read calls together/.test(coreOnly),
+	'parallel retrieve/read hint in core contract'
+);
 
 assert(
 	/Renaming or removing an identifier is done only when a search for the old name/.test(coreOnly),

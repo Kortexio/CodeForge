@@ -5,6 +5,7 @@
 import * as vscode from 'vscode';
 import {
 	ensureWorkspaceIndex,
+	getIndexedCount,
 	indexEmbeddings,
 } from './workspaceIndex';
 
@@ -13,6 +14,9 @@ const DEBOUNCE_MS = 5000;
 let debounceTimer: ReturnType<typeof setTimeout> | undefined;
 let watcher: vscode.FileSystemWatcher | undefined;
 let embeddingInFlight = false;
+const indexReadyEmitter = new vscode.EventEmitter<{ indexed: number; embedded: number }>();
+/** Fires after each successful refresh (lexical ± embeddings). */
+export const onWorkspaceIndexReady = indexReadyEmitter.event;
 
 function semanticIndexMode(): 'auto' | 'off' {
 	const v = vscode.workspace.getConfiguration('codeforge.ai').get<string>('semanticIndex');
@@ -34,7 +38,9 @@ export async function refreshWorkspaceIndex(opts?: {
 			embeddingInFlight = false;
 		}
 	}
-	return { indexed, embedded };
+	const result = { indexed: indexed || getIndexedCount(), embedded };
+	indexReadyEmitter.fire(result);
+	return result;
 }
 
 function scheduleRefresh(): void {
@@ -50,6 +56,7 @@ export function startWorkspaceIndexWatcher(
 	context: vscode.ExtensionContext
 ): vscode.Disposable[] {
 	const disposables: vscode.Disposable[] = [];
+	disposables.push(indexReadyEmitter);
 	void refreshWorkspaceIndex({ embeddings: true });
 
 	watcher?.dispose();
@@ -65,6 +72,11 @@ export function startWorkspaceIndexWatcher(
 			if (e.affectsConfiguration('codeforge.ai.semanticIndex')) {
 				scheduleRefresh();
 			}
+		})
+	);
+	disposables.push(
+		vscode.workspace.onDidChangeWorkspaceFolders(() => {
+			void refreshWorkspaceIndex({ embeddings: true });
 		})
 	);
 	for (const d of disposables) {

@@ -1,0 +1,53 @@
+import * as assert from 'assert';
+import { EditJournal } from './editJournal';
+
+async function main(): Promise<void> {
+	const j = new EditJournal();
+	j.setContext('sess-test-1', 1);
+	const files = new Map<string, string>([['a.ts', 'one']]);
+	await j.recordBeforeWrite('a.ts', async p => files.get(p));
+	files.set('a.ts', 'two');
+	j.setContext('sess-test-1', 2);
+	await j.recordBeforeWrite('b.ts', async () => undefined);
+	files.set('b.ts', 'new');
+
+	assert.equal(j.listPending().length, 2);
+	j.acceptPath('a.ts');
+	const pending = j.listPending();
+	assert.ok(pending.every(e => e.path === 'b.ts'), 'acceptPath keeps other files pending');
+
+	const reverted = await j.revertPath('b.ts', {
+		write: async (p, c) => {
+			files.set(p, c);
+		},
+		delete: async p => {
+			files.delete(p);
+		},
+	});
+	assert.equal(reverted, true);
+	assert.equal(files.has('b.ts'), false, 'created file deleted on revertPath');
+	assert.equal(j.listPending().length, 0);
+
+	j.setContext('sess-test-2', 1);
+	files.set('c.ts', 'before');
+	await j.recordBeforeWrite('c.ts', async p => files.get(p));
+	files.set('c.ts', 'after');
+	j.setContext('sess-test-2', 2);
+	await j.recordBeforeWrite('c.ts', async p => files.get(p));
+	files.set('c.ts', 'later');
+	const restored = await j.revertTurns(1, {
+		write: async (p, c) => {
+			files.set(p, c);
+		},
+		delete: async p => {
+			files.delete(p);
+		},
+		readRaw: async p => files.get(p),
+	});
+	assert.equal(restored, 1);
+	assert.equal(files.get('c.ts'), 'before', 'revertTurns restores first original');
+
+	console.log('editJournal.selftest: ok');
+}
+
+void main();

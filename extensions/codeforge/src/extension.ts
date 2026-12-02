@@ -274,6 +274,12 @@ export async function activate(context: vscode.ExtensionContext): Promise<CodeFo
     );
 
     context.subscriptions.push(
+        vscode.commands.registerCommand('codeforge.openWorkspaceFolder', async () => {
+            await vscode.commands.executeCommand('vscode.openFolder');
+        })
+    );
+
+    context.subscriptions.push(
         vscode.commands.registerCommand('codeforge.newChat', () => chatViewProvider.newChat())
     );
 

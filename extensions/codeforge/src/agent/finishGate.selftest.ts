@@ -94,6 +94,39 @@ assert(
 	!shouldRefuseDiagFinish({
 		effectfulCount: 0,
 		anyToolCount: 3,
+		diagFinishNudges: 0,
+		exploreOnly: true,
+	}),
+	'exploreOnly allows diagnose-only finish'
+);
+
+assert(
+	!shouldRequestSpecSelfCheck({
+		verifiedGreen: true,
+		writtenSourceCount: 1,
+		readSpecCount: 1,
+		writtenTestCount: 0,
+		specCheckNudges: 0,
+		exploreOnly: true,
+	}),
+	'exploreOnly skips spec self-check'
+);
+
+assert(
+	!shouldRequestRuntimeVerify({
+		verifiedGreen: true,
+		writtenSourceCount: 1,
+		runtimeObserveCount: 0,
+		runtimeVerifyNudges: 0,
+		exploreOnly: true,
+	}),
+	'exploreOnly skips runtime verify'
+);
+
+assert(
+	!shouldRefuseDiagFinish({
+		effectfulCount: 0,
+		anyToolCount: 3,
 		diagFinishNudges: 2,
 		maxDiagFinishNudges: 2,
 	}),

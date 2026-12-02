@@ -5,6 +5,7 @@
 import { spawn, SpawnOptionsWithoutStdio } from 'child_process';
 import * as path from 'path';
 import { killProcessTree } from './processKill';
+import { decodeConsoleBuffer } from './consoleDecode';
 
 export type SandboxLevel =
 	| 'safe-local'
@@ -299,12 +300,12 @@ function spawnOnce(
 		}, timeoutMs);
 
 		child.stdout?.on('data', (b: Buffer) => {
-			const s = b.toString('utf8');
+			const s = decodeConsoleBuffer(b);
 			chunksOut.push(s);
 			opts.onStdout?.(s);
 		});
 		child.stderr?.on('data', (b: Buffer) => {
-			const s = b.toString('utf8');
+			const s = decodeConsoleBuffer(b);
 			chunksErr.push(s);
 			opts.onStderr?.(s);
 		});

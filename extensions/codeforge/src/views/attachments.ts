@@ -361,7 +361,11 @@ export function parseDroppedUriList(raw: string): vscode.Uri[] {
 	const uris: vscode.Uri[] = [];
 	for (const line of lines) {
 		try {
-			uris.push(vscode.Uri.parse(line));
+			if (/^[a-zA-Z]:[\\/]/.test(line) || line.startsWith('\\\\')) {
+				uris.push(vscode.Uri.file(line));
+			} else {
+				uris.push(vscode.Uri.parse(line));
+			}
 		} catch {
 			/* skip */
 		}

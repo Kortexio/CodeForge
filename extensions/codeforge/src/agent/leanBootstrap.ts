@@ -6,6 +6,7 @@
 import * as vscode from 'vscode';
 import { clipData } from './clip';
 import { loadProjectStatus } from './projectStatus';
+import { ensureWorkspaceIndex, getIndexedCount, hasSemanticEmbeddings } from '../intelligence/workspaceIndex';
 
 export interface LeanBootstrapOpts {
 	workspaceRoot?: string;
@@ -45,6 +46,23 @@ export async function buildLeanContextPacket(
 		/* ignore */
 	}
 
+	let indexed = 0;
+	try {
+		await ensureWorkspaceIndex();
+		indexed = getIndexedCount();
+	} catch {
+		indexed = getIndexedCount();
+	}
+	const retrieveMode = hasSemanticEmbeddings()
+		? 'hybrid lexical+semantic'
+		: 'lexical-only (embeddings not ready)';
+
+	const nodeMajor = Number(process.versions.node.split('.')[0]) || 0;
+	const nodeNote =
+		nodeMajor > 0 && nodeMajor !== 20 && nodeMajor < 22
+			? `- Node: v${process.versions.node} (project engines prefer 20 or >=22)`
+			: `- Node: v${process.versions.node}`;
+
 	const markdown = [
 		'## CONTEXT',
 		`- Workspace: ${root}`,
@@ -52,6 +70,8 @@ export async function buildLeanContextPacket(
 		opts.model ? `- Model: ${opts.model}` : '',
 		`- Date: ${new Date().toISOString().slice(0, 10)}`,
 		`- Open file: ${openRel}`,
+		`- Index: ${indexed} paths; retrieve is ${retrieveMode}`,
+		nodeNote,
 		`- ${statusLine}`,
 		'Use retrieve/search/read for repo context. Call skill for playbooks. Prefer update_status when wrapping up.',
 	]
@@ -60,6 +80,6 @@ export async function buildLeanContextPacket(
 
 	return {
 		markdown,
-		badge: { indexed: 0, inContext: 0 },
+		badge: { indexed, inContext: 0 },
 	};
 }

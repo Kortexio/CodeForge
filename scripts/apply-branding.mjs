@@ -53,7 +53,11 @@ product.configurationDefaults = {
 	...(product.configurationDefaults || {}),
 	'workbench.sideBar.location': 'left',
 	'workbench.secondarySideBar.defaultVisibility': 'visible',
+	// Legacy flag (older builds). Title-bar Chat/Copilot control now keys off agentsControl.
 	'chat.commandCenter.enabled': false,
+	'chat.agentsControl.enabled': 'hidden',
+	'chat.unifiedAgentsBar.enabled': false,
+	// Hide built-in Copilot/Chat chrome; CodeForge ships its own Agent webview.
 	'chat.disableAIFeatures': true,
 	// Code-OSS lacks Microsoft's extension signing infrastructure.
 	'extensions.verifySignature': false,
@@ -85,6 +89,8 @@ if (trusted && !Array.isArray(trusted)) {
 if (product.defaultChatAgent) {
 	// SCM "Generate Commit Message" / "Resolve Conflicts with AI" call these,
 	// which starts Copilot Chat setup. CodeForge has its own agent.
+	// Do NOT delete defaultChatAgent entirely — the workbench reads entitlement
+	// fields without optional chaining and will fail to load the UI.
 	delete product.defaultChatAgent.generateCommitMessageCommand;
 	delete product.defaultChatAgent.resolveMergeConflictsCommand;
 }
@@ -120,6 +126,8 @@ console.log(`  nameShort: ${product.nameShort}`);
 console.log(`  applicationName: ${product.applicationName}`);
 console.log(`  dataFolderName: ${product.dataFolderName}`);
 console.log(`  chat.disableAIFeatures: ${product.configurationDefaults['chat.disableAIFeatures']}`);
+console.log(`  chat.agentsControl.enabled: ${product.configurationDefaults['chat.agentsControl.enabled']}`);
+console.log(`  defaultChatAgent: ${product.defaultChatAgent ? 'present (SCM hooks stripped)' : 'absent'}`);
 console.log(`  extensions.verifySignature: ${product.configurationDefaults['extensions.verifySignature']}`);
 console.log(`  security.workspace.trust.enabled: ${product.configurationDefaults['security.workspace.trust.enabled']}`);
 

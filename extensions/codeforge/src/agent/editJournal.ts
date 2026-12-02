@@ -3,8 +3,9 @@
  * Shell-side edits are not recorded.
  */
 
-import * as vscode from 'vscode';
+import { EventEmitter } from 'events';
 import * as path from 'path';
+import type * as vscode from 'vscode';
 
 export interface JournalFileEntry {
 	/** Workspace-relative path (forward slashes). */
@@ -33,8 +34,15 @@ export class EditJournal {
 	private turn = 0;
 	/** Turns whose pending bar has been accepted (implicit accept on next send). */
 	private acceptedTurns = new Set<number>();
-	private readonly _onDidChange = new vscode.EventEmitter<void>();
-	readonly onDidChange = this._onDidChange.event;
+	private readonly _emitter = new EventEmitter();
+	/** Same call shape as vscode.Event: (listener) => Disposable. */
+	readonly onDidChange = (listener: () => void): { dispose: () => void } => {
+		this._emitter.on('change', listener);
+		return { dispose: () => this._emitter.off('change', listener) };
+	};
+	private fireChange(): void {
+		this._emitter.emit('change');
+	}
 
 	setContext(sessionId: string, turn: number): void {
 		this.sessionId = sessionId;
@@ -55,7 +63,7 @@ export class EditJournal {
 		this.acceptedTurns.clear();
 		this.sessionId = null;
 		this.turn = 0;
-		this._onDidChange.fire();
+		this.fireChange();
 	}
 
 	/**
@@ -86,7 +94,7 @@ export class EditJournal {
 			sessionId: this.sessionId,
 			kind,
 		});
-		this._onDidChange.fire();
+		this.fireChange();
 	}
 
 	/** Pending = turns not yet accepted, for the current session. */
@@ -139,7 +147,47 @@ export class EditJournal {
 		for (const e of this.listPending()) {
 			this.acceptedTurns.add(e.turn);
 		}
-		this._onDidChange.fire();
+		this.fireChange();
+	}
+
+	/** Accept pending edits for one path (other pending files stay reviewable). */
+	acceptPath(relPath: string): void {
+		const rel = normalizeRel(relPath);
+		if (!this.sessionId) return;
+		const turns = new Set(
+			this.entries
+				.filter(e => e.sessionId === this.sessionId && e.path === rel)
+				.map(e => e.turn)
+		);
+		for (const t of turns) this.acceptedTurns.add(t);
+		this.fireChange();
+	}
+
+	/** Revert a single pending path to its first captured original this session. */
+	async revertPath(
+		relPath: string,
+		ops: { write: WriteRaw; delete: DeleteRaw }
+	): Promise<boolean> {
+		const rel = normalizeRel(relPath);
+		if (!this.sessionId) return false;
+		const sid = this.sessionId;
+		const forPath = this.entries
+			.filter(e => e.sessionId === sid && e.path === rel && !this.acceptedTurns.has(e.turn))
+			.sort((a, b) => a.turn - b.turn);
+		const first = forPath[0];
+		if (!first) return false;
+		if (first.originalContent === null) {
+			try {
+				await ops.delete(first.path);
+			} catch {
+				/* may already be gone */
+			}
+		} else {
+			await ops.write(first.path, first.originalContent);
+		}
+		this.entries = this.entries.filter(e => !(e.sessionId === sid && e.path === rel));
+		this.fireChange();
+		return true;
 	}
 
 	/**
@@ -178,7 +226,7 @@ export class EditJournal {
 		for (const t of [...this.acceptedTurns]) {
 			if (t >= fromTurn) this.acceptedTurns.delete(t);
 		}
-		this._onDidChange.fire();
+		this.fireChange();
 		return firstByPath.size;
 	}
 
@@ -190,8 +238,19 @@ export class EditJournal {
 	}
 }
 
+function workspaceRootFsPath(): string | undefined {
+	try {
+		// Lazy require so unit selftests can load EditJournal without vscode installed.
+		// eslint-disable-next-line @typescript-eslint/no-require-imports
+		const vs = require('vscode') as typeof import('vscode');
+		return vs.workspace.workspaceFolders?.[0]?.uri.fsPath;
+	} catch {
+		return undefined;
+	}
+}
+
 function normalizeRel(filePath: string): string {
-	const root = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
+	const root = workspaceRootFsPath();
 	let p = filePath.replace(/\\/g, '/');
 	if (root) {
 		const rootNorm = root.replace(/\\/g, '/');
@@ -227,10 +286,15 @@ function lineDiffCounts(before: string, after: string): { added: number; removed
 const ORIGINAL_SCHEME = 'codeforge-original';
 
 export class OriginalContentProvider implements vscode.TextDocumentContentProvider {
-	private readonly _onDidChange = new vscode.EventEmitter<vscode.Uri>();
-	readonly onDidChange = this._onDidChange.event;
+	private readonly _onDidChange: vscode.EventEmitter<vscode.Uri>;
+	readonly onDidChange: vscode.Event<vscode.Uri>;
 
-	constructor(private readonly journal: EditJournal) {}
+	constructor(private readonly journal: EditJournal) {
+		// eslint-disable-next-line @typescript-eslint/no-require-imports
+		const vs = require('vscode') as typeof import('vscode');
+		this._onDidChange = new vs.EventEmitter<vscode.Uri>();
+		this.onDidChange = this._onDidChange.event;
+	}
 
 	provideTextDocumentContent(uri: vscode.Uri): string {
 		const rel = decodeURIComponent(uri.path.replace(/^\//, ''));
@@ -241,7 +305,9 @@ export class OriginalContentProvider implements vscode.TextDocumentContentProvid
 	}
 
 	static uriFor(relPath: string): vscode.Uri {
-		return vscode.Uri.from({
+		// eslint-disable-next-line @typescript-eslint/no-require-imports
+		const vs = require('vscode') as typeof import('vscode');
+		return vs.Uri.from({
 			scheme: ORIGINAL_SCHEME,
 			path: '/' + relPath.replace(/\\/g, '/'),
 		});
@@ -273,7 +339,7 @@ export function toWorkspaceRel(filePath: string): string {
 }
 
 export function absFromRel(relPath: string): string {
-	const root = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
+	const root = workspaceRootFsPath();
 	if (!root) return relPath;
 	if (path.isAbsolute(relPath)) return relPath;
 	return path.join(root, relPath);

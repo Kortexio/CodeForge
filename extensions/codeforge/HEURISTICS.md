@@ -91,8 +91,11 @@ Classes:
 | Model retries `edit` whose `new_string` is already on disk (fake "missing brace") | replace | done — `applyEdit` returns `alreadyApplied` success so the 35B moves on |
 | Intent/continue enrich, thin-final/stuck soft nudges, write-count continue | remove | done — model works from system+tool contract; harness keeps protocol (length/JSON/budget) + tool gates only |
 | Stuck wrap used MAX_STEPS_PROMPT (wrong situation) / PT status labels | replace | done — `stuckWrapPrompt(cause)` vs `MAX_STEPS_PROMPT` vs `LENGTH_EXHAUSTED_PROMPT`; `loopExit` is `budget`/`stuck`/`length`; status/activity strings English |
-| Soft cache / noop-step stuck heuristics | replace | done — `loopDetector.ts` (identical call+result for 3 steps, UI unchanged ≥3); no explore-step soft/hard caps (Cursor/Claude Code style: unlimited reads within turn step budget) |
-| Soft explore-cap refused new reads and stalled T2 | remove | done — removed `EXPLORE_SOFT_CAP` / `EXPLORE_HARD_CAP`; budget exhaustion shows Continue button (`continueTurn`) instead of refusing reads |
+| Soft cache / noop-step stuck heuristics | replace | done — `loopDetector.ts` (identical call+result for 3 steps, UI unchanged ≥3); strong models keep unlimited reads within the turn step budget |
+| Soft explore-cap refused new reads and stalled T2 | remove | done — removed global `EXPLORE_SOFT_CAP` / `EXPLORE_HARD_CAP`; budget exhaustion shows Continue button (`continueTurn`) instead of refusing reads |
+| Weak models thrash with serial retrieve/search/grep before mutating | replace | done — `exploreCap.ts` (weak profile only: escalate then refuse after consecutive explore-only tools); identical retrieve/search query reuses `repeatedExploreRefusal` via `retrieveQueriesSeen`; thrash counters in `protocolTelemetry` + hysteresis `exploreThrash.*` |
+| Localized Windows cmd “command not found” (exit 1, pt-BR / U+FFFD) recorded as a verify command | replace | done — `commandNotFound` matches EN + accent-free `reconhecido como um comando`; structured `kind:` lines (`toolFailureKind.ts`) on shell/edit/timeout/MCP failures |
+| Lean-only turn-1 context forces the model to rediscover the repo | replace | done — slim `buildContextPacket` (retrieve) on step 1 with a weak char cap; prefetch/retrieve query prefers the last tool-error symptom |
 | Concrete tip after stuck still only re-reads | replace | done — stuck wrap says next turn must use edit/write/shell/browser; identical-repeat detector still stops loops |
 | Stale internal plan injection | replace | done — `internalPlans.ts` scoped to session/taskHash; archive on done/unrelated task |
 | Mechanical mid-compact digest | replace | done — structured LLM checkpoint (Objective / Work State / Next Move) with mechanical fallback |
@@ -139,14 +142,19 @@ Classes:
 | `reviewCore.ts` / `reviewPipeline.ts` | bug-hunting pipeline |
 | `chunker.ts` / `workspaceIndex.ts` / `rerank.ts` / `indexWatcher.ts` | hybrid retrieve index |
 | `toolHistory.ts` | soft/mid compact + read ledger |
-| `exploreMode.ts` | optional read-only explore subagent |
+| `exploreMode.ts` | read-only explore subagent + UI chip mode (`exploreOnly`) |
+| Explore chat mode | 4th chip / `/explore`: no oracle, no DIAG_ONLY, no web prefetch, no shell/writes — A1 regression was Agent+diag-only |
 | `modelProfile.ts` | per-model knobs (sampling, write cap, prompt extras, finish/orchestrator); disk under `~/.CodeForge/ai/model-profiles/` |
-| `protocolTelemetry.ts` | protocol aggregator + `runs.jsonl` / `rollup.json` per model |
-| `profileHysteresis.ts` | online flips at run start from rollup (write cap, tool temperature); quality knobs stay calibrate-only |
+| `protocolTelemetry.ts` | protocol aggregator + `runs.jsonl` / `rollup.json` per model (incl. explore thrash counters) |
+| `profileHysteresis.ts` | online flips at run start from rollup (write cap, tool temperature, explore thrash → weak knobs); quality knobs stay calibrate-only |
+| `toolFailureKind.ts` | closed English `kind:` labels for tool failures |
+| `exploreCap.ts` | weak-only consecutive explore streak → escalate / refuse |
 
 ## Pending
 
-No pending "replace" items. Model validation (bench CS1–CS6, T1–T4) runs in the IDE.
+No pending "replace" items for the local agentic core. Model validation (bench CS1–CS6, T1–T4) runs in the IDE.
+
+**Deferred scale moats** (only after harness + index + runtime + onboarding are green): Tab autocomplete cloud-grade, Bugbot/review SaaS, remote cloud index, always-on cloud agents. See roadmap plan Fase F.
 
 ## Baseline (traces, `--since 2026-09-20`)
 

@@ -27,7 +27,7 @@ export const CODEFORGE_LM_VENDOR = 'codeforge';
 const SESSION_MAP_KEY = 'codeforge.agents.chatSessions';
 const MODEL_ID_SEPARATOR = '::';
 
-export type AgentsMode = 'ask' | 'plan' | 'agent';
+export type AgentsMode = 'ask' | 'plan' | 'explore' | 'agent';
 
 export interface AgentsModel {
 	/** `serverId::model`, stable across reloads. */
@@ -235,7 +235,9 @@ export function createAgentsRequestHandler(
 }
 
 function normalizeAgentsMode(value: unknown): AgentsMode | undefined {
-	return value === 'ask' || value === 'plan' || value === 'agent' ? value : undefined;
+	return value === 'ask' || value === 'plan' || value === 'explore' || value === 'agent'
+		? value
+		: undefined;
 }
 
 function normalizePermission(value: unknown): PermissionLevel | undefined {

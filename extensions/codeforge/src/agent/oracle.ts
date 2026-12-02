@@ -104,9 +104,18 @@ export function serializeOracleConfig(cfg: OracleConfig): string {
 export function commandNotFound(shellOutput: string): boolean {
 	const exit = exitCodeOf(shellOutput);
 	if (exit === 9009 || exit === 127) return true;
-	return /is not recognized as an internal or external command|is not recognized as the name of a cmdlet|: command not found|: not found$/im.test(
-		shellOutput
-	);
+	if (
+		/is not recognized as (?:an internal or external command|the name of a cmdlet)|: command not found|: not found$/im.test(
+			shellOutput
+		)
+	) {
+		return true;
+	}
+	// Localized cmd.exe (pt-BR). Accented letters may arrive clean (UTF-8), as
+	// U+FFFD when OEM bytes are decoded as UTF-8, or as latin1 mojibake — the
+	// accent-free stem "reconhecido como um comando" survives all three.
+	if (/reconhecido\s+como\s+um\s+comando/i.test(shellOutput)) return true;
+	return false;
 }
 
 /**

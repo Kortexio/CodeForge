@@ -35,6 +35,7 @@ import {
 import { SessionStore, type MessageTimings } from '../sessions/sessionStore';
 import { getApprovalPolicy, PermissionLevel } from '../policy/approvalPolicy';
 import { ensureWorkspaceIndex, getIndexedCount } from '../intelligence/workspaceIndex';
+import { onWorkspaceIndexReady } from '../intelligence/indexWatcher';
 import {
 	PendingAttachment,
 	attachmentFromBlob,
@@ -82,7 +83,7 @@ import {
 
 const OPEN_TABS_KEY = 'codeforge.ai.openSessionIds';
 
-type AgentMode = 'ask' | 'plan' | 'agent';
+type AgentMode = 'ask' | 'plan' | 'explore' | 'agent';
 type Permissions = PermissionLevel;
 
 export type { ExternalChatHandle, ExternalChatSession };
@@ -190,6 +191,8 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
 	private _protocolMeta:
 		| { serverId: string; model: string; startedAt: number }
 		| undefined;
+	/** Live thrash counters mirrored into the composer chip (zeros stay hidden). */
+	private _protocolThrash = { exploreCalls: 0, exploreQueryRepeats: 0, exploreCapHits: 0 };
 	private _openSessionIds: string[] = [];
 	private _turnReasoning = '';
 	private _turnTimings: MessageTimings | undefined;
@@ -274,6 +277,15 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
 			this._contextBadge = { indexed: getIndexedCount(), inContext: this._contextBadge.inContext };
 			this.pushConfig();
 		});
+		context?.subscriptions.push(
+			onWorkspaceIndexReady(({ indexed }) => {
+				this._contextBadge = {
+					indexed,
+					inContext: this._contextBadge.inContext,
+				};
+				this.pushConfig();
+			})
+		);
 		void agentsMdExists().then(v => {
 			this._hasAgentsMd = v;
 			this.pushConfig();
@@ -826,9 +838,11 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
 			model: model || 'unknown',
 			startedAt: Date.now(),
 		};
+		this._protocolThrash = { exploreCalls: 0, exploreQueryRepeats: 0, exploreCapHits: 0 };
 		this.startStallTimer();
 		this.updateView();
 		this.pushQueue();
+		this.pushConfig();
 
 		this._lastLoopExit = undefined;
 		let loopExit = 'done' as LoopExit;
@@ -904,6 +918,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
 			this._protocolAgg = undefined;
 			this._protocolMeta = undefined;
 			this._abort = undefined;
+			/* Keep last thrash snapshot on the chip until the next turn clears it. */
 			this._pendingImages = [];
 			this._running = false;
 			this.stopStallTimer();
@@ -918,8 +933,25 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
 
 	private observeActivity(ev: AgentActivityEvent): void {
 		this._turnObserver?.onActivity(ev);
-		this.pushActivity(ev);
+		// Observe before UI so thrash snapshot includes this event.
 		this._protocolAgg?.observe(ev);
+		if (ev.kind === 'protocol' && this._protocolAgg) {
+			const p = this._protocolAgg.snapshot().protocol;
+			const next = {
+				exploreCalls: p.exploreCalls,
+				exploreQueryRepeats: p.exploreQueryRepeats,
+				exploreCapHits: p.exploreCapHits,
+			};
+			if (
+				next.exploreCalls !== this._protocolThrash.exploreCalls ||
+				next.exploreQueryRepeats !== this._protocolThrash.exploreQueryRepeats ||
+				next.exploreCapHits !== this._protocolThrash.exploreCapHits
+			) {
+				this._protocolThrash = next;
+				this.pushConfig();
+			}
+		}
+		this.pushActivity(ev);
 	}
 
 	private enqueueMessage(text: string, mode?: AgentMode): void {
@@ -1170,6 +1202,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
 			hasKey: configured,
 			workspace: this._bridge.getWorkspaceRoot() ?? null,
 			badge: this._contextBadge,
+			thrash: this._protocolThrash,
 			contextUsage: this._contextUsage,
 			editSummary: this._editSummary,
 			running: this._running,
@@ -1370,17 +1403,64 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
 		for (const e of pending) {
 			if (!byPath.has(e.path)) byPath.set(e.path, e);
 		}
-		for (const e of byPath.values()) {
-			const abs = absFromRel(e.path);
-			const left = OriginalContentProvider.uriFor(e.path);
-			const right = vscode.Uri.file(abs);
-			await vscode.commands.executeCommand(
-				'vscode.diff',
-				left,
-				right,
-				`${e.path} (original ↔ current)`
-			);
+		const paths = [...byPath.keys()];
+		const pick = await vscode.window.showQuickPick(
+			[
+				{ label: '$(diff) Review all diffs', id: 'all' as const },
+				...paths.map(p => ({
+					label: p,
+					description: 'Accept or revert this file',
+					id: p,
+				})),
+			],
+			{ title: 'Pending agent edits' }
+		);
+		if (!pick) return;
+		if (pick.id === 'all') {
+			for (const e of byPath.values()) {
+				const abs = absFromRel(e.path);
+				const left = OriginalContentProvider.uriFor(e.path);
+				const right = vscode.Uri.file(abs);
+				await vscode.commands.executeCommand(
+					'vscode.diff',
+					left,
+					right,
+					`${e.path} (original ↔ current)`
+				);
+			}
+			return;
 		}
+		const action = await vscode.window.showQuickPick(
+			[
+				{ label: '$(check) Accept this file', id: 'accept' as const },
+				{ label: '$(discard) Revert this file', id: 'revert' as const },
+				{ label: '$(diff) Open diff', id: 'diff' as const },
+			],
+			{ title: pick.id }
+		);
+		if (!action) return;
+		if (action.id === 'accept') {
+			getEditJournal().acceptPath(pick.id);
+			await this.refreshEditSummary();
+			void vscode.window.showInformationMessage(`Accepted ${pick.id}`);
+			return;
+		}
+		if (action.id === 'revert') {
+			await getEditJournal().revertPath(pick.id, {
+				write: (p, c) => this._bridge.writeRaw(p, c),
+				delete: p => this._bridge.deleteRaw(p),
+			});
+			await this.refreshEditSummary();
+			void vscode.window.showInformationMessage(`Reverted ${pick.id}`);
+			return;
+		}
+		const abs = absFromRel(pick.id);
+		await vscode.commands.executeCommand(
+			'vscode.diff',
+			OriginalContentProvider.uriFor(pick.id),
+			vscode.Uri.file(abs),
+			`${pick.id} (original ↔ current)`
+		);
 	}
 
 	private async restoreCheckpoint(messageIndex: number): Promise<void> {
@@ -1446,13 +1526,23 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
 		const root = this._bridge.getWorkspaceRoot();
 		let { server, model } = this._store.getActiveSelection();
 
+		if (!root) {
+			return [
+				`No workspace folder is open.`,
+				``,
+				`Open a project folder first (File → Open Folder, or Command Palette → CodeForge AI: Open Workspace Folder).`,
+				`Then: pick a model → optional Settings → Benchmark calibrate → send your first task.`,
+				`Shell, list, write, and retrieve need a workspace root.`,
+			].join('\n');
+		}
+
 		if (!server) {
 			return [
 				`No AI server configured.`,
-				`Workspace: ${root ?? '(none — open a folder)'}`,
+				`Workspace: ${root}`,
 				``,
 				`Add a server in Settings (⚙) or Command Palette → CodeForge AI: Settings.`,
-				`Then pick a model with the chip above.`,
+				`Then pick a model with the chip above. Optional: Settings → Benchmark to calibrate weak vs strong.`,
 			].join('\n');
 		}
 
@@ -1551,6 +1641,57 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
 				hardCap: 40,
 				weakProfile: weakAsk,
 				askMode: true,
+			});
+		}
+
+		if (this._mode === 'explore') {
+			if (!apiKey && provider !== 'ollama' && provider !== 'lmstudio' && provider !== 'vllm') {
+				return [
+					`Explore mode — add an API key for ${server.name} in Settings.`,
+					`Workspace: ${root ?? '(none)'}`,
+				].join('\n');
+			}
+			const weakExplore = this.detectWeakHarness(server, activeModel);
+			const cfgExplore = vscode.workspace.getConfiguration('codeforge.ai');
+			return runAgentWithTools({
+				bridge: this._bridge,
+				provider,
+				apiKey,
+				model: activeModel,
+				baseUrl,
+				workspaceRoot: root,
+				task,
+				images,
+				history: this.getHistoryForLlm(),
+				cancelled: () => this._cancelled,
+				abortSignal: this._abort?.signal,
+				numCtx,
+				forceJson: server.forceJson === true,
+				sampling: server.sampling,
+				serverId: server.id,
+				onStatus: text => this.setPendingLiveStatus(text),
+				onStreamingText: text => this.pushStreamingText(text),
+				onActivity: ev => this.observeActivity(ev),
+				onLoopExit: exit => {
+					this._lastLoopExit = exit;
+				},
+				onContextBadge: badge => {
+					this._contextBadge = badge;
+					this.pushConfig();
+				},
+				onContextUsage: usage => {
+					this._contextUsage = usage;
+					this.pushConfig();
+				},
+				onTurnMetrics: metrics => this.applyTurnMetrics(metrics),
+				drainSteering: () => this.takeSteering(),
+				sessionStore: this._sessions,
+				sessionId: this._currentSessionId,
+				turnIndex: this._currentTurn,
+				maxSteps: cfgExplore.get<number>('agentCheckpointSteps') ?? 20,
+				hardCap: 40,
+				weakProfile: weakExplore,
+				exploreOnly: true,
 			});
 		}
 
@@ -1931,7 +2072,12 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
 					return true;
 				}
 				this._runKind = command;
-				await this.runTask(task, this._mode === 'ask' || this._mode === 'plan' ? 'agent' : undefined);
+				await this.runTask(
+					task,
+					this._mode === 'ask' || this._mode === 'plan' || this._mode === 'explore'
+						? 'agent'
+						: undefined
+				);
 				return true;
 			}
 			case 'help':
@@ -1949,6 +2095,14 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
 					'Switched to Ask mode — read/search/web tools only (no edits or shell).'
 				);
 				return true;
+			case 'explore':
+				await this.setMode('explore');
+				this.addMessage('user', '/explore');
+				this.addMessage(
+					'assistant',
+					'Switched to Explore mode — find in the repo (read/search/retrieve); no edits, shell, or oracle.'
+				);
+				return true;
 			case 'plan':
 				await this.setMode('plan');
 				this.addMessage('user', '/plan');
@@ -1958,6 +2112,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
 				);
 				return true;
 			case 'agent':
+				await this.setMode('agent');
 				await this.setPermissions('default');
 				this.addMessage('user', '/agent');
 				this.addMessage('assistant', 'Switched to Agent mode (Default permissions).');
@@ -2479,7 +2634,7 @@ function looksLikeContinue(text: string): boolean {
 }
 
 function normalizeMode(mode: unknown): AgentMode {
-	if (mode === 'ask' || mode === 'plan') return mode;
+	if (mode === 'ask' || mode === 'plan' || mode === 'explore') return mode;
 	// Legacy "auto" → agent (permissions handled separately).
 	return 'agent';
 }

@@ -7,6 +7,7 @@
  */
 
 import {
+	exploreThrashRate,
 	loadModelRollup,
 	runsForConfig,
 	runsForSource,
@@ -179,6 +180,29 @@ export function applyOnlineHysteresis(profile: ModelProfile): HysteresisResult {
 				flips.push({ rule: 'toolTemp.revert', from, to });
 				next.sampling[slice].temperature = to;
 			}
+		}
+	}
+
+	const thrash = exploreThrashRate(evidenceRuns);
+	if (!isFrozen(next, 'exploreThrash') && thrash >= 0.25) {
+		if (!next.prompt.forcedWeakSkill) {
+			pushHistory(next, 'exploreThrash.forcedWeakSkill', false, true, {
+				rate: thrash,
+				runs: evidenceRuns.length,
+				configHash,
+			});
+			flips.push({ rule: 'exploreThrash.forcedWeakSkill', from: false, to: true });
+			next.prompt.forcedWeakSkill = true;
+		}
+		if (next.weak.maxWritesWithoutBuild > 2) {
+			const from = next.weak.maxWritesWithoutBuild;
+			pushHistory(next, 'exploreThrash.writeCap', from, 2, {
+				rate: thrash,
+				runs: evidenceRuns.length,
+				configHash,
+			});
+			flips.push({ rule: 'exploreThrash.writeCap', from, to: 2 });
+			next.weak.maxWritesWithoutBuild = 2;
 		}
 	}
 

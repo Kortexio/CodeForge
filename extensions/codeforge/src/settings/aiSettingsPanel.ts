@@ -1175,6 +1175,7 @@ export class AiSettingsPanel {
         <div class="row"><label>Mode</label>
           <select id="agentMode">
             <option value="ask">ask</option>
+            <option value="explore">explore</option>
             <option value="plan">plan</option>
             <option value="agent">agent</option>
           </select>
@@ -1506,7 +1507,10 @@ export class AiSettingsPanel {
   function renderAgent() {
     if (agentDirty || !agent) return;
     document.getElementById('agentEnabled').checked = !!agent.enabled;
-    document.getElementById('agentMode').value = (agent.mode === 'ask' || agent.mode === 'plan') ? agent.mode : 'agent';
+    document.getElementById('agentMode').value =
+      (agent.mode === 'ask' || agent.mode === 'plan' || agent.mode === 'explore')
+        ? agent.mode
+        : 'agent';
     const weakMode = agent.weakModelMode === 'on' || agent.weakModelMode === 'force' ? 'on' : 'off';
     document.getElementById('agentWeakMode').value = weakMode;
     document.getElementById('agentCollapse').checked = !!agent.collapseToolCards;

@@ -6,6 +6,7 @@
  * - Strip upstream Copilot / Claude / Codex npm deps CodeForge does not ship
  */
 
+import { createHash } from 'crypto';
 import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
@@ -962,4 +963,142 @@ function builtinChatEnabled(): boolean {
 			console.log('Patched git repository.ts to skip the built-in chat');
 		}
 	}
+}
+
+// Upstream blocks webview pointer events on every drag so editor groups can claim
+// the drop (hold Shift to unblock). CodeForge Agent lives in a sidebar webview —
+// Explorer→Agent attach must work without Shift.
+patchFile(
+	'src/vs/workbench/contrib/webview/browser/webviewElement.ts',
+	'Webview keeps pointer events during drag (Explorer→Agent DnD)',
+	[
+		{
+			from: `\tprotected _startBlockingIframeDragEvents(): void {\n\t\tif (this.element) {\n\t\t\tthis.element.style.pointerEvents = 'none';\n\t\t}\n\t}`,
+			to: `\tprotected _startBlockingIframeDragEvents(): void {\n\t\t// CodeForge: keep webview interactive so Explorer→Agent drops work without Shift.\n\t}`,
+		},
+	]
+);
+
+/**
+ * Same DnD unblock for an already-built / installed app (no vscode/ tree required).
+ * Looks at CODEFORGE_APP, then C:\\CodeForge, then ./CodeForge next to the repo.
+ */
+function vscodeProductChecksum(filePath) {
+	return createHash('sha256').update(fs.readFileSync(filePath)).digest('base64').replace(/=+$/, '');
+}
+function patchPackagedWebviewDnD(appRoot) {
+	const targets = [
+		{
+			file: path.join(appRoot, 'resources', 'app', 'out', 'vs', 'workbench', 'workbench.desktop.main.js'),
+			checksumKey: 'vs/workbench/workbench.desktop.main.js',
+		},
+		{
+			file: path.join(appRoot, 'resources', 'app', 'out', 'vs', 'sessions', 'sessions.desktop.main.js'),
+			checksumKey: 'vs/sessions/sessions.desktop.main.js',
+		},
+		{
+			file: path.join(appRoot, 'out', 'vs', 'workbench', 'workbench.desktop.main.js'),
+			checksumKey: 'vs/workbench/workbench.desktop.main.js',
+		},
+	];
+	const oldBody =
+		`_startBlockingIframeDragEvents() {\n    if (this.element) {\n      this.element.style.pointerEvents = "none";\n    }\n  }`;
+	const newBody =
+		`_startBlockingIframeDragEvents() {\n    // CodeForge: keep webview interactive so Explorer→Agent drops work without Shift\n  }`;
+	const touchedKeys = [];
+	for (const { file, checksumKey } of targets) {
+		if (!fs.existsSync(file)) continue;
+		const raw = fs.readFileSync(file, 'utf8');
+		if (raw.includes('CodeForge: keep webview interactive')) {
+			console.log(`Webview DnD unblock already in ${file}`);
+			touchedKeys.push({ file, checksumKey });
+			continue;
+		}
+		if (!raw.includes(oldBody)) {
+			console.warn(`Webview DnD unblock: anchor missing in ${file}`);
+			continue;
+		}
+		fs.writeFileSync(file, raw.replaceAll(oldBody, newBody), 'utf8');
+		console.log(`Patched webview DnD unblock: ${file}`);
+		touchedKeys.push({ file, checksumKey });
+	}
+	const productPath = path.join(appRoot, 'resources', 'app', 'product.json');
+	if (!touchedKeys.length || !fs.existsSync(productPath)) {
+		return;
+	}
+	let productRaw = fs.readFileSync(productPath, 'utf8');
+	let productChanged = false;
+	for (const { file, checksumKey } of touchedKeys) {
+		if (!fs.existsSync(file)) continue;
+		const next = vscodeProductChecksum(file);
+		const re = new RegExp(`("${checksumKey.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}":\\s*")[^"]+(")`);
+		if (!re.test(productRaw)) continue;
+		const updated = productRaw.replace(re, `$1${next}$2`);
+		if (updated !== productRaw) {
+			productRaw = updated;
+			productChanged = true;
+			console.log(`Updated product.json checksum for ${checksumKey}`);
+		}
+	}
+	if (productChanged) {
+		fs.writeFileSync(productPath, productRaw, 'utf8');
+	}
+}
+const packagedAppCandidates = [
+	process.env.CODEFORGE_APP,
+	'C:\\CodeForge',
+	path.join(root, 'CodeForge'),
+].filter(Boolean);
+for (const app of packagedAppCandidates) {
+	if (fs.existsSync(app)) {
+		patchPackagedWebviewDnD(app);
+		break;
+	}
+}
+
+// Drop Copilot setup / "hide AI features" from the command palette — CodeForge
+// never re-enables the built-in Copilot Chat chrome.
+const chatSetupCandidates = [
+	path.join(root, 'vscode', 'src', 'vs', 'workbench', 'contrib', 'chat', 'browser', 'chatSetup', 'chatSetupContributions.ts'),
+	path.join(root, 'vscode', 'src', 'vs', 'workbench', 'contrib', 'chat', 'browser', 'chatSetupContributions.ts'),
+	path.join(root, 'vscode', 'src', 'vs', 'workbench', 'contrib', 'chat', 'browser', 'chat.contribution.ts'),
+];
+for (const setupPath of chatSetupCandidates) {
+	if (!fs.existsSync(setupPath)) {
+		continue;
+	}
+	let setupSrc = fs.readFileSync(setupPath, 'utf8');
+	const setupMarker = 'CodeForge: hide Copilot setup from command palette';
+	if (setupSrc.includes(setupMarker)) {
+		console.log(`Copilot setup F1 hide already applied (${path.basename(setupPath)})`);
+		break;
+	}
+	let changed = false;
+	if (setupSrc.includes('Use AI Features with Copilot for free')) {
+		const withF1 = setupSrc.replace(
+			/(title:\s*ChatSetupTriggerAction\.CHAT_SETUP_ACTION_LABEL,\s*\n\s*category:\s*CHAT_CATEGORY,\s*\n\s*)f1:\s*true/,
+			`$1// ${setupMarker}\n\t\t\tf1: false`
+		);
+		if (withF1 !== setupSrc) {
+			setupSrc = withF1;
+			changed = true;
+		}
+	}
+	if (setupSrc.includes('Learn How to Hide AI Features')) {
+		const withHide = setupSrc.replace(
+			/(title:\s*ChatSetupHideAction\.TITLE,\s*\n\s*)f1:\s*true/,
+			`$1// ${setupMarker}\n\t\t\tf1: false`
+		);
+		if (withHide !== setupSrc) {
+			setupSrc = withHide;
+			changed = true;
+		}
+	}
+	if (changed) {
+		fs.writeFileSync(setupPath, setupSrc, 'utf8');
+		console.log(`Patched ${path.relative(root, setupPath)}: Copilot setup hidden from F1`);
+	} else {
+		console.warn(`Found Copilot setup strings in ${path.relative(root, setupPath)} but could not patch f1`);
+	}
+	break;
 }

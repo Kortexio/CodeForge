@@ -20,6 +20,12 @@ export const PROTOCOL_COUNTER_KEYS = [
 	'escalatedRounds',
 	/** Calls to the no-side-effect `think` tool. */
 	'thinkToolCalls',
+	/** Successful retrieve/search/list/read tools (explore surface). */
+	'exploreCalls',
+	/** Identical retrieve/search query refused as already explored. */
+	'exploreQueryRepeats',
+	/** Weak explore-cap escalate or refuse events. */
+	'exploreCapHits',
 	'systemChars',
 	'toolsChars',
 ] as const;
@@ -55,6 +61,9 @@ export function emptyProtocolCounters(): ProtocolCounters {
 		reasoningRounds: 0,
 		escalatedRounds: 0,
 		thinkToolCalls: 0,
+		exploreCalls: 0,
+		exploreQueryRepeats: 0,
+		exploreCapHits: 0,
 		systemChars: 0,
 		toolsChars: 0,
 	};
@@ -171,6 +180,18 @@ export type ProtocolRollup = {
 	/** Last N runs (newest last). */
 	recent: RunTelemetryRecord[];
 };
+
+/** Repeat / explore ratio across runs (0 when too little explore evidence). */
+export function exploreThrashRate(runs: RunTelemetryRecord[], minExplore = 20): number {
+	let explore = 0;
+	let repeats = 0;
+	for (const r of runs) {
+		explore += Number(r.protocol?.exploreCalls ?? 0) || 0;
+		repeats += Number(r.protocol?.exploreQueryRepeats ?? 0) || 0;
+	}
+	if (explore < minExplore) return 0;
+	return repeats / explore;
+}
 
 function ensureDirSync(dir: string): void {
 	fs.mkdirSync(dir, { recursive: true });

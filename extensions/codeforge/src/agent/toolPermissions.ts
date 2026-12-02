@@ -122,7 +122,8 @@ export const PLAN_ALLOWED_TOOLS = [
 /** Method coach: JSON reply only; harness writes habits.json + SKILL.md. */
 export const COACH_ALLOWED_TOOLS = ['think', 'update_status'] as const;
 
-const EXPLORE_ALLOWED = [
+/** Explore / find-in-repo surface (no shell or writes). */
+export const EXPLORE_ALLOWED_TOOLS = [
 	'read',
 	'list',
 	'search',
@@ -140,6 +141,8 @@ const EXPLORE_ALLOWED = [
 	'web_search',
 	'web_fetch',
 ] as const;
+
+const EXPLORE_ALLOWED = EXPLORE_ALLOWED_TOOLS;
 
 /**
  * Default Agent surface: CORE (web, browser, and computer are always on for build).

@@ -57,6 +57,8 @@ export function isEffectfulTool(name: string, command?: string, declared?: Reado
 export type DiagFinishGateInput = {
 	planMode?: boolean;
 	askMode?: boolean;
+	/** Find-in-repo mode: same finish policy as ask (no effectful demand). */
+	exploreOnly?: boolean;
 	coachMode?: boolean;
 	statusQuestion?: boolean;
 	/** Model claimed blocked: <reason>. */
@@ -81,7 +83,15 @@ export type DiagFinishGateInput = {
  * (or blocked:) instead of accepting a diagnosis-only wrap-up.
  */
 export function shouldRefuseDiagFinish(input: DiagFinishGateInput): boolean {
-	if (input.planMode || input.askMode || input.coachMode || input.statusQuestion) return false;
+	if (
+		input.planMode ||
+		input.askMode ||
+		input.exploreOnly ||
+		input.coachMode ||
+		input.statusQuestion
+	) {
+		return false;
+	}
 	if (input.blocked) return false;
 	if (input.effectfulCount > 0) return false;
 	if (input.anyToolCount < 1 && !input.requireEffect) return false;
@@ -93,6 +103,7 @@ export function shouldRefuseDiagFinish(input: DiagFinishGateInput): boolean {
 export type SpecSelfCheckInput = {
 	planMode?: boolean;
 	askMode?: boolean;
+	exploreOnly?: boolean;
 	coachMode?: boolean;
 	statusQuestion?: boolean;
 	blocked?: boolean;
@@ -117,7 +128,15 @@ export type SpecSelfCheckInput = {
  * or no tests were touched. Path/oracle state only — not reply-text sniffing.
  */
 export function shouldRequestSpecSelfCheck(input: SpecSelfCheckInput): boolean {
-	if (input.planMode || input.askMode || input.coachMode || input.statusQuestion) return false;
+	if (
+		input.planMode ||
+		input.askMode ||
+		input.exploreOnly ||
+		input.coachMode ||
+		input.statusQuestion
+	) {
+		return false;
+	}
 	if (input.blocked) return false;
 	if (input.specSelfCheckEnabled === false) return false;
 	if (!input.verifiedGreen) return false;
@@ -193,6 +212,7 @@ export function countsAsRuntimeObserve(
 export type RuntimeVerifyInput = {
 	planMode?: boolean;
 	askMode?: boolean;
+	exploreOnly?: boolean;
 	coachMode?: boolean;
 	statusQuestion?: boolean;
 	blocked?: boolean;
@@ -216,7 +236,15 @@ export type RuntimeVerifyInput = {
  * the running app (browser or non-oracle shell). Path/tool counts only.
  */
 export function shouldRequestRuntimeVerify(input: RuntimeVerifyInput): boolean {
-	if (input.planMode || input.askMode || input.coachMode || input.statusQuestion) return false;
+	if (
+		input.planMode ||
+		input.askMode ||
+		input.exploreOnly ||
+		input.coachMode ||
+		input.statusQuestion
+	) {
+		return false;
+	}
 	if (input.blocked) return false;
 	if (input.runtimeVerifyEnabled === false) return false;
 	if (!input.verifiedGreen) return false;

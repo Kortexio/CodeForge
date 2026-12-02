@@ -430,6 +430,18 @@ export function getChatViewHtml(assets: ChatViewAssets): string {
   }
   .ctx-ring.visible { display: inline-flex; }
   .ctx-ring svg { position: absolute; inset: 0; }
+  .index-badge {
+    display: none; align-items: center; font-size: 0.7em;
+    color: var(--vscode-descriptionForeground); white-space: nowrap;
+    max-width: 9.5em; overflow: hidden; text-overflow: ellipsis;
+  }
+  .index-badge.visible { display: inline-flex; }
+  .thrash-badge {
+    display: none; align-items: center; font-size: 0.68em;
+    color: var(--vscode-descriptionForeground); white-space: nowrap;
+    max-width: 11em; overflow: hidden; text-overflow: ellipsis;
+  }
+  .thrash-badge.visible { display: inline-flex; }
   .send, .stop {
     border: 0; border-radius: 50%; width: 32px; height: 32px; font: inherit; cursor: pointer;
     display: grid; place-items: center; padding: 0;
@@ -535,7 +547,11 @@ export function getChatViewHtml(assets: ChatViewAssets): string {
         </div>
         <div class="mode-item" data-mode="plan">
           <span class="name">Plan</span>
-          <span class="desc">Explore and write a plan (no code writes)</span>
+          <span class="desc">Explore and write a plan</span>
+        </div>
+        <div class="mode-item" data-mode="explore">
+          <span class="name">Explore</span>
+          <span class="desc">Find in repo — no edits/shell/oracle</span>
         </div>
         <div class="mode-item" data-mode="ask">
           <span class="name">Ask</span>
@@ -553,6 +569,8 @@ export function getChatViewHtml(assets: ChatViewAssets): string {
           <button type="button" class="perm-chip" id="permChip" title="Permissions">Default</button>
         </div>
         <div class="composer-actions-end">
+          <span class="index-badge" id="indexBadge" title="Workspace index"></span>
+          <span class="thrash-badge" id="thrashBadge" title="Explore thrash"></span>
           <span class="ctx-ring" id="ctxRing" title="Context usage">
             <svg viewBox="0 0 28 28" width="28" height="28" aria-hidden="true">
               <circle cx="14" cy="14" r="11" fill="none" stroke="var(--vscode-panel-border)" stroke-width="2.5"/>
@@ -600,6 +618,7 @@ export function getChatViewHtml(assets: ChatViewAssets): string {
   let queuedItems = [];
   let contextUsage = null;
   let contextBadge = { indexed: 0, inContext: 0 };
+  let protocolThrash = { exploreCalls: 0, exploreQueryRepeats: 0, exploreCapHits: 0 };
   let editSummary = null;
   let openTabs = [];
   let activeTabId = null;
@@ -611,6 +630,7 @@ export function getChatViewHtml(assets: ChatViewAssets): string {
   const MODES = [
     { id: 'agent', label: 'Agent', desc: 'Edits and runs tools' },
     { id: 'plan', label: 'Plan', desc: 'Explore and write a plan' },
+    { id: 'explore', label: 'Explore', desc: 'Find in repo — no edits/shell/oracle' },
     { id: 'ask', label: 'Ask', desc: 'Read/search/web — no edits' },
   ];
 
@@ -635,6 +655,8 @@ export function getChatViewHtml(assets: ChatViewAssets): string {
   const changesBar = document.getElementById('changesBar');
   const changesSummary = document.getElementById('changesSummary');
   const ctxRing = document.getElementById('ctxRing');
+  const indexBadge = document.getElementById('indexBadge');
+  const thrashBadge = document.getElementById('thrashBadge');
   const ctxArc = document.getElementById('ctxArc');
   const ctxPct = document.getElementById('ctxPct');
 
@@ -755,7 +777,7 @@ export function getChatViewHtml(assets: ChatViewAssets): string {
     closeModeMenu();
   }
   function cycleMode() {
-    const order = ['agent', 'plan', 'ask'];
+    const order = ['agent', 'plan', 'explore', 'ask'];
     setMode(order[(order.indexOf(mode) + 1) % order.length]);
   }
   function openModeMenu() { modeMenuOpen = true; modeMenu.classList.add('open'); }
@@ -774,6 +796,45 @@ export function getChatViewHtml(assets: ChatViewAssets): string {
     ctxPct.textContent = pct + '%';
     ctxRing.title = used + ' / ' + limit + ' tokens';
     ctxRing.classList.add('visible');
+  }
+
+  function syncIndexBadge() {
+    if (!indexBadge) return;
+    const indexed = contextBadge && contextBadge.indexed ? contextBadge.indexed : 0;
+    const inContext = contextBadge && contextBadge.inContext ? contextBadge.inContext : 0;
+    if (indexed <= 0) {
+      indexBadge.classList.remove('visible');
+      indexBadge.textContent = '';
+      return;
+    }
+    indexBadge.textContent = inContext > 0
+      ? (indexed + ' idx · ' + inContext + ' ctx')
+      : (indexed + ' indexed');
+    indexBadge.title = indexed + ' files indexed'
+      + (inContext > 0 ? (' · ' + inContext + ' in context') : '');
+    indexBadge.classList.add('visible');
+  }
+
+  function syncThrashBadge() {
+    if (!thrashBadge) return;
+    const explore = protocolThrash && protocolThrash.exploreCalls ? protocolThrash.exploreCalls : 0;
+    const repeats = protocolThrash && protocolThrash.exploreQueryRepeats
+      ? protocolThrash.exploreQueryRepeats : 0;
+    const cap = protocolThrash && protocolThrash.exploreCapHits ? protocolThrash.exploreCapHits : 0;
+    if (explore <= 0 && repeats <= 0 && cap <= 0) {
+      thrashBadge.classList.remove('visible');
+      thrashBadge.textContent = '';
+      return;
+    }
+    var parts = [];
+    if (explore > 0) parts.push('explore ' + explore);
+    if (repeats > 0) parts.push('rpt ' + repeats);
+    if (cap > 0) parts.push('cap ' + cap);
+    thrashBadge.textContent = parts.join(' · ');
+    thrashBadge.title = 'exploreCalls ' + explore
+      + ' · exploreQueryRepeats ' + repeats
+      + ' · exploreCapHits ' + cap;
+    thrashBadge.classList.add('visible');
   }
 
   function syncChangesBar() {
@@ -948,15 +1009,21 @@ export function getChatViewHtml(assets: ChatViewAssets): string {
   var dragDepth = 0;
   document.addEventListener('dragenter', function (e) {
     e.preventDefault();
+    if (e.dataTransfer) e.dataTransfer.dropEffect = 'copy';
     dragDepth++;
     if (dropOverlay) dropOverlay.classList.add('show');
   });
   document.addEventListener('dragover', function (e) {
     e.preventDefault();
+    if (e.dataTransfer) e.dataTransfer.dropEffect = 'copy';
   });
   document.addEventListener('dragleave', function () {
     dragDepth = Math.max(0, dragDepth - 1);
     if (dragDepth === 0 && dropOverlay) dropOverlay.classList.remove('show');
+  });
+  document.addEventListener('dragend', function () {
+    dragDepth = 0;
+    if (dropOverlay) dropOverlay.classList.remove('show');
   });
   document.addEventListener('drop', function (e) {
     e.preventDefault();
@@ -964,10 +1031,18 @@ export function getChatViewHtml(assets: ChatViewAssets): string {
     if (dropOverlay) dropOverlay.classList.remove('show');
     var dt = e.dataTransfer;
     if (!dt) return;
+    // VS Code Explorer sets text/uri-list (+ application/vnd.code.uri-list) and may
+    // also expose an empty/unreadable FileList. Prefer real URI payloads so we do
+    // not swallow the drop on zero-byte stubs. OS Explorer / paste use FileList only.
+    // Never send both — that duplicated the same file as text + blob chips.
     var uriList = collectUriList(dt);
-    if (uriList) vscode.postMessage({ type: 'attachUris', uriList: uriList });
-    if (dt.files && dt.files.length) {
-      readFilesAsBlobs(dt.files).then(function (blobs) {
+    if (uriList) {
+      vscode.postMessage({ type: 'attachUris', uriList: uriList });
+      return;
+    }
+    var usable = usableDroppedFiles(dt.files);
+    if (usable.length) {
+      readFilesAsBlobs(usable).then(function (blobs) {
         if (blobs.length) vscode.postMessage({ type: 'attachBlobs', blobs: blobs });
       });
     }
@@ -987,8 +1062,33 @@ export function getChatViewHtml(assets: ChatViewAssets): string {
     });
   });
 
+  function looksLikeUriList(raw) {
+    var s = String(raw || '').trim();
+    if (!s) return false;
+    return /^(file:|https?:|vscode-file:|vscode-resource:)/im.test(s)
+      || /^[a-zA-Z]:[\\/]/.test(s)
+      || s.indexOf('\\\\') === 0
+      || s.charAt(0) === '/';
+  }
   function collectUriList(dt) {
-    try { return dt.getData('text/uri-list') || dt.getData('text/plain') || ''; } catch (e) { return ''; }
+    try {
+      // Explorer sets text/uri-list (often one URI — Chromium limit) plus the full
+      // list on application/vnd.code.uri-list. Prefer the internal type when present.
+      var listed = dt.getData('application/vnd.code.uri-list')
+        || dt.getData('text/uri-list')
+        || dt.getData('ResourceURLs')
+        || '';
+      if (looksLikeUriList(listed)) return listed;
+      var plain = dt.getData('text/plain') || '';
+      return looksLikeUriList(plain) ? plain : '';
+    } catch (e) { return ''; }
+  }
+  function usableDroppedFiles(fileList) {
+    var files = Array.prototype.slice.call(fileList || []);
+    // Zero-byte stubs from in-app DnD are not readable as blobs — skip them.
+    return files.filter(function (f) {
+      return !!(f && f.name && typeof f.size === 'number' && f.size > 0);
+    });
   }
   function filesFromClipboard(cd) {
     var fromFiles = Array.prototype.slice.call(cd.files || []);
@@ -1024,12 +1124,16 @@ export function getChatViewHtml(assets: ChatViewAssets): string {
   window.addEventListener('message', function (event) {
     const msg = event.data;
     if (msg.type === 'config') {
-      mode = msg.mode === 'ask' ? 'ask' : msg.mode === 'plan' ? 'plan' : 'agent';
+      mode = msg.mode === 'ask' ? 'ask'
+        : msg.mode === 'plan' ? 'plan'
+        : msg.mode === 'explore' ? 'explore'
+        : 'agent';
       permissions = msg.permissions === 'allowAll' ? 'allowAll' : msg.permissions === 'assisted' ? 'assisted' : 'default';
       busy = !!msg.running;
       if (msg.slashCommands) slashCommands = msg.slashCommands;
       if (typeof msg.hasAgentsMd === 'boolean') hasAgentsMd = msg.hasAgentsMd;
       if (msg.badge) contextBadge = msg.badge;
+      if (msg.thrash) protocolThrash = msg.thrash;
       contextUsage = msg.contextUsage || null;
       editSummary = msg.editSummary || null;
       const label = msg.serverName && msg.model
@@ -1058,6 +1162,8 @@ export function getChatViewHtml(assets: ChatViewAssets): string {
       syncPermChip();
       syncSendButton();
       syncCtxRing();
+      syncIndexBadge();
+      syncThrashBadge();
       syncChangesBar();
     }
     if (msg.type === 'queue') {
@@ -1530,7 +1636,10 @@ export function getChatViewHtml(assets: ChatViewAssets): string {
       renderedTimelineSig = timelineSignature(timeline);
       return;
     }
-    var roleLabel = mode === 'ask' ? 'Ask' : mode === 'plan' ? 'Plan' : 'Agent';
+    var roleLabel = mode === 'ask' ? 'Ask'
+      : mode === 'plan' ? 'Plan'
+      : mode === 'explore' ? 'Explore'
+      : 'Agent';
     var html = '';
     messages.forEach(function (m, idx) {
       if (m.role === 'user') {
