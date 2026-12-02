@@ -116,6 +116,31 @@
         "category": "CodeForge AI"
       },
       {
+        "command": "codeforge.inlineEdit",
+        "title": "Inline Edit",
+        "category": "CodeForge AI"
+      },
+      {
+        "command": "codeforge.explainSelection",
+        "title": "Explain Selection",
+        "category": "CodeForge AI"
+      },
+      {
+        "command": "codeforge.fixSelection",
+        "title": "Fix Selection",
+        "category": "CodeForge AI"
+      },
+      {
+        "command": "codeforge.editSelection",
+        "title": "Edit Selection",
+        "category": "CodeForge AI"
+      },
+      {
+        "command": "codeforge.openNotepad",
+        "title": "Open Notepad",
+        "category": "CodeForge AI"
+      },
+      {
         "command": "codeforge.cancelTask",
         "title": "Cancel AI Task",
         "category": "CodeForge AI"
@@ -245,6 +270,12 @@
         "key": "ctrl+n",
         "mac": "cmd+n",
         "when": "view == codeforge.chat || focusedView == codeforge.chat"
+      },
+      {
+        "command": "codeforge.inlineEdit",
+        "key": "ctrl+shift+k",
+        "mac": "cmd+shift+k",
+        "when": "editorTextFocus"
       }
     ],
     "configuration": {
@@ -389,7 +420,7 @@
         "codeforge.ai.tabCompletion": {
           "type": "boolean",
           "default": true,
-          "description": "Enable LLM-backed inline tab completion"
+          "description": "Enable LLM-backed inline tab completion. Accept a suggestion with Tab (editor Inline Suggest Accept)."
         },
         "codeforge.ai.agentCheckpointSteps": {
           "type": "number",
@@ -569,8 +600,23 @@
       ],
       "editor/context": [
         {
+          "command": "codeforge.explainSelection",
+          "when": "editorTextFocus && editorHasSelection",
+          "group": "CodeForge@1"
+        },
+        {
+          "command": "codeforge.fixSelection",
+          "when": "editorTextFocus && editorHasSelection",
+          "group": "CodeForge@2"
+        },
+        {
+          "command": "codeforge.editSelection",
+          "when": "editorTextFocus && editorHasSelection",
+          "group": "CodeForge@3"
+        },
+        {
           "command": "codeforge.runTask",
-          "group": "CodeForge"
+          "group": "CodeForge@9"
         }
       ],
       "commandPalette": [

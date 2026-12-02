@@ -7,7 +7,7 @@ async function main(): Promise<void> {
 	const files = new Map<string, string>([['a.ts', 'one']]);
 	await j.recordBeforeWrite('a.ts', async p => files.get(p));
 	files.set('a.ts', 'two');
-	j.setContext('sess-test-1', 2);
+	// Same turn: second file — acceptPath must not swallow it via turn accept.
 	await j.recordBeforeWrite('b.ts', async () => undefined);
 	files.set('b.ts', 'new');
 
@@ -15,6 +15,7 @@ async function main(): Promise<void> {
 	j.acceptPath('a.ts');
 	const pending = j.listPending();
 	assert.ok(pending.every(e => e.path === 'b.ts'), 'acceptPath keeps other files pending');
+	assert.equal(pending.length, 1, 'same-turn sibling stays pending');
 
 	const reverted = await j.revertPath('b.ts', {
 		write: async (p, c) => {

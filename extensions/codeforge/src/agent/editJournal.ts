@@ -34,6 +34,8 @@ export class EditJournal {
 	private turn = 0;
 	/** Turns whose pending bar has been accepted (implicit accept on next send). */
 	private acceptedTurns = new Set<number>();
+	/** Paths accepted individually (other files in the same turn stay pending). */
+	private acceptedPaths = new Set<string>();
 	private readonly _emitter = new EventEmitter();
 	/** Same call shape as vscode.Event: (listener) => Disposable. */
 	readonly onDidChange = (listener: () => void): { dispose: () => void } => {
@@ -61,6 +63,7 @@ export class EditJournal {
 		if (sessionId && this.sessionId && this.sessionId !== sessionId) return;
 		this.entries = [];
 		this.acceptedTurns.clear();
+		this.acceptedPaths.clear();
 		this.sessionId = null;
 		this.turn = 0;
 		this.fireChange();
@@ -101,7 +104,10 @@ export class EditJournal {
 	listPending(): JournalFileEntry[] {
 		if (!this.sessionId) return [];
 		return this.entries.filter(
-			e => e.sessionId === this.sessionId && !this.acceptedTurns.has(e.turn)
+			e =>
+				e.sessionId === this.sessionId &&
+				!this.acceptedTurns.has(e.turn) &&
+				!this.acceptedPaths.has(e.path)
 		);
 	}
 
@@ -154,12 +160,7 @@ export class EditJournal {
 	acceptPath(relPath: string): void {
 		const rel = normalizeRel(relPath);
 		if (!this.sessionId) return;
-		const turns = new Set(
-			this.entries
-				.filter(e => e.sessionId === this.sessionId && e.path === rel)
-				.map(e => e.turn)
-		);
-		for (const t of turns) this.acceptedTurns.add(t);
+		this.acceptedPaths.add(rel);
 		this.fireChange();
 	}
 

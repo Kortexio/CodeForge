@@ -26,10 +26,14 @@ export class TabEngine implements vscode.InlineCompletionItemProvider {
     private enabled = true;
     private minPrefixLength = 2;
     private maxLatencyMs = 200;
+    /** Wait for typing to settle before LLM (local heuristics still return immediately via cache). */
+    private debounceMs = 180;
     private cache: Map<string, CacheEntry> = new Map();
     private cacheMaxSize = 100;
     private store?: AiSettingsStore;
     private inflight?: AbortController;
+    private debounceTimer?: ReturnType<typeof setTimeout>;
+    private debounceGen = 0;
 
     setSettingsStore(store: AiSettingsStore): void {
         this.store = store;
@@ -49,21 +53,43 @@ export class TabEngine implements vscode.InlineCompletionItemProvider {
         }
 
         const startTime = Date.now();
+        const tabContext = this.buildContext(document, position);
+        const cacheKey = this.getCacheKey(tabContext);
+        const cached = this.cache.get(cacheKey);
+        if (cached && Date.now() - cached.timestamp < 5000) {
+            return this.toCompletionList(cached.completions, position);
+        }
+
+        if (tabContext.prefix.trim().length < this.minPrefixLength) {
+            return null;
+        }
+
+        // Fast local ghost text while debouncing the LLM call.
+        const local = this.getLocalCompletions(tabContext);
+        if (token.isCancellationRequested) return null;
+
+        // Cancel any in-flight LLM when the user keeps typing.
+        this.inflight?.abort();
+        this.inflight = undefined;
+        if (this.debounceTimer) clearTimeout(this.debounceTimer);
+        const gen = ++this.debounceGen;
+
+        const waited = await new Promise<boolean>(resolve => {
+            this.debounceTimer = setTimeout(() => resolve(true), this.debounceMs);
+            token.onCancellationRequested(() => {
+                if (this.debounceTimer) clearTimeout(this.debounceTimer);
+                resolve(false);
+            });
+        });
+        if (!waited || gen !== this.debounceGen || token.isCancellationRequested) {
+            return local.length ? this.toCompletionList(local, position) : null;
+        }
 
         try {
-            const tabContext = this.buildContext(document, position);
-            const cacheKey = this.getCacheKey(tabContext);
-            const cached = this.cache.get(cacheKey);
-            if (cached && Date.now() - cached.timestamp < 5000) {
-                return this.toCompletionList(cached.completions, position);
-            }
-
-            if (tabContext.prefix.trim().length < this.minPrefixLength) {
-                return null;
-            }
-
             const completions = await this.getCompletions(tabContext, token);
-            if (token.isCancellationRequested) return null;
+            if (token.isCancellationRequested || gen !== this.debounceGen) {
+                return local.length ? this.toCompletionList(local, position) : null;
+            }
 
             const elapsed = Date.now() - startTime;
             if (elapsed > this.maxLatencyMs * 3) {
@@ -74,12 +100,16 @@ export class TabEngine implements vscode.InlineCompletionItemProvider {
             return this.toCompletionList(completions, position);
         } catch (error) {
             console.error('Tab completion error:', error);
-            return this.toCompletionList(this.getLocalCompletions(this.buildContext(document, position)), position);
+            return this.toCompletionList(local.length ? local : this.getLocalCompletions(tabContext), position);
         }
     }
 
     setEnabled(enabled: boolean): void {
         this.enabled = enabled;
+        if (!enabled) {
+            this.inflight?.abort();
+            if (this.debounceTimer) clearTimeout(this.debounceTimer);
+        }
     }
 
     private buildContext(document: vscode.TextDocument, position: vscode.Position): TabContext {

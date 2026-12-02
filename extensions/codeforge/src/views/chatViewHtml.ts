@@ -310,6 +310,28 @@ export function getChatViewHtml(assets: ChatViewAssets): string {
   .canvas-code { flex: 1; min-height: 120px; }
   .canvas-out { flex: 1; min-height: 80px; white-space: pre-wrap; overflow: auto; }
 
+  .changes-bar-wrap {
+    display: none;
+    flex-direction: column;
+    gap: 4px;
+    padding: 6px 10px;
+    border-top: 1px solid var(--vscode-panel-border);
+    background: var(--vscode-sideBar-background);
+  }
+  .changes-bar-wrap.visible { display: flex; }
+  .changes-file-list { display: flex; flex-direction: column; gap: 2px; max-height: 140px; overflow: auto; }
+  .changes-file {
+    display: flex; align-items: center; gap: 6px;
+    font-size: 12px; color: var(--vscode-foreground);
+  }
+  .changes-file .path { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .changes-file button {
+    font-size: 11px; padding: 1px 6px; cursor: pointer;
+    background: transparent; border: 1px solid var(--vscode-button-secondaryBackground);
+    color: var(--vscode-foreground); border-radius: 3px;
+  }
+  .changes-file button.accept { border-color: var(--vscode-testing-iconPassed, #73c991); }
+  .changes-file button.reject { border-color: var(--vscode-testing-iconFailed, #f14c4c); }
   .changes-bar {
     display: none; flex-shrink: 0; align-items: center; gap: 8px;
     margin: 0 10px 6px; padding: 6px 10px;
@@ -387,6 +409,10 @@ export function getChatViewHtml(assets: ChatViewAssets): string {
   }
   .model-chip {
     flex: 1 1 auto; min-width: 48px; max-width: 140px;
+  }
+  .icon-btn.active {
+    outline: 1px solid var(--vscode-focusBorder);
+    background: var(--vscode-toolbar-hoverBackground);
   }
   .icon-btn {
     width: 28px; height: 28px; padding: 0; display: grid; place-items: center; border-radius: 6px;
@@ -509,7 +535,7 @@ export function getChatViewHtml(assets: ChatViewAssets): string {
         <button type="button" class="cta" id="ctaStart">Start building</button>
         <button type="button" class="cta secondary" id="ctaInstructions">Generate Agent Instructions</button>
       </div>
-      <p class="disclaimer">AI responses may be inaccurate. Press <kbd>Ctrl</kbd>+<kbd>L</kbd> to focus.</p>
+      <p class="disclaimer">AI responses may be inaccurate. <kbd>Ctrl</kbd>+<kbd>L</kbd> focus chat · <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>K</kbd> inline edit · <kbd>Tab</kbd> accept completion.</p>
     </div>
   </div>
 
@@ -524,10 +550,13 @@ export function getChatViewHtml(assets: ChatViewAssets): string {
     <pre class="canvas-out" id="canvasOut"></pre>
   </div>
 
-  <div class="changes-bar" id="changesBar" title="Tracks write/edit/delete tools only — shell edits are not recorded">
-    <span class="summary" id="changesSummary">0 files changed</span>
-    <button type="button" id="undoAllBtn">Undo All</button>
-    <button type="button" class="primary" id="reviewBtn">Review</button>
+  <div class="changes-bar-wrap" id="changesBarWrap" title="Tracks write/edit/delete tools only — shell edits are not recorded">
+    <div class="changes-bar" id="changesBar">
+      <span class="summary" id="changesSummary">0 files changed</span>
+      <button type="button" id="undoAllBtn">Undo All</button>
+      <button type="button" class="primary" id="reviewBtn">Review</button>
+    </div>
+    <div class="changes-file-list" id="changesFileList"></div>
   </div>
 
   <div class="composer">
@@ -542,6 +571,7 @@ export function getChatViewHtml(assets: ChatViewAssets): string {
     </div>
     <div class="composer-box" id="composerBox">
       <div class="slash-menu" id="slashMenu"></div>
+      <div class="slash-menu" id="atMenu"></div>
       <div class="mode-menu" id="modeMenu" role="menu">
         <div class="mode-item active" data-mode="agent">
           <span class="name">✓ Agent</span>
@@ -566,6 +596,7 @@ export function getChatViewHtml(assets: ChatViewAssets): string {
       <div class="composer-actions">
         <div class="composer-actions-main">
           <button type="button" class="icon-btn" id="attachBtn" title="Attach files · or drag & drop / paste images and files anywhere here">📎</button>
+          <button type="button" class="icon-btn" id="micBtn" title="Voice input (local)">🎤</button>
           <button type="button" class="mode-chip" id="modeChip" title="Switch mode (Shift+Tab)">Agent ▾</button>
           <button type="button" class="model-chip" id="modelChip" title="Switch model">model</button>
           <button type="button" class="perm-chip" id="permChip" title="Permissions">Default</button>
@@ -615,6 +646,11 @@ export function getChatViewHtml(assets: ChatViewAssets): string {
   let slashOpen = false;
   let slashIndex = 0;
   let slashFiltered = [];
+  let atOpen = false;
+  let atIndex = 0;
+  let atFiltered = [];
+  let atQuery = null;
+  let openEditorPaths = [];
   let modeMenuOpen = false;
   let attachmentCount = 0;
   let queuedItems = [];
@@ -622,6 +658,7 @@ export function getChatViewHtml(assets: ChatViewAssets): string {
   let contextBadge = { indexed: 0, inContext: 0 };
   let protocolThrash = { exploreCalls: 0, exploreQueryRepeats: 0, exploreCapHits: 0 };
   let editSummary = null;
+  let notepadNotes = [];
   let openTabs = [];
   let activeTabId = null;
   let canvasOpen = false;
@@ -651,11 +688,13 @@ export function getChatViewHtml(assets: ChatViewAssets): string {
   const attachRow = document.getElementById('attachRow');
   const composerBox = document.getElementById('composerBox');
   const slashMenu = document.getElementById('slashMenu');
+  const atMenu = document.getElementById('atMenu');
   const queuePanel = document.getElementById('queuePanel');
   const queueList = document.getElementById('queueList');
   const queueCount = document.getElementById('queueCount');
-  const changesBar = document.getElementById('changesBar');
+  const changesBarWrap = document.getElementById('changesBarWrap');
   const changesSummary = document.getElementById('changesSummary');
+  const changesFileList = document.getElementById('changesFileList');
   const ctxRing = document.getElementById('ctxRing');
   const indexBadge = document.getElementById('indexBadge');
   const thrashBadge = document.getElementById('thrashBadge');
@@ -840,15 +879,38 @@ export function getChatViewHtml(assets: ChatViewAssets): string {
   }
 
   function syncChangesBar() {
-    if (!editSummary || !editSummary.fileCount) {
-      changesBar.classList.remove('visible');
+    var fileCount = editSummary
+      ? (editSummary.fileCount || editSummary.files || (editSummary.paths && editSummary.paths.length) || 0)
+      : 0;
+    if (!editSummary || !fileCount) {
+      changesBarWrap.classList.remove('visible');
+      changesFileList.innerHTML = '';
       return;
     }
-    changesBar.classList.add('visible');
+    changesBarWrap.classList.add('visible');
     changesSummary.innerHTML =
-      editSummary.fileCount + ' file' + (editSummary.fileCount === 1 ? '' : 's') + ' · ' +
+      fileCount + ' file' + (fileCount === 1 ? '' : 's') + ' · ' +
       '<span class="plus">+' + (editSummary.added || 0) + '</span> ' +
       '<span class="minus">−' + (editSummary.removed || 0) + '</span>';
+    var paths = Array.isArray(editSummary.paths) ? editSummary.paths : [];
+    changesFileList.innerHTML = paths.map(function (p) {
+      var safe = escapeHtml(String(p || ''));
+      return '<div class="changes-file" data-path="' + safe + '">' +
+        '<span class="path" title="' + safe + '">' + safe + '</span>' +
+        '<button type="button" class="accept" data-act="accept">Accept</button>' +
+        '<button type="button" class="reject" data-act="reject">Reject</button></div>';
+    }).join('');
+    changesFileList.querySelectorAll('.changes-file button').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        var row = btn.closest('.changes-file');
+        var rel = row && row.getAttribute('data-path');
+        if (!rel) return;
+        vscode.postMessage({
+          type: btn.getAttribute('data-act') === 'reject' ? 'rejectPath' : 'acceptPath',
+          path: rel
+        });
+      });
+    });
   }
 
   function sendOrStop() {
@@ -902,9 +964,111 @@ export function getChatViewHtml(assets: ChatViewAssets): string {
     const v = input.value;
     const m = /^\\/([\\w-]*)$/.exec(v);
     if (!m) { hideSlash(); return; }
+    hideAt();
     slashFiltered = filterSlash(m[1]);
     slashIndex = 0;
     renderSlash();
+  }
+
+  function builtInAtItems() {
+    var notes = (notepadNotes || []).map(function (n) {
+      return {
+        kind: 'note',
+        label: n.title,
+        insert: 'note:' + (n.slug || n.id),
+        path: n.id,
+        detail: 'Notepad'
+      };
+    });
+    return [
+      { kind: 'codebase', label: 'Codebase', insert: 'codebase', detail: 'Retrieve relevant snippets' },
+      { kind: 'web', label: 'Web', insert: 'web', detail: 'Search the web this turn' },
+      { kind: 'selection', label: 'Selection', insert: 'selection', detail: 'Active editor selection' }
+    ].concat(notes);
+  }
+  function filterAtItems(query) {
+    var q = String(query || '').toLowerCase();
+    var fromTabs = (openEditorPaths || []).map(function (p) {
+      p = String(p || '').replace(/\\\\/g, '/').replace(/^\\.\\//, '');
+      return {
+        kind: 'file',
+        label: (p.split('/').pop() || p),
+        insert: p,
+        path: p,
+        detail: p
+      };
+    }).filter(function (x) { return !!x.path; });
+    var folders = [];
+    fromTabs.forEach(function (item) {
+      var parts = (item.path || '').split('/');
+      if (parts.length > 1) {
+        var folder = parts.slice(0, -1).join('/');
+        if (folder && !folders.some(function (f) { return f.path === folder; })) {
+          folders.push({
+            kind: 'folder',
+            label: folder.split('/').pop() || folder,
+            insert: folder + '/',
+            path: folder,
+            detail: 'Folder'
+          });
+        }
+      }
+    });
+    var all = fromTabs.concat(folders, builtInAtItems());
+    if (!q) return all.slice(0, 20);
+    return all.filter(function (item) {
+      var hay = (item.label + ' ' + item.insert + ' ' + (item.path || '') + ' ' + (item.detail || '')).toLowerCase();
+      return hay.indexOf(q) >= 0;
+    }).slice(0, 20);
+  }
+  function parseAtQuery(text, cursor) {
+    var before = String(text || '').slice(0, Math.max(0, cursor));
+    var m = /(^|[\\s\\n])@([^\\s@]*)$/.exec(before);
+    if (!m) return null;
+    return { query: m[2], atIndex: before.length - m[2].length - 1, endIndex: cursor };
+  }
+  function renderAt() {
+    if (!atFiltered.length) { hideAt(); return; }
+    atOpen = true;
+    atMenu.classList.add('open');
+    atMenu.innerHTML = atFiltered.map(function (c, i) {
+      return '<div class="slash-item' + (i === atIndex ? ' active' : '') + '" data-i="' + i + '">' +
+        '<span class="name">@' + escapeHtml(c.insert) + '</span>' +
+        '<span class="desc">' + escapeHtml(c.detail || c.label || '') + '</span></div>';
+    }).join('');
+    atMenu.querySelectorAll('.slash-item').forEach(function (el) {
+      el.addEventListener('click', function () { applyAt(Number(el.getAttribute('data-i'))); });
+    });
+  }
+  function applyAt(i) {
+    var item = atFiltered[i];
+    if (!item || !atQuery) return;
+    var text = input.value;
+    var before = text.slice(0, atQuery.atIndex);
+    var after = text.slice(atQuery.endIndex);
+    var token = '@' + item.insert;
+    var next = before + token + ((after.charAt(0) === ' ' || after.charAt(0) === '\\n' || !after) ? after : ' ' + after);
+    input.value = next;
+    hideAt();
+    vscode.postMessage({
+      type: 'mentionChosen',
+      kind: item.kind,
+      label: item.label,
+      path: item.path || '',
+      insert: item.insert
+    });
+    input.focus();
+  }
+  function hideAt() { atOpen = false; atQuery = null; atMenu.classList.remove('open'); }
+  function updateAtFromInput() {
+    var cursor = typeof input.selectionStart === 'number' ? input.selectionStart : input.value.length;
+    var q = parseAtQuery(input.value, cursor);
+    if (!q) { hideAt(); return; }
+    hideSlash();
+    atQuery = q;
+    atFiltered = filterAtItems(q.query);
+    atIndex = 0;
+    renderAt();
   }
 
   function renderTabs() {
@@ -960,6 +1124,60 @@ export function getChatViewHtml(assets: ChatViewAssets): string {
   document.getElementById('attachBtn').addEventListener('click', function () {
     vscode.postMessage({ type: 'attachFiles' });
   });
+  (function setupMic() {
+    var micBtn = document.getElementById('micBtn');
+    if (!micBtn) return;
+    var SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
+    if (!SpeechRec) {
+      micBtn.disabled = true;
+      micBtn.title = 'Voice input unavailable in this webview (Web Speech API missing)';
+      return;
+    }
+    var listening = false;
+    var recognition = null;
+    micBtn.addEventListener('click', function () {
+      if (listening && recognition) {
+        try { recognition.stop(); } catch (e) { /* ignore */ }
+        listening = false;
+        micBtn.classList.remove('active');
+        micBtn.title = 'Voice input (local)';
+        return;
+      }
+      recognition = new SpeechRec();
+      recognition.lang = 'en-US';
+      recognition.interimResults = true;
+      recognition.continuous = false;
+      recognition.onresult = function (ev) {
+        var text = '';
+        for (var i = 0; i < ev.results.length; i++) {
+          text += ev.results[i][0].transcript;
+        }
+        if (text) {
+          var cur = input.value;
+          input.value = cur + (cur && !/\\s$/.test(cur) ? ' ' : '') + text.trim();
+        }
+      };
+      recognition.onerror = function () {
+        listening = false;
+        micBtn.classList.remove('active');
+        micBtn.title = 'Voice input failed — try again';
+      };
+      recognition.onend = function () {
+        listening = false;
+        micBtn.classList.remove('active');
+        micBtn.title = 'Voice input (local)';
+      };
+      try {
+        recognition.start();
+        listening = true;
+        micBtn.classList.add('active');
+        micBtn.title = 'Listening… click to stop';
+      } catch (err) {
+        micBtn.disabled = true;
+        micBtn.title = 'Voice input unavailable: ' + (err && err.message ? err.message : 'start failed');
+      }
+    });
+  })();
   permChip.addEventListener('click', function () {
     var order = ['default', 'assisted', 'allowAll'];
     var next = order[(order.indexOf(permissions) + 1) % order.length];
@@ -988,6 +1206,12 @@ export function getChatViewHtml(assets: ChatViewAssets): string {
 
   input.addEventListener('keydown', function (e) {
     if (e.key === 'Tab' && e.shiftKey) { e.preventDefault(); cycleMode(); return; }
+    if (atOpen) {
+      if (e.key === 'ArrowDown') { e.preventDefault(); atIndex = Math.min(atIndex + 1, atFiltered.length - 1); renderAt(); return; }
+      if (e.key === 'ArrowUp') { e.preventDefault(); atIndex = Math.max(atIndex - 1, 0); renderAt(); return; }
+      if (e.key === 'Enter') { e.preventDefault(); applyAt(atIndex); return; }
+      if (e.key === 'Escape') { hideAt(); return; }
+    }
     if (slashOpen) {
       if (e.key === 'ArrowDown') { e.preventDefault(); slashIndex = Math.min(slashIndex + 1, slashFiltered.length - 1); renderSlash(); return; }
       if (e.key === 'ArrowUp') { e.preventDefault(); slashIndex = Math.max(slashIndex - 1, 0); renderSlash(); return; }
@@ -1000,7 +1224,10 @@ export function getChatViewHtml(assets: ChatViewAssets): string {
       else steerOrFollow('steer');
     }
   });
-  input.addEventListener('input', updateSlashFromInput);
+  input.addEventListener('input', function () {
+    updateSlashFromInput();
+    updateAtFromInput();
+  });
   sendButton.addEventListener('click', sendOrStop);
 
   // Drag & drop works anywhere in the panel, not just the composer — a full-panel
@@ -1133,6 +1360,8 @@ export function getChatViewHtml(assets: ChatViewAssets): string {
       permissions = msg.permissions === 'allowAll' ? 'allowAll' : msg.permissions === 'assisted' ? 'assisted' : 'default';
       busy = !!msg.running;
       if (msg.slashCommands) slashCommands = msg.slashCommands;
+      if (Array.isArray(msg.openEditorPaths)) openEditorPaths = msg.openEditorPaths;
+      if (Array.isArray(msg.notepadNotes)) notepadNotes = msg.notepadNotes;
       if (typeof msg.hasAgentsMd === 'boolean') hasAgentsMd = msg.hasAgentsMd;
       if (msg.badge) contextBadge = msg.badge;
       if (msg.thrash) protocolThrash = msg.thrash;
@@ -1213,7 +1442,7 @@ export function getChatViewHtml(assets: ChatViewAssets): string {
       '<button type="button" class="cta" id="ctaStart">Start building</button>' +
       '<button type="button" class="cta secondary" id="ctaInstructions">Generate Agent Instructions</button>' +
       '</div>' +
-      '<p class="disclaimer">AI responses may be inaccurate. Press <kbd>Ctrl</kbd>+<kbd>L</kbd> to focus.</p>' +
+      '<p class="disclaimer">AI responses may be inaccurate. <kbd>Ctrl</kbd>+<kbd>L</kbd> focus chat · <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>K</kbd> inline edit · <kbd>Tab</kbd> accept completion.</p>' +
       '</div>';
   }
 
@@ -1456,7 +1685,9 @@ export function getChatViewHtml(assets: ChatViewAssets): string {
     if (isPending) {
       // Running tool row is the current-step indicator — do not duplicate it.
       if (hideLive) return '';
-      var status = String(liveStatus || 'Planning next moves').trim() || 'Planning next moves';
+      // Empty/cleared liveStatus = turn settling — do not resurrect "Planning next moves".
+      if (liveStatus == null || String(liveStatus).trim() === '') return '';
+      var status = String(liveStatus).trim();
       return '<div class="thinking-live" aria-live="polite"><span class="spin-arc"></span>' +
         escapeHtml(status) + '</div>';
     }
@@ -1517,11 +1748,11 @@ export function getChatViewHtml(assets: ChatViewAssets): string {
 
   function ensureThinkingLive(node, bodyEl, status, hideLive) {
     var live = node.querySelector('.thinking-live');
-    if (hideLive) {
+    if (hideLive || status == null || String(status).trim() === '') {
       if (live) live.remove();
       return null;
     }
-    var text = String(status || 'Planning next moves').trim() || 'Planning next moves';
+    var text = String(status).trim();
     if (!live) {
       live = document.createElement('div');
       live.className = 'thinking-live';

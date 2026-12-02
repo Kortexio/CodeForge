@@ -45,6 +45,8 @@ export type RunLoopOptions = {
 	orchestrated?: boolean;
 	/** Toggle built-in guardrails after the store loads (id = guardrail item id). */
 	guardrailOverrides?: Array<{ id: string; enabled: boolean }>;
+	/** Capture every onStatus call (including the empty clear on finish). */
+	onStatusCapture?: (text: string) => void;
 };
 
 export type RunLoopResult = {
@@ -233,7 +235,9 @@ export async function runLoop(opts: RunLoopOptions): Promise<RunLoopResult> {
 					detail: ev.detail,
 				});
 			},
-			onStatus: () => undefined,
+			onStatus: text => {
+				opts.onStatusCapture?.(text);
+			},
 			onStreamingText: text => {
 				streamed.push(text);
 			},

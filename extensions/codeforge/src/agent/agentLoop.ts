@@ -3389,7 +3389,13 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 				// Do not block the user-visible reply on update_status. An extra model
 				// round here felt like lag; the harness records a stop point in recordHandoff().
 
-				if (!blocked) {
+				// Ask/Explore never mutate; finish gates would only stall the UI after a correct answer.
+				if (
+					!blocked &&
+					!opts.askMode &&
+					!opts.exploreOnly &&
+					!opts.coachMode
+				) {
 					const finishDecision = await decideGates(
 						enabledGates(getGateRegistry().list(), governance.getState().guardrails),
 						extGateSession
@@ -3551,6 +3557,8 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 					}
 				}
 				opts.onLoopExit?.(turnOutcome === 'done' ? 'done' : 'stuck');
+				// Clear the live "Thinking… step N" line so the webview does not stay pending.
+				opts.onStatus?.('');
 				return reply;
 			}
 
@@ -5076,6 +5084,7 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 						elapsed: Date.now() - started,
 					});
 					opts.onLoopExit?.(loopExit ?? 'budget');
+					opts.onStatus?.('');
 					return answer;
 				}
 			}
@@ -5104,6 +5113,7 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 			statusFallback = (saved ? formatStatusForPrompt(saved) : emptyStatusPrompt()) + '\n\n';
 		}
 		opts.onLoopExit?.(loopExit ?? 'budget');
+		opts.onStatus?.('');
 		return statusFallback + wrapFallback;
 	} catch (err) {
 		turnOutcome = 'error';
@@ -5116,6 +5126,7 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 			elapsed: Date.now() - started,
 		});
 		opts.onLoopExit?.('error');
+		opts.onStatus?.('');
 		throw err;
 	} finally {
 		// Fire-and-forget so the chat bubble can settle before git/status I/O.

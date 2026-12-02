@@ -48,6 +48,17 @@ import {
 	parseDroppedUriList,
 } from './attachments';
 import {
+	folderFileCap,
+	mentionIsInstructionOnly,
+	type MentionKind,
+} from './mentions';
+import {
+	formatNoteForContext,
+	getNote,
+	listNotes,
+	slugify,
+} from '../memory/notepad';
+import {
 	SLASH_COMMANDS,
 	formatSlashHelp,
 	parseSlashInput,
@@ -132,6 +143,9 @@ interface WebviewMessage {
 	url?: unknown;
 	path?: unknown;
 	id?: unknown;
+	kind?: unknown;
+	label?: unknown;
+	insert?: unknown;
 	messageIndex?: unknown;
 	code?: unknown;
 	fromRunButton?: unknown;
@@ -167,8 +181,11 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
 	private _contextBadge = { indexed: 0, inContext: 0 };
 	private _contextUsage: { used: number; limit: number } | null = null;
 	private _editSummary: JournalSummary | null = null;
+	private _notepadNotes: Array<{ id: string; title: string; slug: string }> = [];
 	private _weakHarness = false;
 	private _pendingAttachments: PendingAttachment[] = [];
+	/** Turn instructions from @codebase / @web (not attachments). */
+	private _mentionInstructions: string[] = [];
 	private _pendingImages: Array<{ mime: string; dataUrl: string; label?: string }> = [];
 	private _hasAgentsMd = false;
 	private _running = false;
@@ -291,6 +308,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
 			this._hasAgentsMd = v;
 			this.pushConfig();
 		});
+		void this.refreshNotepadNotes().then(() => this.pushConfig());
 		getEditJournal().onDidChange(() => {
 			void this.refreshEditSummary();
 		});
@@ -321,7 +339,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
 	}
 
 	refreshConfig() {
-		this.pushConfig();
+		void this.refreshNotepadNotes().then(() => this.pushConfig());
 	}
 
 	getCurrentSessionId(): string | null {
@@ -454,6 +472,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
 		webviewView.webview.onDidReceiveMessage(async (message: WebviewMessage) => {
 			switch (message.type) {
 				case 'ready':
+					await this.refreshNotepadNotes();
 					this.pushConfig();
 					this.pushQueue();
 					this.pushTabs();
@@ -504,6 +523,14 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
 					break;
 				case 'attachFiles':
 					await this.pickAttachments();
+					break;
+				case 'mentionChosen':
+					await this.handleMentionChosen({
+						kind: String(message.kind ?? '') as MentionKind,
+						label: String(message.label ?? ''),
+						path: String(message.path ?? ''),
+						insert: String(message.insert ?? ''),
+					});
 					break;
 				case 'attachUris':
 					await this.attachFromUriList(String(message.uriList ?? ''));
@@ -568,6 +595,12 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
 					break;
 				case 'reviewChanges':
 					await this.reviewPendingEdits();
+					break;
+				case 'acceptPath':
+					await this.acceptEditPath(String(message.path ?? ''));
+					break;
+				case 'rejectPath':
+					await this.rejectEditPath(String(message.path ?? ''));
 					break;
 				case 'restoreCheckpoint':
 					await this.restoreCheckpoint(Number(message.messageIndex ?? -1));
@@ -787,6 +820,8 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
 		}
 
 		const attached = this._pendingAttachments;
+		const mentionInstructions = [...this._mentionInstructions];
+		this._mentionInstructions = [];
 		let displayTask = task;
 		let agentTask = task;
 		let images: Array<{ mime: string; dataUrl: string; label?: string }> = [];
@@ -799,6 +834,10 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
 			images = payload.images;
 			this._pendingAttachments = [];
 			this.pushConfig();
+		}
+		if (mentionInstructions.length) {
+			const block = mentionInstructions.map(s => `- ${s}`).join('\n');
+			agentTask = `${agentTask}\n\n[Mention instructions]\n${block}`;
 		}
 		this._pendingImages = images;
 
@@ -923,6 +962,14 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
 			this._pendingImages = [];
 			this._running = false;
 			this.stopStallTimer();
+			this._liveStatusBase = '';
+			const settleLast = this._messages[this._messages.length - 1];
+			if (settleLast?.role === 'assistant') {
+				delete settleLast.liveStatus;
+				if (settleLast.status === 'pending') {
+					settleLast.status = undefined;
+				}
+			}
 			void this.refreshEditSummary();
 			this.pushConfig();
 			this.pushQueue();
@@ -1205,18 +1252,146 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
 			badge: this._contextBadge,
 			thrash: this._protocolThrash,
 			contextUsage: this._contextUsage,
-			editSummary: this._editSummary,
+			editSummary: this._editSummary
+				? {
+						...this._editSummary,
+						fileCount: this._editSummary.files,
+					}
+				: null,
 			running: this._running,
 			hasAgentsMd: this._hasAgentsMd,
 			weakHarness: this._weakHarness,
 			slashCommands: SLASH_COMMANDS,
 			canAttachImages: this.canAttachImages(),
+			openEditorPaths: this.listOpenEditorPaths(),
+			notepadNotes: this._notepadNotes,
 			attachments: this._pendingAttachments.map(a => ({
 				id: a.id,
 				label: a.label,
 				kind: a.kind,
 			})),
 		});
+	}
+
+	private async refreshNotepadNotes(): Promise<void> {
+		const root = this._bridge.getWorkspaceRoot();
+		if (!root) {
+			this._notepadNotes = [];
+			return;
+		}
+		try {
+			const notes = await listNotes(root);
+			this._notepadNotes = notes.map(n => ({
+				id: n.id,
+				title: n.title,
+				slug: slugify(n.title) || n.id,
+			}));
+		} catch {
+			this._notepadNotes = [];
+		}
+	}
+
+	private listOpenEditorPaths(): string[] {
+		const root = this._bridge.getWorkspaceRoot();
+		const out: string[] = [];
+		for (const doc of vscode.workspace.textDocuments) {
+			if (doc.uri.scheme !== 'file') continue;
+			let rel = vscode.workspace.asRelativePath(doc.uri, false);
+			if (root && path.isAbsolute(rel)) {
+				rel = path.relative(root, doc.uri.fsPath).replace(/\\/g, '/');
+			} else {
+				rel = rel.replace(/\\/g, '/');
+			}
+			if (rel && !rel.startsWith('..') && !out.includes(rel)) out.push(rel);
+		}
+		return out.slice(0, 30);
+	}
+
+	private async handleMentionChosen(item: {
+		kind: MentionKind;
+		label: string;
+		path: string;
+		insert: string;
+	}): Promise<void> {
+		if (mentionIsInstructionOnly(item.kind)) {
+			if (item.kind === 'codebase') {
+				this._mentionInstructions.push(
+					'Use retrieve (and search if needed) against the workspace index for this turn before answering.'
+				);
+			} else if (item.kind === 'web') {
+				this._mentionInstructions.push(
+					'Use web_search this turn when external facts are needed.'
+				);
+			} else if (item.kind === 'note') {
+				const root = this._bridge.getWorkspaceRoot();
+				const note = root
+					? await getNote(item.path || item.insert.replace(/^note:/, ''), root)
+					: undefined;
+				if (note) {
+					this._mentionInstructions.push(formatNoteForContext(note));
+				} else {
+					this._mentionInstructions.push(
+						`Include workspace note "${item.path || item.insert}" in context for this turn.`
+					);
+				}
+			}
+			return;
+		}
+		if (item.kind === 'selection') {
+			const ed = vscode.window.activeTextEditor;
+			if (!ed || ed.selection.isEmpty) {
+				void vscode.window.showWarningMessage('No active editor selection to attach.');
+				return;
+			}
+			const text = ed.document.getText(ed.selection);
+			const rel = vscode.workspace.asRelativePath(ed.document.uri, false).replace(/\\/g, '/');
+			this.addPendingAttachments([
+				{
+					id: randomBytes(8).toString('hex'),
+					kind: 'text',
+					label: `${path.basename(rel) || 'selection'} (selection)`,
+					path: rel,
+					text: text.slice(0, 12_000),
+				},
+			]);
+			this.pushConfig();
+			return;
+		}
+		if (item.kind === 'file' && item.path) {
+			const root = this._bridge.getWorkspaceRoot();
+			if (!root) return;
+			const uri = vscode.Uri.file(path.join(root, item.path.replace(/\//g, path.sep)));
+			const attached = await attachmentsFromUris([uri], this.canAttachImages());
+			this.addPendingAttachments(attached);
+			this.pushConfig();
+			return;
+		}
+		if (item.kind === 'folder' && item.path) {
+			const root = this._bridge.getWorkspaceRoot();
+			if (!root) return;
+			const folderUri = vscode.Uri.file(path.join(root, item.path.replace(/\//g, path.sep)));
+			const uris: vscode.Uri[] = [];
+			const walk = async (dir: vscode.Uri, depth: number): Promise<void> => {
+				if (uris.length >= folderFileCap() || depth > 3) return;
+				let entries: [string, vscode.FileType][];
+				try {
+					entries = await vscode.workspace.fs.readDirectory(dir);
+				} catch {
+					return;
+				}
+				for (const [name, typ] of entries) {
+					if (uris.length >= folderFileCap()) break;
+					if (name === 'node_modules' || name === '.git' || name === 'bin' || name === 'obj') continue;
+					const child = vscode.Uri.joinPath(dir, name);
+					if (typ & vscode.FileType.Directory) await walk(child, depth + 1);
+					else if (typ & vscode.FileType.File) uris.push(child);
+				}
+			};
+			await walk(folderUri, 0);
+			const attached = await attachmentsFromUris(uris, this.canAttachImages());
+			this.addPendingAttachments(attached);
+			this.pushConfig();
+		}
 	}
 
 	private pushActivity(event: AgentActivityEvent) {
@@ -1392,6 +1567,27 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
 		void vscode.window.showInformationMessage(
 			n > 0 ? `Reverted ${n} file(s).` : 'No pending edits to undo.'
 		);
+	}
+
+	private async acceptEditPath(relPath: string): Promise<void> {
+		const rel = String(relPath || '').replace(/\\/g, '/').trim();
+		if (!rel) return;
+		getEditJournal().acceptPath(rel);
+		await this.refreshEditSummary();
+	}
+
+	private async rejectEditPath(relPath: string): Promise<void> {
+		const rel = String(relPath || '').replace(/\\/g, '/').trim();
+		if (!rel) return;
+		if (this._running) {
+			void vscode.window.showWarningMessage('Stop the agent before rejecting edits.');
+			return;
+		}
+		await getEditJournal().revertPath(rel, {
+			write: (p, c) => this._bridge.writeRaw(p, c),
+			delete: p => this._bridge.deleteRaw(p),
+		});
+		await this.refreshEditSummary();
 	}
 
 	private async reviewPendingEdits(): Promise<void> {
@@ -2228,6 +2424,15 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
 
 	private setPendingLiveStatus(text: string): void {
 		this._turnObserver?.onStatus(text);
+		const last = this._messages[this._messages.length - 1];
+		if (!last || last.role !== 'assistant' || last.status !== 'pending') return;
+		// Empty string = turn finished — drop the Thinking… line (agentLoop signals this on return).
+		if (!String(text || '').trim()) {
+			this._liveStatusBase = '';
+			delete last.liveStatus;
+			this.updateView();
+			return;
+		}
 		let cleaned = shortenLiveStatusLabel(text);
 		if (!cleaned) return;
 		if (
@@ -2238,8 +2443,6 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
 			cleaned = ChatViewProvider.liveNarrationSnippet(cleaned);
 		}
 		cleaned = cleaned.slice(0, 160);
-		const last = this._messages[this._messages.length - 1];
-		if (!last || last.role !== 'assistant' || last.status !== 'pending') return;
 		this._liveStatusBase = cleaned;
 		this._lastStepAt = Date.now();
 		if (last.liveStatus === cleaned) return;
