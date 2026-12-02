@@ -16,7 +16,10 @@ import { ApprovalDialog } from './ui/approvalDialog';
 import { DiffPreview } from './ui/diffPreview';
 import { VSCodeAIBridge } from './bridge/vscodeBridge';
 import { TabEngine } from './tab/tabEngine';
+import { runInlineEdit } from './editor/inlineEdit';
+import { editSelection, explainSelection, fixSelection } from './editor/selectionCommands';
 import { AiSettingsStore } from './settings/aiSettingsStore';
+import { listNotes, upsertNote } from './memory/notepad';
 import { AiSettingsPanel } from './settings/aiSettingsPanel';
 import { showModelQuickPick } from './settings/modelQuickPick';
 import { promptAndRunCalibration, promptAndRunHarnessRevision } from './settings/modelProfileCalibrate';
@@ -416,6 +419,78 @@ export async function activate(context: vscode.ExtensionContext): Promise<CodeFo
             if (task) {
                 await chatViewProvider.runTask(task);
             }
+        })
+    );
+
+    const openPromptWithMode = async (
+        prompt: string,
+        attachments?: import('./views/attachments').PendingAttachment[],
+        mode?: 'ask' | 'agent' | 'plan' | 'explore'
+    ) => {
+        await chatViewProvider.focus();
+        if (attachments?.length) {
+            chatViewProvider.addPendingAttachments(attachments);
+        }
+        await chatViewProvider.runTask(prompt, mode);
+    };
+
+    context.subscriptions.push(
+        vscode.commands.registerCommand('codeforge.inlineEdit', () => runInlineEdit(settingsStore)),
+        vscode.commands.registerCommand('codeforge.editSelection', () => editSelection(settingsStore)),
+        vscode.commands.registerCommand('codeforge.explainSelection', () =>
+            explainSelection(openPromptWithMode)
+        ),
+        vscode.commands.registerCommand('codeforge.fixSelection', () => fixSelection(openPromptWithMode)),
+        vscode.commands.registerCommand('codeforge.openNotepad', async () => {
+            const root = bridge.getWorkspaceRoot();
+            if (!root) {
+                void vscode.window.showWarningMessage('Open a folder to use the notepad.');
+                return;
+            }
+            const notes = await listNotes(root);
+            const pick = await vscode.window.showQuickPick(
+                [
+                    { label: '$(add) New note', id: 'new' as const },
+                    ...notes.map(n => ({
+                        label: n.title,
+                        description: n.updatedAt.slice(0, 10),
+                        detail: n.body.slice(0, 120),
+                        id: n.id,
+                    })),
+                ],
+                { title: 'CodeForge Notepad (@note)' }
+            );
+            if (!pick) return;
+            if (pick.id === 'new') {
+                const title = await vscode.window.showInputBox({
+                    prompt: 'Note title',
+                    placeHolder: 'e.g. API conventions',
+                });
+                if (!title?.trim()) return;
+                const body = await vscode.window.showInputBox({
+                    prompt: 'Note body',
+                    placeHolder: 'Persistent local memory for @note',
+                    ignoreFocusOut: true,
+                });
+                if (body == null) return;
+                const note = await upsertNote({ title: title.trim(), body }, root);
+                chatViewProvider.refreshConfig();
+                void vscode.window.showInformationMessage(
+                    `Saved note "${note.title}". Mention it with @note in the composer.`
+                );
+                return;
+            }
+            const existing = notes.find(n => n.id === pick.id);
+            if (!existing) return;
+            const body = await vscode.window.showInputBox({
+                prompt: `Edit note: ${existing.title}`,
+                value: existing.body,
+                ignoreFocusOut: true,
+            });
+            if (body == null) return;
+            await upsertNote({ id: existing.id, title: existing.title, body }, root);
+            chatViewProvider.refreshConfig();
+            void vscode.window.showInformationMessage(`Updated note "${existing.title}".`);
         })
     );
 

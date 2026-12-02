@@ -43,6 +43,8 @@ export type RunLoopOptions = {
 	diagnostics?: Map<string, unknown> | Record<string, unknown>;
 	/** Same entry as chat/headless: runOrchestrated first, single loop when it declines. */
 	orchestrated?: boolean;
+	/** Capture every onStatus call (including the empty clear on finish). */
+	onStatusCapture?: (text: string) => void;
 };
 
 export type RunLoopResult = {
@@ -222,7 +224,9 @@ export async function runLoop(opts: RunLoopOptions): Promise<RunLoopResult> {
 					detail: ev.detail,
 				});
 			},
-			onStatus: () => undefined,
+			onStatus: text => {
+				opts.onStatusCapture?.(text);
+			},
 			onStreamingText: text => {
 				streamed.push(text);
 			},

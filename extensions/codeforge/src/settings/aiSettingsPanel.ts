@@ -1235,7 +1235,9 @@ export class AiSettingsPanel {
             <option value="65536">65536</option>
           </select>
         </div>
-        <div class="row"><label><input type="checkbox" id="agentTabCompletion" /> Tab completion</label></div>
+        <div class="row"><label><input type="checkbox" id="agentTabCompletion" /> Tab completion</label>
+          <div class="hint">Accept ghost text with <kbd>Tab</kbd> (editor Inline Suggest).</div>
+        </div>
         <div class="actions">
           <button class="primary" id="agentSave">Save</button>
         </div>
