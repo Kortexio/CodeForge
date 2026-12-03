@@ -4,6 +4,7 @@
 
 import * as path from 'path';
 import * as vscode from 'vscode';
+import { isInsideScratch } from './scratchDir';
 import { isPathInsideWorkspace } from './shellPrep';
 
 export type OutsideWorkspaceMode = 'ask' | 'allow' | 'deny';
@@ -31,7 +32,7 @@ export function pathsOutsideWorkspace(
 	for (const p of paths) {
 		const abs = resolveWorkspaceAbsolute(workspaceRoot, p);
 		if (!abs) continue;
-		if (!isPathInsideWorkspace(workspaceRoot, abs)) {
+		if (!isPathInsideWorkspace(workspaceRoot, abs) && !isInsideScratch(abs)) {
 			out.push(p);
 		}
 	}

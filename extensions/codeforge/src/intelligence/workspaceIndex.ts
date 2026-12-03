@@ -130,35 +130,44 @@ async function buildWorkspaceIndex(): Promise<{ indexed: number }> {
 		/* ok */
 	}
 
-	// Load existing vectors if present
-	if (prev?.version === 2 && prev.vectorCount > 0 && prev.vectorDim > 0) {
+	// Only a v2 index carries usable chunks. Anything else (v1, unreadable) is rebuilt from scratch.
+	const prevV2 = prev?.version === 2 ? prev : null;
+
+	// Load existing vectors if present. Chunks are kept either way: the lexical index does not
+	// need vectors, and dropping chunks here made a rebuild over an unchanged workspace empty.
+	if (prevV2 && prevV2.vectorCount > 0 && prevV2.vectorDim > 0) {
 		try {
 			const buf = await fs.readFile(path.join(indexRoot, 'vectors.f32'));
 			vectorBuffer = new Float32Array(buf.buffer, buf.byteOffset, buf.byteLength / 4);
-			vectorDim = prev.vectorDim;
-			chunkMetas = prev.chunks ?? [];
+			vectorDim = prevV2.vectorDim;
+			chunkMetas = prevV2.chunks ?? [];
 		} catch {
 			vectorBuffer = new Float32Array(0);
 			vectorDim = 0;
-			chunkMetas = [];
+			chunkMetas = chunksWithoutVectors(prevV2.chunks);
 		}
 	} else {
-		// Migrate away from v1 embedding JSON if needed
 		vectorBuffer = new Float32Array(0);
 		vectorDim = 0;
-		chunkMetas = [];
+		chunkMetas = chunksWithoutVectors(prevV2?.chunks);
 	}
 
-	const prevByPath = new Map((prev?.entries ?? []).map(e => [e.path, e]));
+	const prevEntries = prevV2?.entries ?? [];
+	const prevByPath = new Map(prevEntries.map(e => [e.path, e]));
+	const nextByPath = new Map(entries.map(e => [e.path, e]));
 	const keepChunks = chunkMetas.filter(c => {
 		const pe = prevByPath.get(c.path);
-		const ne = entries.find(e => e.path === c.path);
+		const ne = nextByPath.get(c.path);
 		return pe && ne && pe.hash === ne.hash;
 	});
 
-	const changedPaths = new Set(
-		pathsNeedingReindex(prev?.entries ?? [], entries)
-	);
+	// Re-chunk files whose hash changed, and any file with no chunk left (heals an index that
+	// was saved without its chunks).
+	const changedPaths = new Set(pathsNeedingReindex(prevEntries, entries));
+	const keptPaths = new Set(keepChunks.map(c => c.path));
+	for (const e of entries) {
+		if (!keptPaths.has(e.path)) changedPaths.add(e.path);
+	}
 	const changed = entries.filter(e => changedPaths.has(e.path));
 
 	const newChunks: ChunkMeta[] = [...keepChunks];
@@ -207,6 +216,11 @@ async function buildWorkspaceIndex(): Promise<{ indexed: number }> {
 	await fs.writeFile(path.join(indexRoot, 'index.json'), JSON.stringify(payload), 'utf8');
 	indexReady = true;
 	return { indexed: entries.length };
+}
+
+/** Saved chunks without their embeddings (vectors missing or never built). */
+function chunksWithoutVectors(chunks: ChunkMeta[] | undefined): ChunkMeta[] {
+	return (chunks ?? []).map(c => ({ ...c, vecOffset: -1, dim: 0 }));
 }
 
 function chunkToMeta(c: CodeChunk, vecOffset: number, dim: number): ChunkMeta {
@@ -336,6 +350,37 @@ export async function retrieveSnippets(
 	return ranked.slice(0, k);
 }
 
+/**
+ * A chunk's text is `header\nbody`, and `scoreFileText` reports its window with line 1 = header.
+ * Map that window back to file lines so the snippet shows the lines that matched, not the chunk head.
+ */
+function lexicalHitFromWindow(meta: ChunkMeta, h: { startLine: number; text: string; score: number }): RetrieveHit {
+	const windowLines = h.text.split('\n');
+	const includesHeader = h.startLine <= 1;
+	const body = includesHeader ? windowLines.slice(1) : windowLines;
+	if (!body.length) {
+		return {
+			path: meta.path,
+			startLine: meta.startLine,
+			endLine: meta.endLine,
+			text: meta.text.slice(0, 800),
+			score: h.score,
+			source: 'lexical',
+			symbol: meta.symbol,
+		};
+	}
+	const startLine = includesHeader ? meta.startLine : Math.max(meta.startLine, meta.startLine + h.startLine - 2);
+	return {
+		path: meta.path,
+		startLine,
+		endLine: Math.min(meta.endLine, startLine + body.length - 1),
+		text: body.join('\n').slice(0, 800),
+		score: h.score,
+		source: 'lexical',
+		symbol: meta.symbol,
+	};
+}
+
 function lexicalRetrieveFromPostings(query: string, k: number): RetrieveHit[] {
 	const terms = queryTerms(query);
 	if (!terms.length || !chunkMetas.length) return [];
@@ -366,15 +411,7 @@ function lexicalRetrieveFromPostings(query: string, k: number): RetrieveHit[] {
 			{ phrase: query, minTerms: need, maxHits: 1 }
 		);
 		for (const h of scored) {
-			hits.push({
-				path: f.meta.path,
-				startLine: f.meta.startLine,
-				endLine: f.meta.endLine,
-				text: f.meta.text.slice(0, 800),
-				score: h.score,
-				source: 'lexical',
-				symbol: f.meta.symbol,
-			});
+			hits.push(lexicalHitFromWindow(f.meta, h));
 		}
 	}
 	if (!hits.length && need > 1) {
@@ -385,15 +422,7 @@ function lexicalRetrieveFromPostings(query: string, k: number): RetrieveHit[] {
 				{ phrase: query, minTerms: 1, maxHits: 1 }
 			);
 			for (const h of scored) {
-				hits.push({
-					path: f.meta.path,
-					startLine: f.meta.startLine,
-					endLine: f.meta.endLine,
-					text: f.meta.text.slice(0, 800),
-					score: h.score,
-					source: 'lexical',
-					symbol: f.meta.symbol,
-				});
+				hits.push(lexicalHitFromWindow(f.meta, h));
 			}
 		}
 	}

@@ -11,6 +11,7 @@ import path from 'node:path';
 import Module from 'node:module';
 import { createRequire } from 'node:module';
 import { resolveBenchLayout } from './layout.mjs';
+import { computeEditFirstStep } from './editFirst.mjs';
 
 const LAYOUT = resolveBenchLayout();
 const HERE = LAYOUT.here;
@@ -415,6 +416,7 @@ async function main() {
 		elapsedMs,
 		loopExit,
 		steps: activities.filter(a => a.kind === 'tool').length,
+		editFirstStep: computeEditFirstStep(activities),
 		refusals,
 		protocol: protocolSnap.protocol,
 		sampleCount: sampleN,

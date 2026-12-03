@@ -42,7 +42,12 @@ describe('runLoop smoke', () => {
 			// search before retrieve; this test targets the scoping of search itself.
 			weakProfile: false,
 		});
-		const second = JSON.stringify(result.requests[1]?.body.messages ?? []);
+		// Only the search result: the system prompt's retrieve block may legitimately list docs/notes.md.
+		const toolMessages = (result.requests[1]?.body.messages ?? []).filter(
+			(m): m is { role: string; content: string } => (m as { role?: string }).role === 'tool'
+		);
+		const second = JSON.stringify(toolMessages);
+		expect(toolMessages.length).toBeGreaterThan(0);
 		expect(second).not.toMatch(/RelativePattern/);
 		expect(second).toMatch(/Errors\.cs/);
 		expect(second).not.toMatch(/notes\.md/);

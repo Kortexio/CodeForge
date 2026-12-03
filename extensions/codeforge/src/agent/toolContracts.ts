@@ -46,6 +46,11 @@ export function buildToolSystemContract(
 			'If a mutate tool reports already applied / identical / nothing to change — stop retrying that change and continue elsewhere or summarize.'
 		);
 	}
+	if ((has('edit') && has('write')) || has('apply_patch')) {
+		lines.push(
+			'When a step needs several independent changes (new files, or edits to different spans of one file), issue all those edit/write calls in the same response. They run in the order given and each reports its own result; do not wait for a reply between them.'
+		);
+	}
 
 	const explore: string[] = [];
 	// Prefer retrieve / diagnostics / definition before open-ended search or list.

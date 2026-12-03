@@ -123,10 +123,22 @@ export function specSelfCheckNote(opts: {
 	sourcePaths: string[];
 	specPaths: string[];
 	testPaths: string[];
+	/** Harness-owned probe directory (outside the workspace, removed when the run ends). */
+	scratchDir?: string;
 }): string {
 	const sources = opts.sourcePaths.slice(0, 12).join(', ') || '(none)';
 	const specs = opts.specPaths.slice(0, 8).join(', ') || '(none)';
 	const tests = opts.testPaths.slice(0, 8).join(', ') || '(none)';
+	const probeRules = opts.scratchDir
+		? [
+				'Prefer a one-off shell command for these checks. Do not create, edit or delete any file under a test directory (tests/, test/, *.Tests) for these checks.',
+				`If you need a script or project, use the scratch directory ${opts.scratchDir}: it is outside the workspace, writes there need no approval, and the harness removes it when this run ends, so there is nothing to clean up.`,
+				'Cover every boundary of every rule in ONE probe: a single scratch program that prints each case (input, expected, actual). Write its files in one response and run it once; do not create one project per rule. For a compiled project, one scratch project that references the changed project is enough. Do not add a project or test file inside the workspace.',
+			]
+		: [
+				'Prefer a one-off shell command for these checks. Do not create, edit or delete any file under a test directory (tests/, test/, *.Tests) for these checks. If you need a temporary file or project, put it outside the workspace (OS temp dir) and delete it before finishing.',
+				'If the code cannot be executed with a one-off command (e.g. a compiled project), do not scaffold a new project or test file: the existing test suite is the executable check, and each boundary condition in the source (comparison operator, inclusive/exclusive, date vs date-time) must be re-checked against the spec wording.',
+			];
 	return [
 		'SPEC EDGE-CASE CHECK (one-shot)',
 		`Source files changed: ${sources}`,
@@ -134,8 +146,7 @@ export function specSelfCheckNote(opts: {
 		`Test files touched: ${tests}`,
 		'Before finishing: re-read the listed spec/docs and check each stated rule against the code.',
 		'Reading the code is not proof. For every rule with a limit (inclusive/exclusive bounds, dates or times, caps, rounding), execute the code at the exact boundary value and compare the output with the spec.',
-		'Prefer a one-off shell command for these checks. Do not create, edit or delete any file under a test directory (tests/, test/, *.Tests) for these checks. If you need a temporary file or project, put it outside the workspace (OS temp dir) and delete it before finishing.',
-		'If the code cannot be executed with a one-off command (e.g. a compiled project), do not scaffold a new project or test file: the existing test suite is the executable check, and each boundary condition in the source (comparison operator, inclusive/exclusive, date vs date-time) must be re-checked against the spec wording.',
+		...probeRules,
 		'Date-only values (e.g. "2020-01-01") parse to midnight; a rule "valid up to and including that date" must still hold later on the same day.',
 		'Do not invent requirements that are not written in those specs.',
 		'If a boundary check fails, call edit on the source, then re-run the test suite.',
@@ -167,16 +178,21 @@ export const DIAG_ONLY_FINISH_NOTE = [
  * One-shot: build/test green is not enough for runnable apps — launch and observe.
  * Structural (tool counts) — not reply-text sniffing.
  */
-export function runtimeVerifyNote(opts?: { sourcePaths?: string[] }): string {
+export function runtimeVerifyNote(opts?: { sourcePaths?: string[]; scratchDir?: string }): string {
 	const sources = (opts?.sourcePaths ?? []).slice(0, 12).join(', ') || '(changed sources)';
+	const scratch = opts?.scratchDir;
 	return [
 		'RUNTIME VERIFY (one-shot)',
 		`Source files changed: ${sources}`,
 		'The verification command passing is not enough: it only checks what the existing tests cover. Run the changed code once and observe the result.',
 		'- If the project is an app (web, desktop, CLI, service): start it with its own run/start command, or open it in the browser, and observe the changed behavior (browser snapshot/screenshot, process output).',
-		'- If the change is library code: call the changed functions directly from a one-off script or REPL session in the OS temp dir, using the project\'s own language and runtime, with the examples and boundary values from the request or spec. Compare the output with the expected values.',
+		scratch
+			? `- If the change is library code: call the changed functions directly from one scratch program in ${scratch}, using the project's own language and runtime, with the examples and boundary values from the request or spec. Write its files in one response and run it once. Compare the output with the expected values.`
+			: '- If the change is library code: call the changed functions directly from a one-off script or REPL session in the OS temp dir, using the project\'s own language and runtime, with the examples and boundary values from the request or spec. Compare the output with the expected values.',
 		'Do not count the recorded verification command as this check — it already ran.',
-		'Keep temporary files outside the workspace and delete them afterwards. Do not create or edit test files for this check.',
+		scratch
+			? 'The scratch directory is outside the workspace and the harness removes it when this run ends. Do not create or edit test files for this check.'
+			: 'Keep temporary files outside the workspace and delete them afterwards. Do not create or edit test files for this check.',
 		'If the run throws or shows a wrong value, fix the source and run it again.',
 		'If nothing can be run here (missing runtime, no display), say so in the summary.',
 		'Then reply with a short summary.',

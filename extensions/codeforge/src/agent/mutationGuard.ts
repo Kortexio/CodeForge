@@ -46,8 +46,11 @@ export function specCheckMutationRefusal(input: {
 	isTestPath: boolean;
 	/** False when write/apply_patch would create a path that is not on disk. */
 	fileExists: boolean;
+	/** The target is inside the harness scratch directory: probes belong there. */
+	inScratch?: boolean;
 }): string | undefined {
 	if (!input.active || !MUTATING.has(input.tool)) return undefined;
+	if (input.inScratch) return undefined;
 	if (input.isTestPath) {
 		return [
 			'Not applied: the spec edge-case check does not create, edit, or delete files under a test directory.',

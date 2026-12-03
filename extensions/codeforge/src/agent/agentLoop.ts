@@ -4,6 +4,8 @@
 
 import * as vscode from 'vscode';
 import { VSCodeAIBridge } from '../bridge/vscodeBridge';
+import { createScratchDir, isInsideScratch, removeScratchDir } from '../bridge/scratchDir';
+import { resolveWorkspaceAbsolute } from '../bridge/workspaceWriteGate';
 import { ApprovalDialog } from '../ui/approvalDialog';
 import { DiffPreview } from '../ui/diffPreview';
 import { getApprovalPolicy } from '../policy/approvalPolicy';
@@ -2063,6 +2065,17 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 	let runtimeVerifyNudges = 0;
 	/** True once the spec edge-case note was sent; file creates in the workspace are refused. */
 	let specCheckActive = false;
+	/** Harness-owned probe directory, created when a finish note first needs it, removed in `finally`. */
+	let scratchDir: string | undefined;
+	const ensureScratchDir = (): string | undefined => {
+		if (scratchDir) return scratchDir;
+		try {
+			scratchDir = createScratchDir();
+		} catch {
+			scratchDir = undefined;
+		}
+		return scratchDir;
+	};
 	/** Paths created by write this run — assertion gate applies only to tests that pre-existed. */
 	const createdThisRun = new Set<string>();
 	const turnStartMs = Date.now();
@@ -3345,6 +3358,7 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 						sourcePaths: [...writtenSourcePaths],
 						specPaths: [...readSpecPaths],
 						testPaths: [...writtenTestPaths],
+						scratchDir: ensureScratchDir(),
 					});
 					trace?.info('harness', String(note.length));
 					messages.push({ role: 'assistant', content: summary });
@@ -3375,7 +3389,10 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 					step + 1 < stepBudget
 				) {
 					runtimeVerifyNudges += 1;
-					const note = runtimeVerifyNote({ sourcePaths: [...writtenSourcePaths] });
+					const note = runtimeVerifyNote({
+						sourcePaths: [...writtenSourcePaths],
+						scratchDir: ensureScratchDir(),
+					});
 					trace?.info('harness', String(note.length));
 					messages.push({ role: 'assistant', content: summary });
 					messages.push({ role: 'user', content: note });
@@ -4297,6 +4314,7 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 						tool: name,
 						isTestPath: isTestFilePath(mutatePath),
 						fileExists,
+						inScratch: isInsideScratch(resolveWorkspaceAbsolute(opts.workspaceRoot, mutatePath)),
 					});
 					if (specRefusal) {
 						await refuse(specRefusal, 'spec check');
@@ -5131,6 +5149,7 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 		opts.onStatus?.('');
 		throw err;
 	} finally {
+		removeScratchDir(scratchDir);
 		// Fire-and-forget so the chat bubble can settle before git/status I/O.
 		void recordHandoff();
 	}
@@ -5470,6 +5489,11 @@ async function executeTool(
 							modeRaw !== 'general' &&
 							modeRaw !== 'plan');
 					const wantPlan = modeRaw === 'plan';
+					// Serial on purpose: sub-runs share process state. getEditJournal() and
+					// getGovernanceStore() are singletons, and the child inherits the parent's
+					// opts (bridge, abortSignal, onActivity, sessionStore). Two sub-runs in the
+					// same step could write to one journal, so this stays an await until each
+					// sub-run owns its journal and governance.
 					return await runAgentWithTools({
 						...opts,
 						task: wantExplore
