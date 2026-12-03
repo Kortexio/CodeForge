@@ -847,6 +847,12 @@ function cmdRun(taskKey, flags) {
 		loopExit: headless.loopExit,
 		steps: headless.steps,
 		...(headless.editFirstStep !== undefined ? { editFirstStep: headless.editFirstStep } : {}),
+		// Measurement fields for the baseline and the A/B. Absent on a run the server did not stream.
+		...(headless.firstCallMs !== undefined ? { firstCallMs: headless.firstCallMs } : {}),
+		...(headless.cachedCallMs !== undefined ? { cachedCallMs: headless.cachedCallMs } : {}),
+		...(headless.modelCallCount !== undefined ? { modelCallCount: headless.modelCallCount } : {}),
+		...(headless.toolCallCount !== undefined ? { toolCallCount: headless.toolCallCount } : {}),
+		...(headless.toolCallCounts !== undefined ? { toolCallCounts: headless.toolCallCounts } : {}),
 		refusals: headless.refusals,
 		protocol: headless.protocol,
 		toolCallMode: headless.toolCallMode,

@@ -11,7 +11,12 @@
  * - falseDone: baseline false, candidate true (booleans per task, not report totals)
  * - steps: candidate > baseline + stepsTolerance
  * - editFirstStep: candidate later than baseline (both numbers)
+ * - toolCallCount: candidate > baseline (one count per emitted tool call, toolCallId)
+ * - firstCallMs: candidate > baseline + firstCallToleranceMs (turn start → first token of call 1)
  * - thrash counters in `protocol`: exploreCalls, exploreQueryRepeats, exploreCapHits increased
+ *
+ * Read, not gated: elapsedMs, cachedCallMs, modelCallCount, toolCallCounts (per tool). They are
+ * in the JSON and the A/B report. A tool going up while the total goes down is not a regression.
  *
  * A task is skipped when either side is notRun or infrastructureError. A gate that compared no
  * task is not a pass: it returns `notRun` with the reason.
@@ -45,7 +50,8 @@ function unusable(r) {
 /**
  * @param {object | object[]} baseline
  * @param {object | object[]} candidate
- * @param {{ stepsTolerance: number }} opts stepsTolerance is required (>= 0); the gate has no default.
+ * @param {{ stepsTolerance: number, firstCallToleranceMs: number }} opts both are required (>= 0);
+ *   the gate has no default for either.
  * @returns {{
  *   ok: boolean,
  *   notRun?: boolean,
@@ -59,6 +65,10 @@ export function compareBenchResults(baseline, candidate, opts) {
 	const tol = opts?.stepsTolerance;
 	if (!isNum(tol) || tol < 0) {
 		throw new Error('compareBenchResults needs opts.stepsTolerance (a number >= 0)');
+	}
+	const timeTol = opts?.firstCallToleranceMs;
+	if (!isNum(timeTol) || timeTol < 0) {
+		throw new Error('compareBenchResults needs opts.firstCallToleranceMs (a number >= 0)');
 	}
 	const base = index(baseline, 'baseline');
 	const cand = index(candidate, 'candidate');
@@ -84,6 +94,12 @@ export function compareBenchResults(baseline, candidate, opts) {
 		if (isNum(b.steps) && isNum(c.steps) && c.steps > b.steps + tol) add('steps', b.steps, c.steps);
 		if (isNum(b.editFirstStep) && isNum(c.editFirstStep) && c.editFirstStep > b.editFirstStep) {
 			add('editFirstStep', b.editFirstStep, c.editFirstStep);
+		}
+		if (isNum(b.toolCallCount) && isNum(c.toolCallCount) && c.toolCallCount > b.toolCallCount) {
+			add('toolCallCount', b.toolCallCount, c.toolCallCount);
+		}
+		if (isNum(b.firstCallMs) && isNum(c.firstCallMs) && c.firstCallMs > b.firstCallMs + timeTol) {
+			add('firstCallMs', b.firstCallMs, c.firstCallMs);
 		}
 		for (const key of THRASH_COUNTERS) {
 			const from = b.protocol?.[key];

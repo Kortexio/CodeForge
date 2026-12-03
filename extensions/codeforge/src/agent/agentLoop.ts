@@ -109,6 +109,7 @@ import {
 	discoverStatusRefs,
 	finishTurn,
 	parseRepoSnapshot,
+	retainStatusFiles,
 	saveProjectStatus,
 	type StatusOutcome,
 } from './projectStatus';
@@ -259,7 +260,8 @@ import {
 	getExtendedLessons,
 	lessonsForCommand,
 } from '../memory/extendedMemory';
-import { getEditJournal } from './editJournal';
+import { EditJournal, createSubRunJournal, getEditJournal } from './editJournal';
+import { beginAgentTurn, endAgentTurn } from '../intelligence/embeddingGate';
 import { webFetch, webSearch } from './webTools';
 import { formatTodos, writeTodos } from './todoStore';
 import { awaitBgShell, formatBgStart, startBgShell } from './bgShell';
@@ -1550,6 +1552,20 @@ export type AgentSamplingOptions = {
 	dry_multiplier?: number;
 };
 
+/** One model call as seen by the benchmark harness (see `AgentLoopOptions.onModelCall`). */
+export interface ModelCallRecord {
+	/** 1-based position of the call in this run. */
+	index: number;
+	/** Request start, ms after the turn start. */
+	requestStartMs: number;
+	/** First streamed token, ms after the turn start. Undefined without streaming. */
+	firstTokenMs?: number;
+	/** First streamed token, ms after this request started. Undefined without streaming. */
+	requestToFirstTokenMs?: number;
+	/** Tool calls the model emitted in this reply (every one counts, including refused ones). */
+	toolCalls: Array<{ id: string; name: string }>;
+}
+
 export interface AgentLoopOptions {
 	bridge: VSCodeAIBridge;
 	provider: string;
@@ -1577,6 +1593,12 @@ export interface AgentLoopOptions {
 	onActivity?: (event: AgentActivityEvent) => void;
 	/** How the tool loop ended (budget / stuck / length / done). Used for Continue UI. */
 	onLoopExit?: (exit: 'budget' | 'stuck' | 'length' | 'done' | 'cancelled' | 'error') => void;
+	/**
+	 * One record per model call of this run, emitted once the reply is parsed. Times are ms from
+	 * the turn start (`firstTokenMs`) or from this request (`requestToFirstTokenMs`). Undefined
+	 * when the server did not stream. Benchmarks read this; the chat UI does not.
+	 */
+	onModelCall?: (call: ModelCallRecord) => void;
 	onContextBadge?: (badge: { indexed: number; inContext: number }) => void;
 	/** Prompt tokens used vs context window limit (for the composer ring). */
 	onContextUsage?: (usage: { used: number; limit: number }) => void;
@@ -1621,6 +1643,8 @@ export interface AgentLoopOptions {
 	/** Absolute hard cap (default 100). */
 	hardCap?: number;
 	depth?: number;
+	/** Sub-runs started by this turn's delegate_task calls, settled when their wave ends. Set by the turn. */
+	subRuns?: SubRunRecord[];
 	/** Weak-model harness for this run (auto-detected or forced). */
 	weakProfile?: boolean;
 	/**
@@ -1942,6 +1966,7 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 		facts = mergeStableFacts(facts, { projectRoots: [opts.workspaceRoot] });
 	}
 
+	opts.subRuns ??= [];
 	const sm = new AgentStateMachine();
 	sm.transition('planning');
 	trace?.state?.('planning');
@@ -1950,72 +1975,28 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 		trace?.setSession?.(opts.sessionId);
 	}
 
-	// First round: lean bootstrap + slim packet (retrieve). Full packet still on compact.
+	// First request: the lean bootstrap only. The retrieve packet and the web evidence stay out of it.
+	// The model asks for code context with `retrieve`; web evidence is added after the first round.
 	const lean = await buildLeanContextPacket({
 		workspaceRoot: opts.workspaceRoot,
 		model: opts.model,
 	});
-	const slimCap = weakProfile ? 4500 : 9000;
-	let slimPacketMd = '';
-	try {
-		const slim = await buildContextPacket({
-			task: opts.task,
-			workspaceRoot: opts.workspaceRoot,
-			includeRetrieve: true,
-			retrieveK: weakProfile ? 6 : 8,
-			sessionId: opts.sessionId ?? undefined,
-		});
-		opts.onContextBadge?.(slim.badge.indexed ? slim.badge : lean.badge);
-		slimPacketMd = slim.markdown.length > slimCap
-			? `${slim.markdown.slice(0, slimCap)}\n…[+${slim.markdown.length - slimCap} chars clipped]`
-			: slim.markdown;
-		opts.onActivity?.({
-			kind: 'context',
-			label: 'Lean context (step 1)',
-			detail: `${lean.markdown.slice(0, 200)}\n${slimPacketMd.slice(0, 200)}`,
-			toolCallId: 'phase:lean',
-			toolStatus: 'ok',
-		});
-	} catch {
-		opts.onContextBadge?.(lean.badge);
-		opts.onActivity?.({
-			kind: 'context',
-			label: 'Lean context (step 1)',
-			detail: lean.markdown.slice(0, 400),
-			toolCallId: 'phase:lean',
-			toolStatus: 'ok',
-		});
-	}
+	opts.onContextBadge?.(lean.badge);
+	opts.onActivity?.({
+		kind: 'context',
+		label: 'Lean context (step 1)',
+		detail: lean.markdown.slice(0, 400),
+		toolCallId: 'phase:lean',
+		toolStatus: 'ok',
+	});
 
 	clearComputerGrant();
 	const computerTurnId = `${opts.sessionId ?? 'nosession'}:${opts.turnIndex ?? 0}:${Date.now()}`;
-	let knowledge: { markdown: string; usedWeb?: boolean; repoHits?: number } = { markdown: '' };
-	if (
-		knowledgePrefetchEnabled() &&
-		!opts.coachMode &&
-		!opts.exploreOnly &&
-		!statusQuestion
-	) {
-		opts.onActivity?.({
-			kind: 'context',
-			label: 'Gathering evidence…',
-			toolCallId: 'phase:prefetch',
-			toolStatus: 'running',
-		});
-		knowledge = await buildKnowledgeMarkdown({ task: opts.task });
-		opts.onActivity?.({
-			kind: 'context',
-			label: knowledge.usedWeb
-				? 'Web evidence ready'
-				: `Repo evidence · ${knowledge.repoHits ?? 0} hits`,
-			toolCallId: 'phase:prefetch',
-			toolStatus: 'ok',
-			detail: knowledge.markdown.slice(0, 200),
-		});
-	}
-	const system = [systemBase, lean.markdown, slimPacketMd, knowledge.markdown]
-		.filter(Boolean)
-		.join('\n\n');
+	/** Web evidence is gathered once, after the first round, and only when prefetch is on for this turn. */
+	const webEvidenceAllowed =
+		knowledgePrefetchEnabled() && !opts.coachMode && !opts.exploreOnly && !statusQuestion;
+	let webEvidenceDone = !webEvidenceAllowed;
+	const system = [systemBase, lean.markdown].filter(Boolean).join('\n\n');
 
 	let messages: ChatMessage[] = [
 		{ role: 'system', content: system },
@@ -2079,6 +2060,7 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 	/** Paths created by write this run — assertion gate applies only to tests that pre-existed. */
 	const createdThisRun = new Set<string>();
 	const turnStartMs = Date.now();
+	let modelCallSeq = 0;
 	const protectExistingTests =
 		vscode.workspace.getConfiguration('codeforge.ai').get<boolean>('protectExistingTests') !== false;
 	/** Test paths already classified as pre-existing (true) or new this turn (false). */
@@ -2494,6 +2476,7 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 		}
 	};
 
+	beginAgentTurn();
 	try {
 		let step = 0;
 		/** Why the main tool loop ended (budget vs anti-loop). */
@@ -2617,6 +2600,34 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 				return 'Cancelled.';
 			}
 
+			if (!webEvidenceDone && step >= 1) {
+				webEvidenceDone = true;
+				opts.onActivity?.({
+					kind: 'context',
+					label: 'Gathering evidence…',
+					toolCallId: 'phase:prefetch',
+					toolStatus: 'running',
+				});
+				const knowledge = await buildKnowledgeMarkdown({ task: opts.task });
+				opts.onActivity?.({
+					kind: 'context',
+					label: knowledge.usedWeb
+						? 'Web evidence ready'
+						: `Repo evidence · ${knowledge.repoHits ?? 0} hits`,
+					toolCallId: 'phase:prefetch',
+					toolStatus: 'ok',
+					detail: knowledge.markdown.slice(0, 200),
+				});
+				if (knowledge.markdown) {
+					messages = [
+						...messages,
+						{
+							role: 'user',
+							content: `Evidence gathered for this task after your first step (web and repo):\n${knowledge.markdown}`,
+						},
+					];
+				}
+			}
 			const llmStart = Date.now();
 			normalizeToolProtocolHistory(messages as Parameters<typeof normalizeToolProtocolHistory>[0]);
 			const sentTokenEstimate = estimateTokens(messages);
@@ -2937,6 +2948,15 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 				Number(data.usage?.completion_tokens ?? data.usage?.output_tokens ?? 0) || 0;
 
 			let toolCalls = normalizeToolCalls(msg.tool_calls ?? []);
+			modelCallSeq += 1;
+			opts.onModelCall?.({
+				index: modelCallSeq,
+				requestStartMs: llmStart - turnStartMs,
+				firstTokenMs: data.firstTokenAt !== undefined ? data.firstTokenAt - turnStartMs : undefined,
+				requestToFirstTokenMs:
+					data.firstTokenAt !== undefined ? data.firstTokenAt - llmStart : undefined,
+				toolCalls: toolCalls.map(c => ({ id: c.id, name: c.function.name })),
+			});
 			const hadNativeToolCalls = toolCalls.length > 0;
 			// Some local models put text in alternate fields or return huge empty generations
 			const alt = msg as Record<string, unknown>;
@@ -3623,6 +3643,11 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 				return note ? `${note}\n${content}` : content;
 			};
 
+			const statusTouchedPaths = (): string[] =>
+				[...readPathsSeen, ...listPathsSeen, ...writtenSourcePaths, ...writtenTestPaths, ...readSpecPaths].map(
+					p => canonicalizePathKey(p)
+				);
+
 			const runIoJob = async (
 				job: ParallelIoJob
 			): Promise<{ output: string; durationMs: number; threw: boolean }> => {
@@ -3631,7 +3656,10 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 					const output =
 						job.name === 'set_verify_command'
 							? await recordVerification(job.args)
-							: await executeTool(opts, job.name, job.args, job.call.id, depth, { gitAvailable });
+							: await executeTool(opts, job.name, job.args, job.call.id, depth, {
+									gitAvailable,
+									touchedPaths: statusTouchedPaths(),
+								});
 					return { output, durationMs: Date.now() - toolStart, threw: false };
 				} catch (toolErr) {
 					return {
@@ -4085,6 +4113,7 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 				if (!lane.length) return;
 				const jobs = lane.splice(0, lane.length);
 				const rans = await Promise.all(jobs.map(job => runIoJob(job)));
+				await settleSubRuns(opts);
 				for (let i = 0; i < jobs.length; i++) {
 					await commitExecuted(jobs[i], rans[i]);
 				}
@@ -4094,10 +4123,13 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 				AGENT_TOOLS.map(t => [t.function.name, t.function.parameters as JsonSchemaLike])
 			) as Record<string, JsonSchemaLike>;
 
-			const parallelBatch = batchRunsInParallel(
-				toolCalls.map(c => String(c.function?.name ?? '')),
-				agentToolNeedsUserApproval
-			);
+			const parallelBatch = toolCalls.every(c => {
+				const n = String(c.function?.name ?? '');
+				if (n === 'delegate_task') {
+					return delegateModeOf(c.function?.arguments) !== 'plan' && !agentToolNeedsUserApproval(n);
+				}
+				return batchRunsInParallel([n], agentToolNeedsUserApproval);
+			});
 			const actionsAtBatchStart = actions.length;
 
 			for (const call of toolCalls) {
@@ -4222,7 +4254,7 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 					args = schemaFix.args;
 					toolAdvice.push(`(auto-repaired arguments: ${schemaFix.appliedRules.join(', ')})`);
 				}
-				if (!parallelBatch || !isExploreToolName(name)) {
+				if (!parallelBatch || !isLaneTool(name, args)) {
 					await flushLane();
 				}
 				const refuse = async (content: string, label: string) => {
@@ -4896,11 +4928,12 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 					readWindowKey,
 					readAliases,
 				};
-				if (parallelBatch && isExploreToolName(name)) {
+				if (parallelBatch && isLaneTool(name, args)) {
 					lane.push(job);
 					continue;
 				}
 				await commitExecuted(job, await runIoJob(job));
+				await settleSubRuns(opts);
 			}
 
 			await flushLane();
@@ -5149,10 +5182,66 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 		opts.onStatus?.('');
 		throw err;
 	} finally {
+		endAgentTurn();
 		removeScratchDir(scratchDir);
 		// Fire-and-forget so the chat bubble can settle before git/status I/O.
 		void recordHandoff();
 	}
+}
+
+/** One sub-run started by delegate_task: its own journal, and whether it finished without error. */
+export interface SubRunRecord {
+	journal: EditJournal;
+	ok: boolean;
+}
+
+let subRunSeq = 0;
+
+/** Plan stays serial; explore and general sub-runs may share a wave. */
+function delegateModeOf(rawArgs: unknown): string {
+	try {
+		const parsed =
+			typeof rawArgs === 'string'
+				? (JSON.parse(rawArgs) as Record<string, unknown>)
+				: ((rawArgs ?? {}) as Record<string, unknown>);
+		return String(parsed.mode ?? 'general').toLowerCase();
+	} catch {
+		return 'general';
+	}
+}
+
+/** Calls that may run in one parallel wave: read-only explore tools and non-plan sub-runs. */
+function isLaneTool(name: string, args: Record<string, unknown>): boolean {
+	if (name === 'delegate_task') return String(args.mode ?? 'general').toLowerCase() !== 'plan';
+	return isExploreToolName(name);
+}
+
+/**
+ * Ends a wave of sub-runs. A run is in conflict when it shares a path with another run of the
+ * wave. Conflicting runs and runs that failed are reverted and do not merge; the others merge
+ * into the turn's journal.
+ */
+async function settleSubRuns(opts: AgentLoopOptions): Promise<void> {
+	const wave = opts.subRuns?.splice(0) ?? [];
+	if (!wave.length) return;
+	const owners = new Map<string, number>();
+	for (const r of wave) {
+		for (const p of r.journal.recordedPaths()) owners.set(p, (owners.get(p) ?? 0) + 1);
+	}
+	const shared = (r: SubRunRecord) => r.journal.recordedPaths().some(p => (owners.get(p) ?? 0) > 1);
+	const revert = wave.filter(r => !r.ok || shared(r));
+	const keep = wave.filter(r => r.ok && !shared(r));
+	if (revert.length) {
+		await EditJournal.revertSubRuns(
+			revert.map(r => r.journal),
+			{
+				write: (p, c) => opts.bridge.writeRaw(p, c),
+				delete: p => opts.bridge.deleteRaw(p),
+			}
+		);
+	}
+	const turnJournal = getEditJournal();
+	for (const r of keep) turnJournal.absorb(r.journal);
 }
 
 async function executeTool(
@@ -5161,7 +5250,7 @@ async function executeTool(
 	args: Record<string, unknown>,
 	callId: string,
 	depth: number,
-	caps?: { gitAvailable?: boolean }
+	caps?: { gitAvailable?: boolean; touchedPaths?: Iterable<string> }
 ): Promise<string> {
 	try {
 		if (name.startsWith('git_') && caps?.gitAvailable === false) {
@@ -5303,15 +5392,29 @@ async function executeTool(
 			}
 			case 'update_status': {
 				const files = Array.isArray(args.files) ? args.files.map(f => String(f)) : [];
+				const kept = await retainStatusFiles(opts.workspaceRoot, files, caps?.touchedPaths);
+				const keptKeys = new Set(kept.map(f => canonicalizePathKey(f)));
+				const dropped: string[] = [];
+				const droppedKeys = new Set<string>();
+				for (const raw of files) {
+					const display = raw.trim();
+					const key = canonicalizePathKey(display);
+					if (!key || keptKeys.has(key) || droppedKeys.has(key)) continue;
+					droppedKeys.add(key);
+					dropped.push(display);
+				}
 				const saved = await saveProjectStatus(opts.workspaceRoot, {
 					objective: String(args.objective ?? ''),
 					stoppedAt: String(args.stoppedAt ?? ''),
 					next: String(args.next ?? ''),
 					blockers: args.blockers ? String(args.blockers) : '',
-					files,
+					files: kept,
 					outcome: 'done',
 				});
-				return `Project status saved (${saved.updatedAt}). Stopped at: ${saved.stoppedAt}`;
+				const dropNote = dropped.length
+					? ` Dropped files not touched this turn and not in the workspace: ${dropped.join(', ')}.`
+					: '';
+				return `Project status saved (${saved.updatedAt}). Stopped at: ${saved.stoppedAt}${dropNote}`;
 			}
 			case 'browser_navigate':
 				return await browser.browserNavigate(String(args.url));
@@ -5489,13 +5592,17 @@ async function executeTool(
 							modeRaw !== 'general' &&
 							modeRaw !== 'plan');
 					const wantPlan = modeRaw === 'plan';
-					// Serial on purpose: sub-runs share process state. getEditJournal() and
-					// getGovernanceStore() are singletons, and the child inherits the parent's
-					// opts (bridge, abortSignal, onActivity, sessionStore). Two sub-runs in the
-					// same step could write to one journal, so this stays an await until each
-					// sub-run owns its journal and governance.
-					return await runAgentWithTools({
+					// Each sub-run owns its journal: its writes go through a bridge view that records in
+					// `childJournal`, and settleSubRuns() merges or reverts them when the wave ends.
+					// Governance stays shared and read-only.
+					const childJournal = createSubRunJournal(
+						`sub-run-${++subRunSeq}`,
+						getEditJournal().getTurn()
+					);
+					const childOpts: AgentLoopOptions = {
 						...opts,
+						bridge: opts.bridge.withJournal(childJournal),
+						subRuns: undefined,
 						task: wantExplore
 							? `${String(args.task)}\n\n(Explore mode: read-only. End with findings and path:startLine-endLine cites.)`
 							: String(args.task),
@@ -5520,7 +5627,17 @@ async function executeTool(
 						onStatus: text => opts.onStatus?.(`[subagent] ${text}`),
 						onActivity: ev =>
 							opts.onActivity?.({ ...ev, label: `[sub] ${ev.label}` }),
-					}).then(r => `Subagent result:\n${r}`);
+					};
+					let childOk = true;
+					let childReply: string;
+					try {
+						childReply = await runAgentWithTools(childOpts);
+					} catch (err) {
+						childOk = false;
+						childReply = `Error: sub-run failed: ${err instanceof Error ? err.message : String(err)}`;
+					}
+					opts.subRuns?.push({ journal: childJournal, ok: childOk });
+					return `Subagent result:\n${childReply}`;
 				}
 			case 'mcp_call': {
 				const mcp = getMcp();
@@ -6090,6 +6207,8 @@ type ChatCompletionData = {
 	timings?: ServerLlmTimings;
 	/** Client-measured decode window (first streamed token → end), ms. */
 	generationMs?: number;
+	/** Epoch ms of the first streamed token (content, reasoning or tool-call delta). Streaming only. */
+	firstTokenAt?: number;
 };
 
 function pickServerTimings(raw: unknown): ServerLlmTimings | undefined {
@@ -6335,6 +6454,7 @@ async function streamSseChatCompletion(
 				usage,
 				timings,
 				generationMs,
+				firstTokenAt,
 			};
 		}
 	}
@@ -6355,6 +6475,7 @@ async function streamSseChatCompletion(
 			usage,
 			timings,
 			generationMs,
+			firstTokenAt,
 		},
 		recovery
 	);

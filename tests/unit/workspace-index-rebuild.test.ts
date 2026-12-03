@@ -102,7 +102,7 @@ describe('workspace index rebuild', () => {
 	it('rebuilds chunks for a saved index that already lost them', async () => {
 		await ensureWorkspaceIndex();
 		const expected = getChunkCount();
-		const file = path.join(codeIndexDir(ws), 'index.json');
+		const file = path.join(codeIndexDir(ws), 'index.v3.json');
 		const saved = JSON.parse(fs.readFileSync(file, 'utf8'));
 		saved.chunks = [];
 		fs.writeFileSync(file, JSON.stringify(saved));

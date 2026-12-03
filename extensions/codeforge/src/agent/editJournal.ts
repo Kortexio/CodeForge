@@ -10,6 +10,8 @@ import type * as vscode from 'vscode';
 export interface JournalFileEntry {
 	/** Workspace-relative path (forward slashes). */
 	path: string;
+	/** Capture order across every journal in the process. A revert uses the earliest capture of a path. */
+	seq: number;
 	/** Content before first write in this turn; null when the file was created. */
 	originalContent: string | null;
 	turn: number;
@@ -23,6 +25,8 @@ export interface JournalSummary {
 	removed: number;
 	paths: string[];
 }
+
+let entrySeq = 0;
 
 type ReadRaw = (filePath: string) => Promise<string | undefined>;
 type WriteRaw = (filePath: string, content: string) => Promise<void>;
@@ -92,12 +96,69 @@ export class EditJournal {
 				: 'modify';
 		this.entries.push({
 			path: rel,
+			seq: ++entrySeq,
 			originalContent: existing === undefined ? null : existing,
 			turn: keyTurn,
 			sessionId: this.sessionId,
 			kind,
 		});
 		this.fireChange();
+	}
+
+	/** Paths this journal recorded (any state), in first-capture order. */
+	recordedPaths(): string[] {
+		return [...new Set(this.entries.map(e => e.path))];
+	}
+
+	/**
+	 * Take the entries of a finished sub-run into this journal. A path this journal already holds
+	 * for the same turn keeps its earlier original: that capture is older than the sub-run's.
+	 */
+	absorb(child: EditJournal): void {
+		if (!this.sessionId || child === this) return;
+		for (const e of child.entries) {
+			const known = this.entries.some(
+				x => x.sessionId === this.sessionId && x.turn === e.turn && x.path === e.path
+			);
+			if (known) continue;
+			this.entries.push({ ...e, sessionId: this.sessionId });
+		}
+		child.entries = [];
+		this.fireChange();
+	}
+
+	/**
+	 * Undo sub-runs that conflict or failed. Each path goes back to the original of the earliest
+	 * capture among the given journals: a capture made before any of them wrote the path. Those
+	 * journals are emptied; nothing merges from them.
+	 */
+	static async revertSubRuns(
+		journals: EditJournal[],
+		ops: { write: WriteRaw; delete: DeleteRaw }
+	): Promise<number> {
+		const earliest = new Map<string, JournalFileEntry>();
+		for (const j of journals) {
+			for (const e of j.entries) {
+				const cur = earliest.get(e.path);
+				if (!cur || e.seq < cur.seq) earliest.set(e.path, e);
+			}
+		}
+		for (const e of earliest.values()) {
+			if (e.originalContent === null) {
+				try {
+					await ops.delete(e.path);
+				} catch {
+					/* may already be gone */
+				}
+			} else {
+				await ops.write(e.path, e.originalContent);
+			}
+		}
+		for (const j of journals) {
+			j.entries = [];
+		}
+		for (const j of journals) j.fireChange();
+		return earliest.size;
 	}
 
 	/** Pending = turns not yet accepted, for the current session. */
@@ -327,6 +388,13 @@ export function getEditJournal(): EditJournal {
 		sharedJournal = new EditJournal();
 	}
 	return sharedJournal;
+}
+
+/** A journal for one sub-run. It records under its own session key until the parent absorbs it. */
+export function createSubRunJournal(key: string, turn: number): EditJournal {
+	const journal = new EditJournal();
+	journal.setContext(key, turn);
+	return journal;
 }
 
 export function initEditJournal(): EditJournal {

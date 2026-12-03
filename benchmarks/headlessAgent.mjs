@@ -38,6 +38,17 @@ function parseArgs(argv) {
 	return flags;
 }
 
+/** Tool calls per tool name, counted once per emitted call (toolCallId), failed ones included. */
+function countToolCalls(modelCalls) {
+	const counts = {};
+	for (const call of modelCalls) {
+		for (const tc of call.toolCalls) {
+			counts[tc.name] = (counts[tc.name] || 0) + 1;
+		}
+	}
+	return counts;
+}
+
 function die(msg, code = 2) {
 	console.error(`NotRun: ${msg}`);
 	process.exit(code);
@@ -266,6 +277,8 @@ async function main() {
 	}
 
 	const activities = [];
+	// One record per model call (onModelCall). Sub-runs and delegate children report here too.
+	const modelCalls = [];
 	const { createProtocolAggregator, flushRunTelemetry } = require(
 		path.join(EXT_OUT, 'agent', 'protocolTelemetry.js')
 	);
@@ -359,6 +372,9 @@ async function main() {
 			onLoopExit: exit => {
 				loopExit = exit;
 			},
+			onModelCall: call => {
+				modelCalls.push(call);
+			},
 		};
 		// Same path as chat: multi-card tasks run one isolated sub-run per card.
 		const orchestrated = await runOrchestrated(agentOpts, { forced: false });
@@ -417,6 +433,12 @@ async function main() {
 		loopExit,
 		steps: activities.filter(a => a.kind === 'tool').length,
 		editFirstStep: computeEditFirstStep(activities),
+		// Measurement fields (not a score). A field the server did not stream stays absent from the JSON.
+		firstCallMs: modelCalls[0]?.firstTokenMs,
+		cachedCallMs: modelCalls[1]?.requestToFirstTokenMs,
+		modelCallCount: modelCalls.length,
+		toolCallCount: modelCalls.reduce((n, c) => n + c.toolCalls.length, 0),
+		toolCallCounts: countToolCalls(modelCalls),
 		refusals,
 		protocol: protocolSnap.protocol,
 		sampleCount: sampleN,

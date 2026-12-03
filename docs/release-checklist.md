@@ -25,3 +25,10 @@ Do not ship with stubs, fake Pass results, or intent enrichers (see `.cursor/rul
 
 - Windows / macOS / Linux package scripts live in root `package.json` (`vscode:package:*`, `installer:win`).
 - Prefer signed builds when distributing outside the team.
+
+## Summary of this file (quick reference)
+
+- **What it is:** the pre-tag / post-install / update-channel checklist for shipping CodeForge.
+- **Hard rule:** no stubs, fake Pass results, or intent enrichers in the build.
+- **Gate order:** verify → harness-score-gates jest → four selftests → lint → packaged-app smoke → version/product.json match.
+- **Post-install checks:** chat+edit+undo flow, non-zero index badge, `kind: mcp_failed` on MCP failures.

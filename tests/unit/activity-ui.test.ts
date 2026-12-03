@@ -72,9 +72,12 @@ describe('chat webview — progress look', () => {
 		expect(html).not.toMatch(/if \(live\) live\.remove\(\);\s*if \(!bodyEl\)/);
 	});
 
-	it('does not collapse explore rows while the turn is pending', () => {
-		expect(html).toContain('collapse: !isPending');
-		expect(html).toContain('collapse: collapse');
+	it('collapses completed explore and shell rows while the turn is pending, and leaves the running call outside the group', () => {
+		expect(html).toContain('patchTurnTools(node, turnItems || [], true)');
+		expect(html).toContain('collapse: true');
+		expect(html).not.toContain('collapse: !isPending');
+		expect(html).toContain("st === 'ok'");
+		expect(html).toContain('open: st === \'running\'');
 	});
 });
 
@@ -85,8 +88,10 @@ describe('chatView host — progress contract', () => {
 	);
 
 	it('does not clear liveStatus when prose streams', () => {
-		expect(src).toMatch(/private pushStreamingText[\s\S]*?last\.content = text;/);
-		expect(src).not.toMatch(/private pushStreamingText[\s\S]*?delete last\.liveStatus/);
+		// Only the body of pushStreamingText: the next method (setPendingLiveStatus) clears liveStatus on purpose.
+		const body = src.match(/private pushStreamingText\([\s\S]*?\r?\n\t\}\r?\n/)?.[0] ?? '';
+		expect(body).toContain('last.content = text;');
+		expect(body).not.toMatch(/delete last\.liveStatus/);
 	});
 
 	it('does not reset tool completion to Thinking', () => {

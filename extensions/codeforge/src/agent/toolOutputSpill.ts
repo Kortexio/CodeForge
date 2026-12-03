@@ -8,6 +8,11 @@ import * as path from 'path';
 import { randomBytes } from 'crypto';
 
 export const TOOL_OUTPUT_DIR_REL = '.CodeForge/tool-output';
+/**
+ * A tail at or below this stays in the tool result. Spilling a few hundred
+ * characters is what sends a weak model back to re-read the same file.
+ */
+export const CLIP_SLACK_CHARS = 1500;
 const RETENTION_MS = 7 * 24 * 60 * 60 * 1000;
 
 export function toolOutputDir(workspaceRoot: string): string {
@@ -84,7 +89,7 @@ export async function clipWithSpill(
 	clipFn: (name: string, t: string, m: number) => string
 ): Promise<string> {
 	const t = String(text ?? '');
-	if (t.length <= max) return t;
+	if (t.length <= max + CLIP_SLACK_CHARS) return t;
 	const clipped = clipFn(toolName, t, max);
 	const spillPath = await spillToolOutput(workspaceRoot, t, { toolName });
 	if (!spillPath) return clipped;

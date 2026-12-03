@@ -7,6 +7,7 @@ import * as fs from 'fs/promises';
 import * as path from 'path';
 import { ensureDir, projectMemoryDir } from '../storage/paths';
 import { clipData } from './clip';
+import { canonicalizePathKey } from './readMemory';
 
 export const STATUS_FILENAME = 'status.json';
 export const STATUS_MD_FILENAME = 'status.md';
@@ -398,6 +399,55 @@ async function appendProjectStatusUnlocked(
 	await writeAtomic(path.join(dir, STATUS_FILENAME), JSON.stringify(file, null, 2));
 	await writeAtomic(path.join(dir, STATUS_MD_FILENAME), formatStatusMarkdown(file));
 	return file;
+}
+
+/**
+ * Paths a model may store on update_status. A path stays when this turn touched it
+ * (read, list, or write) or it exists inside the workspace. Absolute paths, `..`
+ * escapes, and names that are neither touched nor on disk are dropped.
+ */
+export async function retainStatusFiles(
+	workspaceRoot: string | undefined,
+	files: string[],
+	touched?: Iterable<string>
+): Promise<string[]> {
+	const touchedKeys = new Set(
+		[...(touched ?? [])].map(p => canonicalizePathKey(p)).filter(Boolean)
+	);
+	const kept: string[] = [];
+	const seen = new Set<string>();
+	for (const raw of files) {
+		const display = String(raw ?? '').trim();
+		const key = canonicalizePathKey(display);
+		if (!key || seen.has(key)) continue;
+		const inside = workspaceRoot ? workspaceFile(workspaceRoot, display) : undefined;
+		let exists = false;
+		if (inside) {
+			try {
+				await fs.access(inside);
+				exists = true;
+			} catch {
+				exists = false;
+			}
+		}
+		if (!exists && !touchedKeys.has(key)) continue;
+		seen.add(key);
+		kept.push(display);
+		if (kept.length >= 24) break;
+	}
+	return kept;
+}
+
+/** Resolved path of `rel` when it stays inside `root`. Absolute paths and `..` escapes return undefined. */
+function workspaceFile(root: string, rel: string): string | undefined {
+	const cleaned = rel.replace(/\\/g, '/').trim();
+	if (!cleaned || cleaned.includes('\0')) return undefined;
+	if (/^[a-zA-Z]:/.test(cleaned) || cleaned.startsWith('/')) return undefined;
+	const rootAbs = path.resolve(root);
+	const abs = path.resolve(rootAbs, cleaned);
+	const relTo = path.relative(rootAbs, abs);
+	if (!relTo || relTo.startsWith('..') || path.isAbsolute(relTo)) return undefined;
+	return abs;
 }
 
 /** Convenience: model update_status → append as model source. */

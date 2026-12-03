@@ -12,7 +12,7 @@ export function setEmbeddingsSettingsStore(store: AiSettingsStore): void {
 
 export async function embedTexts(texts: string[]): Promise<number[][]> {
 	if (!texts.length) return [];
-	const cfg = resolveEndpoint();
+	const cfg = embeddingsEndpoint();
 	if (!cfg) return texts.map(() => []);
 
 	const res = await fetch(`${cfg.base}/embeddings`, {
@@ -38,30 +38,49 @@ export async function embedTexts(texts: string[]): Promise<number[][]> {
 	return texts.map((_, i) => ordered[i]?.embedding ?? []);
 }
 
-function resolveEndpoint(): { base: string; apiKey: string; model: string } | null {
-	const state = settingsStore?.getState();
-	const active = state?.servers?.find(s => s.id === state.activeServerId) ?? state?.servers?.[0];
-	if (active) {
-		const base = (active.baseUrl || defaultBase(active.kind)).replace(/\/$/, '');
-		const model = active.embeddingModel || guessEmbeddingModel(active.kind);
-		return { base, apiKey: active.apiKey || '', model };
-	}
-	// Fallback to VS Code config without importing vscode at module top for tests
+/**
+ * Endpoint for /embeddings. Only `codeforge.ai.embeddingBaseUrl` counts: the chat server is never
+ * used for embeddings by default, because it has one slot and embeddings would take it from the
+ * first turn. A value equal to the chat server's base URL is also refused. Null = no embeddings
+ * (the retrieve stays lexical).
+ */
+export function embeddingsEndpoint(): { base: string; apiKey: string; model: string } | null {
+	let cfg: { get<T>(key: string, fallback?: T): T | undefined };
 	try {
-		// eslint-disable-next-line @typescript-eslint/no-var-requires -- vscode is absent outside the extension host
+		// eslint-disable-next-line @typescript-eslint/no-require-imports -- vscode is absent outside the extension host
 		const vscode = require('vscode') as typeof import('vscode');
-		const cfg = vscode.workspace.getConfiguration('codeforge.ai');
-		const provider = cfg.get<string>('provider') || 'openai';
-		const apiKey = cfg.get<string>('apiKey') || '';
-		const baseUrl = cfg.get<string>('baseUrl') || defaultBase(provider);
-		return {
-			base: baseUrl.replace(/\/$/, ''),
-			apiKey,
-			model: guessEmbeddingModel(provider),
-		};
+		cfg = vscode.workspace.getConfiguration('codeforge.ai');
 	} catch {
 		return null;
 	}
+	const embeddingBase = normalizeBase(cfg.get<string>('embeddingBaseUrl') ?? '');
+	if (!embeddingBase) return null;
+	if (embeddingBase === normalizeBase(chatBaseUrl(cfg))) return null;
+	const state = settingsStore?.getState();
+	const active = state?.servers?.find(s => s.id === state.activeServerId) ?? state?.servers?.[0];
+	const model =
+		cfg.get<string>('embeddingModel') || active?.embeddingModel || guessEmbeddingModel(active?.kind ?? 'openai');
+	return {
+		base: embeddingBase,
+		apiKey: cfg.get<string>('embeddingApiKey') || '',
+		model,
+	};
+}
+
+export function hasEmbeddingsEndpoint(): boolean {
+	return embeddingsEndpoint() !== null;
+}
+
+function normalizeBase(url: string): string {
+	return url.trim().replace(/\/$/, '');
+}
+
+/** Base URL of the chat server (the active server in settings, else codeforge.ai.baseUrl). */
+function chatBaseUrl(cfg: { get<T>(key: string, fallback?: T): T | undefined }): string {
+	const state = settingsStore?.getState();
+	const active = state?.servers?.find(s => s.id === state.activeServerId) ?? state?.servers?.[0];
+	if (active) return active.baseUrl || defaultBase(active.kind);
+	return cfg.get<string>('baseUrl') || defaultBase(cfg.get<string>('provider') || 'openai');
 }
 
 function defaultBase(provider: string): string {

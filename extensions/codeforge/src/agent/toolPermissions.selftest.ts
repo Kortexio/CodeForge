@@ -91,9 +91,14 @@ assert(buildCore.has('write') && buildCore.has('shell'), 'build keeps write/shel
 assert(buildCore.has('todo_write') && buildCore.has('await_shell'), 'build keeps todo/await');
 assert(buildCore.has('delegate_task'), 'delegate always in build');
 assert(!buildCore.has('mcp_call'), 'build omits mcp by default');
-assert(buildCore.has('web_search'), 'build CORE includes web');
-assert(buildCore.has('browser_navigate'), 'build CORE includes browser');
-assert(buildCore.has('computer_click'), 'build CORE includes computer');
+assert(!buildCore.has('web_search'), 'build CORE omits web unless its group is on');
+assert(!buildCore.has('browser_navigate'), 'build CORE omits browser unless its group is on');
+assert(!buildCore.has('computer_click'), 'build CORE omits computer unless its group is on');
+const buildSurface = filterToolsByProfile(ALL, 'build', { toolGroups: ['web', 'browser', 'computer'] });
+assert(
+	buildSurface.has('web_search') && buildSurface.has('browser_navigate') && buildSurface.has('computer_click'),
+	'web, browser and computer groups add their tools'
+);
 assert(!buildCore.has('git_commit'), 'build CORE omits git by default');
 for (const name of CORE) {
 	if (ALL.includes(name)) assert(buildCore.has(name), `CORE includes ${name}`);
@@ -101,7 +106,7 @@ for (const name of CORE) {
 
 const buildGit = filterToolsByProfile(ALL, 'build', { toolGroups: ['git'] });
 assert(buildGit.has('git_commit') && buildGit.has('gh_pr_create'), 'git group enables git tools');
-assert(buildGit.has('web_search'), 'git group keeps CORE web');
+assert(!buildGit.has('web_search'), 'git group does not add web');
 
 const askNoDesktop = filterToolsByProfile(ALL, 'ask');
 assert(!askNoDesktop.has('browser_navigate'), 'ask has no browser');

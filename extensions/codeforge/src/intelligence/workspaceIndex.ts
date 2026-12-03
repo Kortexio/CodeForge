@@ -8,10 +8,9 @@ import * as fs from 'fs/promises';
 import * as path from 'path';
 import * as vscode from 'vscode';
 import { codeIndexDir, ensureDir } from '../storage/paths';
-import { embedTexts } from './embeddings';
-import { chunkFile, type CodeChunk, type SymbolSpan } from './chunker';
+import { embedTexts, hasEmbeddingsEndpoint } from './embeddings';
+import { chunkFile, type CodeChunk } from './chunker';
 import { queryTerms, scoreFileText, minTermsRequired } from './lexicalScore';
-import { documentSymbolRanges } from './lspBridge';
 import { parseKeepIndices, buildRerankPrompt } from './rerank';
 
 export interface RetrieveHit {
@@ -47,7 +46,7 @@ interface ChunkMeta {
 interface IndexFile {
 	workspace: string;
 	updatedAt: string;
-	version: 2;
+	version: 3;
 	entries: IndexEntry[];
 	chunks: ChunkMeta[];
 	vectorDim: number;
@@ -57,6 +56,36 @@ interface IndexFile {
 const EXCLUDE =
 	'**/{node_modules,.git,bin,obj,dist,out,.vs,coverage,.next,target,.CodeForge}/**';
 const CODE_GLOB = '**/*.{ts,tsx,js,jsx,cs,py,go,rs,md}';
+/**
+ * Index file for the current format. The earlier `index.json` (v2) is never read: on a
+ * workspace that contains the editor source it could be tens of MB and was parsed before the
+ * first model call. A v2 file left on disk is removed after the first v3 write.
+ */
+const INDEX_FILE = 'index.v3.json';
+const LEGACY_INDEX_FILE = 'index.json';
+/** Vendored editor source and build output: never part of what the user is coding on. */
+const VENDORED_EDITOR_ROOT = 'vscode/';
+const BUILD_OUTPUT_ROOTS = ['VSCode-win32-x64/'];
+
+/**
+ * Paths the index never takes. The editor tree is excluded only when this workspace really holds
+ * it (`vscode/product.json`); a `vscode/` folder of any other project stays indexed.
+ */
+export function isExcludedFromIndex(rel: string, editorTreePresent: boolean): boolean {
+	const p = rel.replace(/\\/g, '/');
+	if (p.includes('/.CodeForge/') || p.startsWith('.CodeForge/')) return true;
+	if (BUILD_OUTPUT_ROOTS.some(root => p.startsWith(root))) return true;
+	return editorTreePresent && p.startsWith(VENDORED_EDITOR_ROOT);
+}
+
+async function pathExists(p: string): Promise<boolean> {
+	try {
+		await fs.access(p);
+		return true;
+	} catch {
+		return false;
+	}
+}
 const SCAN_FILE_CAP = 3000;
 const SCAN_BYTES_CAP = 200_000;
 const EMBED_BATCH = 64;
@@ -99,6 +128,7 @@ async function buildWorkspaceIndex(): Promise<{ indexed: number }> {
 	}
 	indexRoot = await ensureDir(codeIndexDir(folder));
 	const files = await vscode.workspace.findFiles(CODE_GLOB, EXCLUDE, SCAN_FILE_CAP);
+	const editorTreePresent = await pathExists(path.join(folder, VENDORED_EDITOR_ROOT, 'product.json'));
 	const entries: IndexEntry[] = [];
 	for (const uri of files) {
 		try {
@@ -106,7 +136,7 @@ async function buildWorkspaceIndex(): Promise<{ indexed: number }> {
 			const stat = await vscode.workspace.fs.stat(uri);
 			if (stat.size > SCAN_BYTES_CAP) continue;
 			const rel = vscode.workspace.asRelativePath(uri);
-			if (rel.replace(/\\/g, '/').includes('/.CodeForge/')) continue;
+			if (isExcludedFromIndex(rel, editorTreePresent)) continue;
 			const bytes = await vscode.workspace.fs.readFile(uri);
 			const hash = crypto.createHash('sha1').update(bytes).digest('hex').slice(0, 12);
 			const text = Buffer.from(bytes).toString('utf8');
@@ -123,36 +153,35 @@ async function buildWorkspaceIndex(): Promise<{ indexed: number }> {
 	}
 	memoryPaths = entries.map(e => e.path);
 
+	// Only the v3 file is read. Anything else (missing, unreadable, another version) is rebuilt.
 	let prev: IndexFile | null = null;
 	try {
-		prev = JSON.parse(await fs.readFile(path.join(indexRoot, 'index.json'), 'utf8')) as IndexFile;
+		prev = JSON.parse(await fs.readFile(path.join(indexRoot, INDEX_FILE), 'utf8')) as IndexFile;
 	} catch {
 		/* ok */
 	}
-
-	// Only a v2 index carries usable chunks. Anything else (v1, unreadable) is rebuilt from scratch.
-	const prevV2 = prev?.version === 2 ? prev : null;
+	const prevV3 = prev?.version === 3 ? prev : null;
 
 	// Load existing vectors if present. Chunks are kept either way: the lexical index does not
 	// need vectors, and dropping chunks here made a rebuild over an unchanged workspace empty.
-	if (prevV2 && prevV2.vectorCount > 0 && prevV2.vectorDim > 0) {
+	if (prevV3 && prevV3.vectorCount > 0 && prevV3.vectorDim > 0) {
 		try {
 			const buf = await fs.readFile(path.join(indexRoot, 'vectors.f32'));
 			vectorBuffer = new Float32Array(buf.buffer, buf.byteOffset, buf.byteLength / 4);
-			vectorDim = prevV2.vectorDim;
-			chunkMetas = prevV2.chunks ?? [];
+			vectorDim = prevV3.vectorDim;
+			chunkMetas = prevV3.chunks ?? [];
 		} catch {
 			vectorBuffer = new Float32Array(0);
 			vectorDim = 0;
-			chunkMetas = chunksWithoutVectors(prevV2.chunks);
+			chunkMetas = chunksWithoutVectors(prevV3.chunks);
 		}
 	} else {
 		vectorBuffer = new Float32Array(0);
 		vectorDim = 0;
-		chunkMetas = chunksWithoutVectors(prevV2?.chunks);
+		chunkMetas = chunksWithoutVectors(prevV3?.chunks);
 	}
 
-	const prevEntries = prevV2?.entries ?? [];
+	const prevEntries = prevV3?.entries ?? [];
 	const prevByPath = new Map(prevEntries.map(e => [e.path, e]));
 	const nextByPath = new Map(entries.map(e => [e.path, e]));
 	const keepChunks = chunkMetas.filter(c => {
@@ -180,19 +209,9 @@ async function buildWorkspaceIndex(): Promise<{ indexed: number }> {
 			);
 			const bytes = await vscode.workspace.fs.readFile(uri);
 			const text = Buffer.from(bytes).toString('utf8');
-			let symbols: SymbolSpan[] | undefined;
-			try {
-				const ranges = await documentSymbolRanges(e.path);
-				symbols = ranges.map(r => ({
-					name: r.name,
-					kind: r.kind,
-					startLine: r.startLine,
-					endLine: r.endLine,
-				}));
-			} catch {
-				symbols = undefined;
-			}
-			const parts = chunkFile(e.path, text, symbols);
+			// Blank-line blocks only. LSP symbols cost one language-server round trip per file on
+			// the first model call; the `symbols` tool still asks the editor when it is needed.
+			const parts = chunkFile(e.path, text);
 			for (const part of parts) {
 				newChunks.push(chunkToMeta(part, -1, 0));
 			}
@@ -207,13 +226,14 @@ async function buildWorkspaceIndex(): Promise<{ indexed: number }> {
 	const payload: IndexFile = {
 		workspace: folder,
 		updatedAt: new Date().toISOString(),
-		version: 2,
+		version: 3,
 		entries,
 		chunks: chunkMetas,
 		vectorDim,
 		vectorCount: vectorDim > 0 ? Math.floor(vectorBuffer.length / vectorDim) : 0,
 	};
-	await fs.writeFile(path.join(indexRoot, 'index.json'), JSON.stringify(payload), 'utf8');
+	await fs.writeFile(path.join(indexRoot, INDEX_FILE), JSON.stringify(payload), 'utf8');
+	await fs.rm(path.join(indexRoot, LEGACY_INDEX_FILE), { force: true });
 	indexReady = true;
 	return { indexed: entries.length };
 }
@@ -480,12 +500,12 @@ async function loadIndexFromDisk(): Promise<void> {
 	const folder = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
 	if (!folder) return;
 	try {
-		const raw = await fs.readFile(path.join(codeIndexDir(folder), 'index.json'), 'utf8');
+		const raw = await fs.readFile(path.join(codeIndexDir(folder), INDEX_FILE), 'utf8');
 		const data = JSON.parse(raw) as IndexFile;
 		memoryPaths = (data.entries ?? []).map(e => e.path);
 		chunkMetas = data.chunks ?? [];
 		vectorDim = data.vectorDim ?? 0;
-		if (data.version === 2 && data.vectorCount > 0 && vectorDim > 0) {
+		if (data.version === 3 && data.vectorCount > 0 && vectorDim > 0) {
 			const buf = await fs.readFile(path.join(codeIndexDir(folder), 'vectors.f32'));
 			vectorBuffer = new Float32Array(buf.buffer, buf.byteOffset, buf.byteLength / 4);
 		}
@@ -503,6 +523,8 @@ async function loadIndexFromDisk(): Promise<void> {
 export async function indexEmbeddings(maxFiles = 3000, forceAll = false): Promise<number> {
 	const folder = vscode.workspace.workspaceFolders?.[0];
 	if (!folder) return 0;
+	// No separate embeddings endpoint: stay lexical and send no /embeddings request.
+	if (!hasEmbeddingsEndpoint()) return 0;
 	await ensureWorkspaceIndex();
 
 	const needEmbedIdx = forceAll
@@ -570,7 +592,7 @@ export async function indexEmbeddings(maxFiles = 3000, forceAll = false): Promis
 	let entries: IndexEntry[] = [];
 	try {
 		const prev = JSON.parse(
-			await fs.readFile(path.join(indexRoot, 'index.json'), 'utf8')
+			await fs.readFile(path.join(indexRoot, INDEX_FILE), 'utf8')
 		) as IndexFile;
 		entries = prev.entries ?? [];
 	} catch {
@@ -580,13 +602,13 @@ export async function indexEmbeddings(maxFiles = 3000, forceAll = false): Promis
 	const payload: IndexFile = {
 		workspace: folder.uri.fsPath,
 		updatedAt: new Date().toISOString(),
-		version: 2,
+		version: 3,
 		entries,
 		chunks: chunkMetas,
 		vectorDim: dim,
 		vectorCount: Math.floor(vectorBuffer.length / dim),
 	};
-	await fs.writeFile(path.join(indexRoot, 'index.json'), JSON.stringify(payload), 'utf8');
+	await fs.writeFile(path.join(indexRoot, INDEX_FILE), JSON.stringify(payload), 'utf8');
 	const ab = Buffer.from(vectorBuffer.buffer, vectorBuffer.byteOffset, vectorBuffer.byteLength);
 	await fs.writeFile(path.join(indexRoot, 'vectors.f32'), ab);
 

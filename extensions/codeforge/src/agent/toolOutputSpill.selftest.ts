@@ -18,6 +18,10 @@ export async function run(): Promise<void> {
 	assert(body === big, 'full body');
 	const clipped = await clipWithSpill(root, 'shell', big, 200, clipToolOutput);
 	assert(/full output saved to/i.test(clipped), 'marker');
+	const almost = 'y'.repeat(200 + 800);
+	const keptWhole = await clipWithSpill(root, 'read', almost, 200, clipToolOutput);
+	assert(keptWhole === almost, 'small overflow stays in the result');
+	assert(!/full output saved to/i.test(keptWhole), 'small overflow does not spill');
 	assert((await fs.readdir(toolOutputDir(root))).includes('.gitignore'), 'gitignore');
 	await fs.rm(root, { recursive: true, force: true });
 }

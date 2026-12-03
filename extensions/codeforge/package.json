@@ -2,7 +2,7 @@
   "name": "codeforge",
   "displayName": "CodeForge AI",
   "description": "AI Agent sidebar and approval UI for CodeForge",
-  "version": "0.3.2",
+  "version": "0.3.3",
   "publisher": "kortexio",
   "engines": {
     "vscode": "^1.136.0"
@@ -447,6 +447,21 @@
           ],
           "description": "Fallback context window (tokens) when the active server has no num_ctx. Prefer setting num_ctx per server in CodeForge AI Settings."
         },
+        "codeforge.ai.embeddingBaseUrl": {
+          "type": "string",
+          "default": "",
+          "description": "Separate OpenAI-compatible server for /embeddings (for example a second port). Empty = no embeddings: retrieve stays lexical. The chat server is refused, because it has one slot and embeddings would take it from the first turn."
+        },
+        "codeforge.ai.embeddingModel": {
+          "type": "string",
+          "default": "",
+          "description": "Model id for /embeddings on codeforge.ai.embeddingBaseUrl. Empty = the active server's embedding model or a default."
+        },
+        "codeforge.ai.embeddingApiKey": {
+          "type": "string",
+          "default": "",
+          "description": "API key for codeforge.ai.embeddingBaseUrl, if that server needs one."
+        },
         "codeforge.ai.semanticIndex": {
           "type": "string",
           "default": "auto",
@@ -454,7 +469,7 @@
             "auto",
             "off"
           ],
-          "description": "Build and refresh the code index (lexical + embeddings when the provider supports /embeddings). auto = on activation and on file changes; off = metadata index only."
+          "description": "Build and refresh the code index. Lexical always. Embeddings only when codeforge.ai.embeddingBaseUrl names a separate server, and only while no agent turn runs. auto = lexical on activation and on file changes; off = metadata index only."
         },
         "codeforge.ai.retrieveRerank": {
           "type": "boolean",
@@ -476,11 +491,14 @@
               "media",
               "notebook",
               "navigation",
-              "files"
+              "files",
+              "web",
+              "browser",
+              "computer"
             ]
           },
           "default": [],
-          "description": "Optional tool groups on top of Agent CORE (git, wiki, media, notebook, navigation, files). Web, browser, and computer are always on for Agent. Empty = CORE plus those fixed tools."
+          "description": "Optional tool groups on top of Agent CORE (git, wiki, media, notebook, navigation, files, web, browser, computer). Web, browser and computer are off unless listed here or enabled by an agent mode. Empty = CORE only."
         },
         "codeforge.ai.browserHeadless": {
           "type": "boolean",

@@ -30,7 +30,9 @@ export type ScriptedRequestBody = {
 	[key: string]: unknown;
 };
 
-export type ScriptedStep = (requestBody: ScriptedRequestBody) => ScriptedStepResult;
+export type ScriptedStep = (
+	requestBody: ScriptedRequestBody
+) => ScriptedStepResult | Promise<ScriptedStepResult>;
 
 export type RecordedRequest = {
 	url: string;
@@ -41,6 +43,8 @@ let steps: ScriptedStep[] = [];
 let recorded: RecordedRequest[] = [];
 let originalFetch: typeof fetch | undefined;
 let stepIndex = 0;
+/** When set, every request is answered by this handler and the ordered queue is not used. */
+let dispatch: ScriptedStep | undefined;
 
 function jsonResponse(data: unknown, status = 200): Response {
 	return new Response(JSON.stringify(data), {
@@ -107,14 +111,16 @@ async function scriptedFetch(input: string | URL | { url: string }, init?: Reque
 	}
 	recorded.push({ url, body });
 	let step: ScriptedStepResult;
-	if (stepIndex >= steps.length) {
+	if (dispatch) {
+		step = await dispatch(body);
+	} else if (stepIndex >= steps.length) {
 		// Harness may inject oracle / diag / budget wraps after the scripted finale.
 		step = {
 			content: 'blocked: scripted model exhausted — stopping.',
 			finish_reason: 'stop',
 		};
 	} else {
-		step = steps[stepIndex++]!(body);
+		step = await steps[stepIndex++]!(body);
 	}
 	const message = buildMessage(step);
 	if (body.stream === true && !message.tool_calls?.length) {
@@ -140,6 +146,22 @@ async function scriptedFetch(input: string | URL | { url: string }, init?: Reque
 
 export function installScriptedModel(script: ScriptedStep[]): void {
 	steps = [...script];
+	dispatch = undefined;
+	recorded = [];
+	stepIndex = 0;
+	if (!originalFetch) {
+		originalFetch = globalThis.fetch;
+	}
+	globalThis.fetch = scriptedFetch as typeof fetch;
+}
+
+/**
+ * Answers each request from its content (for example the sub-run's task), so parallel requests
+ * do not depend on the order they arrive in. Unlike installScriptedModel there is no shared queue.
+ */
+export function installDispatchModel(handler: ScriptedStep): void {
+	steps = [];
+	dispatch = handler;
 	recorded = [];
 	stepIndex = 0;
 	if (!originalFetch) {
@@ -154,6 +176,7 @@ export function uninstallScriptedModel(): void {
 		originalFetch = undefined;
 	}
 	steps = [];
+	dispatch = undefined;
 	recorded = [];
 	stepIndex = 0;
 }

@@ -1829,7 +1829,9 @@ export function getChatViewHtml(assets: ChatViewAssets): string {
     var hasBody = !!String(body || '').trim();
     var hideLive = turnHasRunningTool(turnItems);
     var bodyEl = node.querySelector('.msg-body');
-    patchTurnTools(node, turnItems || [], false);
+    // Completed reads and shells fold into one closed row while the turn is still running.
+    // The call in progress stays its own open row (groupTurnItems only buffers status ok).
+    patchTurnTools(node, turnItems || [], true);
     if (hasBody) {
       if (!bodyEl) {
         bodyEl = document.createElement('div');
@@ -1894,7 +1896,7 @@ export function getChatViewHtml(assets: ChatViewAssets): string {
       var turnItems = timeline.filter(function (t) { return t.turn === userTurnIndex(messages, idx); });
       var hideLive = isPending && turnHasRunningTool(turnItems);
       var turnRows = isPending || hasBody || reasoning
-        ? renderStepRows(turnItems, { collapse: !isPending })
+        ? renderStepRows(turnItems, { collapse: true })
         : '';
       html += '<div class="msg assistant ' + (m.status || '') + '" data-idx="' + idx + '">' +
         (isPending ? '' : (

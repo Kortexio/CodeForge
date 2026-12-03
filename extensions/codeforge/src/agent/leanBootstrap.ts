@@ -46,13 +46,10 @@ export async function buildLeanContextPacket(
 		/* ignore */
 	}
 
-	let indexed = 0;
-	try {
-		await ensureWorkspaceIndex();
-		indexed = getIndexedCount();
-	} catch {
-		indexed = getIndexedCount();
-	}
+	// The first model call does not wait for the index: the scan runs in the background and the
+	// packet reports what is indexed when the turn starts.
+	const indexed = getIndexedCount();
+	void ensureWorkspaceIndex().catch(() => undefined);
 	const retrieveMode = hasSemanticEmbeddings()
 		? 'hybrid lexical+semantic'
 		: 'lexical-only (embeddings not ready)';

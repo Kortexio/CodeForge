@@ -17,7 +17,7 @@ import { clipBuildOutput, clipData, looksLikeBuildTestOutput } from '../agent/cl
 import { applyEdit, excerptAround } from '../agent/editTool';
 import { applyPatchHunk, parsePatch } from '../agent/applyPatch';
 import { documentSymbolRanges, formatOutlineBlock } from '../intelligence/lspBridge';
-import { getEditJournal } from '../agent/editJournal';
+import { getEditJournal, type EditJournal } from '../agent/editJournal';
 
 export interface BridgeToolCall {
     id: string;
@@ -37,6 +37,22 @@ export interface BridgeToolResult {
  * Executes agent tools against the live VS Code workspace
  */
 export class VSCodeAIBridge {
+	/** Set on a sub-run view (withJournal): its edits are recorded here instead of the turn's journal. */
+	private journalOverride?: EditJournal;
+
+	private journal(): EditJournal {
+		return this.journalOverride ?? getEditJournal();
+	}
+
+	/**
+	 * A view of this bridge that records its edits in `journal`. Used for one sub-run so that
+	 * parallel sub-runs do not share the turn's journal. Shares every other field with this bridge.
+	 */
+	withJournal(journal: EditJournal): VSCodeAIBridge {
+		const view = Object.create(this) as VSCodeAIBridge;
+		view.journalOverride = journal;
+		return view;
+	}
     private output: vscode.OutputChannel;
 
     constructor(output: vscode.OutputChannel) {
@@ -288,7 +304,7 @@ export class VSCodeAIBridge {
     private async writeFile(filePath: string, content: string): Promise<string> {
         await assertWorkspaceWriteAllowed('write', [filePath], this.getWorkspaceRoot());
         try {
-            await getEditJournal().recordBeforeWrite(filePath, p => this.readRaw(p));
+            await this.journal().recordBeforeWrite(filePath, p => this.readRaw(p));
         } catch {
             /* journal is best-effort */
         }
@@ -329,7 +345,7 @@ export class VSCodeAIBridge {
     ): Promise<string> {
         await assertWorkspaceWriteAllowed('edit', [filePath], this.getWorkspaceRoot());
         try {
-            await getEditJournal().recordBeforeWrite(filePath, p => this.readRaw(p));
+            await this.journal().recordBeforeWrite(filePath, p => this.readRaw(p));
         } catch {
             /* journal is best-effort */
         }
@@ -377,7 +393,7 @@ export class VSCodeAIBridge {
 			const pathForHunk =
 				hunk.type === 'update' ? hunk.movePath || hunk.path : hunk.path;
 			try {
-				await getEditJournal().recordBeforeWrite(pathForHunk, p => this.readRaw(p));
+				await this.journal().recordBeforeWrite(pathForHunk, p => this.readRaw(p));
 			} catch {
 				/* best-effort */
 			}
@@ -605,7 +621,7 @@ export class VSCodeAIBridge {
     private async deleteFile(filePath: string): Promise<string> {
         await assertWorkspaceWriteAllowed('delete', [filePath], this.getWorkspaceRoot());
         try {
-            await getEditJournal().recordBeforeWrite(filePath, p => this.readRaw(p), { deleting: true });
+            await this.journal().recordBeforeWrite(filePath, p => this.readRaw(p), { deleting: true });
         } catch {
             /* journal is best-effort */
         }
@@ -617,8 +633,8 @@ export class VSCodeAIBridge {
     private async renameFile(oldPath: string, newPath: string): Promise<string> {
         await assertWorkspaceWriteAllowed('rename', [oldPath, newPath], this.getWorkspaceRoot());
         try {
-            await getEditJournal().recordBeforeWrite(oldPath, p => this.readRaw(p), { deleting: true });
-            await getEditJournal().recordBeforeWrite(newPath, p => this.readRaw(p));
+            await this.journal().recordBeforeWrite(oldPath, p => this.readRaw(p), { deleting: true });
+            await this.journal().recordBeforeWrite(newPath, p => this.readRaw(p));
         } catch {
             /* journal is best-effort */
         }

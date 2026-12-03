@@ -26,9 +26,9 @@ assert(/After diagnosing|bug list/i.test(toolDescription('edit')), 'edit pushes 
 const coreOnly = buildToolSystemContract(CORE);
 assert(coreOnly.includes('### Tool contract'), 'core contract header');
 assert(/edit/i.test(coreOnly), 'core mentions edit');
-assert(/Browser:/i.test(coreOnly), 'core includes browser');
-assert(/web_search/i.test(coreOnly), 'core includes web');
-assert(/Computer:/i.test(coreOnly), 'core includes computer');
+assert(!/Browser:/i.test(coreOnly), 'core omits the browser section when its group is off');
+assert(!/web_search/i.test(coreOnly), 'core omits web when its group is off');
+assert(!/Computer:/i.test(coreOnly), 'core omits the computer section when its group is off');
 assert(!/symbols\/definition/i.test(coreOnly), 'core omits navigation when inactive');
 assert(
 	/Locate code with one retrieve on the symptom/.test(coreOnly),

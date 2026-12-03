@@ -39,10 +39,15 @@ type Gate = {
 	skipped: Array<{ task: string; reason: string }>;
 };
 
-function gate(baseline: unknown, candidate: unknown, stepsTolerance: number): Gate {
+function gate(
+	baseline: unknown,
+	candidate: unknown,
+	stepsTolerance: number,
+	firstCallToleranceMs = 0
+): Gate {
 	return runModule<Gate>(
 		'regressionGate.mjs',
-		`return m.compareBenchResults(${JSON.stringify(baseline)}, ${JSON.stringify(candidate)}, { stepsTolerance: ${stepsTolerance} });`
+		`return m.compareBenchResults(${JSON.stringify(baseline)}, ${JSON.stringify(candidate)}, { stepsTolerance: ${stepsTolerance}, firstCallToleranceMs: ${firstCallToleranceMs} });`
 	);
 }
 
@@ -167,6 +172,57 @@ describe('benchmark regression gate', () => {
 		).toThrow(/stepsTolerance/);
 	});
 
+	it('requires the first-call tolerance instead of defaulting it', () => {
+		expect(() =>
+			runModule('regressionGate.mjs', `return m.compareBenchResults([], [], { stepsTolerance: 0 });`)
+		).toThrow(/firstCallToleranceMs/);
+	});
+
+	describe('measurement fields', () => {
+		const timed = {
+			...base,
+			firstCallMs: 4000,
+			toolCallCount: 30,
+			toolCallCounts: { read: 10, edit: 5 },
+			elapsedMs: 900000,
+			cachedCallMs: 1200,
+		};
+
+		it('fails when the total tool calls go up, with no tolerance', () => {
+			const out = gate([timed], [{ ...timed, toolCallCount: 31 }], 0, 500);
+			expect(out.ok).toBe(false);
+			expect(out.regressions.map(r => r.field)).toEqual(['toolCallCount']);
+		});
+
+		it('fails when firstCallMs rises above the tolerance, and passes inside it', () => {
+			expect(gate([timed], [{ ...timed, firstCallMs: 4400 }], 0, 500).ok).toBe(true);
+			const out = gate([timed], [{ ...timed, firstCallMs: 4600 }], 0, 500);
+			expect(out.ok).toBe(false);
+			expect(out.regressions).toEqual([
+				{ task: 'T2', field: 'firstCallMs', baseline: 4000, candidate: 4600 },
+			]);
+		});
+
+		it('ignores elapsedMs, cachedCallMs and a single tool count going up while the total goes down', () => {
+			const candidate = {
+				...timed,
+				elapsedMs: 9_000_000,
+				cachedCallMs: 99_999,
+				toolCallCount: 28,
+				toolCallCounts: { read: 4, edit: 24 },
+			};
+			const out = gate([timed], [candidate], 0, 0);
+			expect(out.ok).toBe(true);
+			expect(out.regressions).toEqual([]);
+		});
+
+		it('does not count firstCallMs or toolCallCount missing on one side', () => {
+			const noTimes = { ...base };
+			expect(gate([timed], [noTimes], 0, 0).ok).toBe(true);
+			expect(gate([noTimes], [timed], 0, 0).ok).toBe(true);
+		});
+	});
+
 	it('does not treat a field missing on either side as a regression or as zero', () => {
 		const old = { task: 'T2', score: 97, falseDone: false, steps: 20 };
 		const fresh = { ...base };
@@ -208,12 +264,44 @@ describe('benchmark regression gate', () => {
 	});
 });
 
+describe('committed CS6 baseline', () => {
+	const file = path.join(BENCH, 'baselines', 'CS6-long-router-cards.json');
+	const baseline = JSON.parse(fs.readFileSync(file, 'utf8')) as Record<string, unknown>;
+
+	it('carries every field the A/B verdict reads, and no model is called to check it', () => {
+		for (const key of ['task', 'score', 'falseDone', 'steps', 'editFirstStep', 'firstCallMs', 'toolCallCount', 'toolCallCounts']) {
+			expect(baseline[key]).not.toBeUndefined();
+		}
+		expect(typeof baseline.firstCallMs).toBe('number');
+		expect(typeof baseline.toolCallCount).toBe('number');
+	});
+
+	it('passes the gate against itself', () => {
+		const out = gate([baseline], [baseline], 0, 0);
+		expect(out.ok).toBe(true);
+		expect(out.compared).toBe(1);
+	});
+
+	it('fails the gate when a candidate makes more tool calls than the baseline', () => {
+		const out = gate([baseline], [{ ...baseline, toolCallCount: (baseline.toolCallCount as number) + 1 }], 0, 0);
+		expect(out.ok).toBe(false);
+		expect(out.regressions.map(r => r.field)).toEqual(['toolCallCount']);
+	});
+});
+
 describe('edit-first wiring stays additive', () => {
 	const read = (...p: string[]) => fs.readFileSync(path.join(ROOT, ...p), 'utf8');
 
 	it('headless result and bench merge carry editFirstStep from the activities', () => {
 		expect(read('benchmarks', 'headlessAgent.mjs')).toContain('editFirstStep: computeEditFirstStep(activities)');
 		expect(read('benchmarks', 'bench.mjs')).toContain('editFirstStep: headless.editFirstStep');
+	});
+
+	it('headless takes firstCallMs from the first streamed token and cachedCallMs from call 2, not from elapsedMs', () => {
+		const headless = read('benchmarks', 'headlessAgent.mjs');
+		expect(headless).toContain('firstCallMs: modelCalls[0]?.firstTokenMs');
+		expect(headless).toContain('cachedCallMs: modelCalls[1]?.requestToFirstTokenMs');
+		expect(headless).toContain('onModelCall: call =>');
 	});
 
 	it('the packaged calibrate suite ships editFirst.mjs that headlessAgent imports', () => {
@@ -226,14 +314,15 @@ describe('edit-first wiring stays additive', () => {
 		expect(read('benchmarks', 'bench.mjs')).not.toMatch(/regressionGate/);
 	});
 
-	it('delegate_task stays one awaited sub-run: no Promise.all around it', () => {
+	it('delegate_task gives each sub-run its own journal and reports it to the wave, not the shared singleton', () => {
 		const src = read('extensions', 'codeforge', 'src', 'agent', 'agentLoop.ts');
 		const start = src.indexOf("case 'delegate_task':");
 		expect(start).toBeGreaterThan(0);
 		const end = src.indexOf("case 'mcp_call':", start);
 		const block = src.slice(start, end);
-		expect(block).toContain('return await runAgentWithTools({');
-		expect(block).not.toContain('Promise.all');
-		expect(block).toContain('singletons');
+		expect(block).toContain('createSubRunJournal(');
+		expect(block).toContain('bridge: opts.bridge.withJournal(childJournal)');
+		expect(block).toContain('opts.subRuns?.push({ journal: childJournal, ok: childOk })');
+		expect(block).toContain('return `Subagent result:');
 	});
 });

@@ -3,6 +3,8 @@
  */
 
 import * as vscode from 'vscode';
+import { canRunBackgroundEmbeddings } from './embeddingGate';
+import { hasEmbeddingsEndpoint } from './embeddings';
 import {
 	ensureWorkspaceIndex,
 	getIndexedCount,
@@ -10,6 +12,11 @@ import {
 } from './workspaceIndex';
 
 const DEBOUNCE_MS = 5000;
+/** First background embedding pass: after the lexical index has settled, once the process is idle. */
+const EMBED_IDLE_DELAY_MS = 60_000;
+const EMBED_BUSY_RETRY_MS = 30_000;
+
+let embedTimer: ReturnType<typeof setTimeout> | undefined;
 
 let debounceTimer: ReturnType<typeof setTimeout> | undefined;
 let watcher: vscode.FileSystemWatcher | undefined;
@@ -28,7 +35,11 @@ export async function refreshWorkspaceIndex(opts?: {
 }): Promise<{ indexed: number; embedded: number }> {
 	const { indexed } = await ensureWorkspaceIndex();
 	let embedded = 0;
-	if (opts?.embeddings !== false && semanticIndexMode() === 'auto' && !embeddingInFlight) {
+	const mayEmbed = canRunBackgroundEmbeddings({
+		mode: semanticIndexMode(),
+		hasEndpoint: hasEmbeddingsEndpoint(),
+	});
+	if (opts?.embeddings !== false && mayEmbed && !embeddingInFlight) {
 		embeddingInFlight = true;
 		try {
 			embedded = await indexEmbeddings(3000, false);
@@ -41,6 +52,22 @@ export async function refreshWorkspaceIndex(opts?: {
 	const result = { indexed: indexed || getIndexedCount(), embedded };
 	indexReadyEmitter.fire(result);
 	return result;
+}
+
+/** Embeddings wait for an idle process and a separate endpoint; without one nothing is scheduled. */
+function scheduleEmbeddingPass(delayMs: number): void {
+	if (embedTimer) clearTimeout(embedTimer);
+	embedTimer = setTimeout(() => {
+		embedTimer = undefined;
+		const mode = semanticIndexMode();
+		const hasEndpoint = hasEmbeddingsEndpoint();
+		if (!hasEndpoint || mode !== 'auto') return;
+		if (!canRunBackgroundEmbeddings({ mode, hasEndpoint })) {
+			scheduleEmbeddingPass(EMBED_BUSY_RETRY_MS);
+			return;
+		}
+		void refreshWorkspaceIndex({ embeddings: true });
+	}, delayMs);
 }
 
 function scheduleRefresh(): void {
@@ -57,7 +84,8 @@ export function startWorkspaceIndexWatcher(
 ): vscode.Disposable[] {
 	const disposables: vscode.Disposable[] = [];
 	disposables.push(indexReadyEmitter);
-	void refreshWorkspaceIndex({ embeddings: true });
+	void refreshWorkspaceIndex({ embeddings: false });
+	scheduleEmbeddingPass(EMBED_IDLE_DELAY_MS);
 
 	watcher?.dispose();
 	watcher = vscode.workspace.createFileSystemWatcher(
@@ -88,6 +116,8 @@ export function startWorkspaceIndexWatcher(
 export function stopWorkspaceIndexWatcherForTests(): void {
 	if (debounceTimer) clearTimeout(debounceTimer);
 	debounceTimer = undefined;
+	if (embedTimer) clearTimeout(embedTimer);
+	embedTimer = undefined;
 	watcher?.dispose();
 	watcher = undefined;
 }

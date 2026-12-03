@@ -175,6 +175,12 @@ export const COMPUTER_CORE = [
 	'computer_move',
 ] as const;
 
+/**
+ * Code-turn surface (frontier plan §1b). Every request of a turn declares these same names, so the
+ * tools block does not change between calls. Web, browser and computer are not here: they are the
+ * `web`, `browser` and `computer` groups, enabled by config or agent mode. The task text never
+ * decides it.
+ */
 export const CORE = [
 	'read',
 	'edit',
@@ -193,12 +199,12 @@ export const CORE = [
 	'think',
 	'update_status',
 	'skill',
-	...WEB_CORE,
-	...BROWSER_CORE,
-	...COMPUTER_CORE,
 ] as const;
 
 export const TOOL_GROUPS = {
+	web: [...WEB_CORE],
+	browser: [...BROWSER_CORE],
+	computer: [...COMPUTER_CORE],
 	git: [
 		'git_status',
 		'git_diff',

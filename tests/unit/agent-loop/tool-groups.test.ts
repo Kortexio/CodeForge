@@ -8,7 +8,7 @@ import { runLoop } from './support/runLoop';
 import { CORE } from '../../../extensions/codeforge/src/agent/toolPermissions';
 
 describe('tool groups (phase 4)', () => {
-	it('build requests expose only CORE tools by default', async () => {
+	it('build requests expose only CORE tools by default, without web, browser or computer', async () => {
 		const result = await runLoop({
 			files: { 'a.ts': 'const x = 1;\n' },
 			task: 'Read a.ts and summarize.',
@@ -24,10 +24,25 @@ describe('tool groups (phase 4)', () => {
 			expect([...CORE, 'mcp_call']).toContain(n);
 		}
 		expect(names).not.toContain('git_status');
+		expect(names).not.toContain('web_search');
+		expect(names).not.toContain('browser_navigate');
+		expect(names).not.toContain('computer_screenshot');
+		expect(names).not.toContain('delete');
+	}, 60_000);
+
+	it('web, browser and computer appear only when their groups are enabled', async () => {
+		const result = await runLoop({
+			files: { 'a.ts': 'const x = 1;\n' },
+			task: 'Read a.ts.',
+			script: [callTool('read', { path: 'a.ts' }), reply({ content: 'ok' })],
+			maxSteps: 6,
+			config: { 'codeforge.ai.toolGroups': ['web', 'browser', 'computer'] },
+		});
+		const tools = (result.requests[0]?.body.tools ?? []) as Array<{ function?: { name?: string } }>;
+		const names = tools.map(t => t.function?.name).filter(Boolean) as string[];
 		expect(names).toContain('web_search');
 		expect(names).toContain('browser_navigate');
 		expect(names).toContain('computer_screenshot');
-		expect(names).not.toContain('delete');
 	}, 60_000);
 
 	it('enabling git toolGroup adds git tools', async () => {
@@ -44,7 +59,7 @@ describe('tool groups (phase 4)', () => {
 		const names = tools.map(t => t.function?.name).filter(Boolean) as string[];
 		expect(names).toContain('git_status');
 		expect(names).toContain('git_commit');
-		expect(names).toContain('web_search');
+		expect(names).not.toContain('web_search');
 	}, 60_000);
 });
 

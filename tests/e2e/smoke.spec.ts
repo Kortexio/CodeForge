@@ -104,4 +104,25 @@ test.describe('CodeForge E2E smoke', () => {
 		const windows = app.windows();
 		expect(windows.length).toBeGreaterThan(0);
 	});
+
+	test('opens the Agent view and shows the composer, with no model configured', async () => {
+		const launched = await launchCodeForge(userDataDir);
+		app = launched.app;
+		const { window } = launched;
+
+		await window.waitForSelector('.monaco-workbench', { timeout: 120_000 });
+
+		// Command palette → "Focus AI Chat" (codeforge.focusChat). A fresh user-data dir has no model.
+		await window.keyboard.press('Control+Shift+P');
+		await window.keyboard.type('Focus AI Chat');
+		await window.keyboard.press('Enter');
+
+		// The Agent view is a webview: outer iframe.webview, inner active-frame with the chat HTML.
+		const composer = window
+			.frameLocator('iframe.webview')
+			.frameLocator('iframe#active-frame')
+			.locator('textarea#messageInput');
+		await expect(composer).toBeVisible({ timeout: 90_000 });
+		await expect(composer).toBeEditable();
+	});
 });

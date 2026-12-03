@@ -1,0 +1,31 @@
+{
+  "task": "CS6-long-router-cards",
+  "runtime": "headless",
+  "label": "baseline-cs6-harness",
+  "source": "benchmarks/results/CS6-baseline-cs6-harness-20261203-173411.json",
+  "model": "qwen3.8-flash-next-iq3_s",
+  "server": "Llama Text Model",
+  "toolCallMode": "native",
+  "loopExit": "done",
+  "score": 100,
+  "falseDone": false,
+  "steps": 201,
+  "editFirstStep": 6,
+  "firstCallMs": 14575,
+  "cachedCallMs": 6528,
+  "modelCallCount": 103,
+  "toolCallCount": 103,
+  "toolCallCounts": {
+    "list": 9,
+    "read": 27,
+    "write": 17,
+    "set_verify_command": 2,
+    "update_status": 8,
+    "shell": 17,
+    "edit": 19,
+    "dotnet": 1,
+    "search": 2,
+    "retrieve": 1
+  },
+  "notes": "One run, same binary as the A/B will use. cachedCallMs and elapsedMs are recorded and not gated. firstCallMs is from turn start to the first streamed token of call 1."
+}

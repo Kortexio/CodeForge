@@ -7,6 +7,7 @@ import * as os from 'os';
 import * as path from 'path';
 import {
 	getRecordedRequests,
+	installDispatchModel,
 	installScriptedModel,
 	uninstallScriptedModel,
 	type RecordedRequest,
@@ -21,6 +22,8 @@ export type RunLoopOptions = {
 	/** Image attachments for the current turn (data URLs), as the composer produces them. */
 	images?: Array<{ mime: string; dataUrl: string; label?: string }>;
 	script?: ScriptedStep[];
+	/** Answers each request by content instead of from the ordered script (parallel sub-runs). */
+	dispatch?: ScriptedStep;
 	/** When true, do not install the scripted fetch (use real network). */
 	live?: boolean;
 	weakProfile?: boolean;
@@ -47,6 +50,8 @@ export type RunLoopOptions = {
 	guardrailOverrides?: Array<{ id: string; enabled: boolean }>;
 	/** Capture every onStatus call (including the empty clear on finish). */
 	onStatusCapture?: (text: string) => void;
+	/** Capture every model call record (the benchmark measurement surface). */
+	onModelCall?: (call: import('../../../../extensions/codeforge/src/agent/agentLoop').ModelCallRecord) => void;
 };
 
 export type RunLoopResult = {
@@ -171,9 +176,11 @@ export async function runLoop(opts: RunLoopOptions): Promise<RunLoopResult> {
 
 	if (opts.live) {
 		uninstallScriptedModel();
+	} else if (opts.dispatch) {
+		installDispatchModel(opts.dispatch);
 	} else {
 		if (!opts.script?.length) {
-			throw new Error('runLoop: script is required unless live=true');
+			throw new Error('runLoop: script or dispatch is required unless live=true');
 		}
 		installScriptedModel(opts.script);
 	}
@@ -240,6 +247,9 @@ export async function runLoop(opts: RunLoopOptions): Promise<RunLoopResult> {
 			},
 			onStreamingText: text => {
 				streamed.push(text);
+			},
+			onModelCall: call => {
+				opts.onModelCall?.(call);
 			},
 			numCtx: opts.numCtx ?? 32768,
 			forceJson: opts.forceJson,

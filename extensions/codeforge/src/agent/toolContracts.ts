@@ -116,7 +116,9 @@ export function buildToolSystemContract(
 		`Implementation finish: exploration-only (read/search/list/…) is not done. After a short look, call ${effectPhrase} or reply \`blocked: <reason>\`. A bug list or plan is not a substitute for applying the change.`
 	);
 	lines.push(
-		'Runnable UI/apps: build/test green is not done — launch the app (shell start/dev or browser_navigate) and observe (snapshot/screenshot/After-state or process output) before the final summary. Opening a window that still fails at runtime is not done.'
+		has('browser_navigate')
+			? 'Runnable UI/apps: build/test green is not done — launch the app (shell start/dev or browser_navigate) and observe (snapshot/screenshot/After-state or process output) before the final summary. Opening a window that still fails at runtime is not done.'
+			: 'Runnable UI/apps: build/test green is not done — launch the app (shell start/dev) and observe the process output before the final summary. Opening a window that still fails at runtime is not done.'
 	);
 	if (
 		renameRule &&
