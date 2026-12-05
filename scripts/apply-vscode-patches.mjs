@@ -967,14 +967,49 @@ function builtinChatEnabled(): boolean {
 
 // Upstream blocks webview pointer events on every drag so editor groups can claim
 // the drop (hold Shift to unblock). CodeForge Agent lives in a sidebar webview —
-// Explorer→Agent attach must work without Shift.
+// file and Explorer drags must reach it without Shift; editor-tab drags still block.
 patchFile(
-	'src/vs/workbench/contrib/webview/browser/webviewElement.ts',
-	'Webview keeps pointer events during drag (Explorer→Agent DnD)',
+	'src/vs/workbench/contrib/webview/browser/webviewWindowDragMonitor.ts',
+	'Webview receives file/Explorer drags (Explorer→Agent DnD)',
 	[
 		{
-			from: `\tprotected _startBlockingIframeDragEvents(): void {\n\t\tif (this.element) {\n\t\t\tthis.element.style.pointerEvents = 'none';\n\t\t}\n\t}`,
-			to: `\tprotected _startBlockingIframeDragEvents(): void {\n\t\t// CodeForge: keep webview interactive so Explorer→Agent drops work without Shift.\n\t}`,
+			from: `\t\t\tgetWebview()?.windowDidDragEnd();\n\t\t};\n\n\t\tthis._register(DOM.addDisposableListener(targetWindow, DOM.EventType.DRAG_START, () => {`,
+			to: `\t\t\tgetWebview()?.windowDidDragEnd();
+\t\t};
+
+\t\t// File and Explorer drags must reach the webview. Editor-tab drags still
+\t\t// block the iframe (Electron swallows them) unless Shift is held.
+\t\tconst dragReachesWebview = (event: DragEvent) => {
+\t\t\tif (event.shiftKey) {
+\t\t\t\treturn true;
+\t\t\t}
+\t\t\tconst types = event.dataTransfer?.types;
+\t\t\tif (!types) {
+\t\t\t\treturn false;
+\t\t\t}
+\t\t\tfor (let i = 0; i < types.length; i++) {
+\t\t\t\tconst type = types[i];
+\t\t\t\tif (
+\t\t\t\t\ttype === 'Files' ||
+\t\t\t\t\ttype === 'text/uri-list' ||
+\t\t\t\t\ttype === 'application/vnd.code.uri-list' ||
+\t\t\t\t\ttype === 'ResourceURLs'
+\t\t\t\t) {
+\t\t\t\t\treturn true;
+\t\t\t\t}
+\t\t\t}
+\t\t\treturn false;
+\t\t};
+
+\t\tthis._register(DOM.addDisposableListener(targetWindow, DOM.EventType.DRAG_START, () => {`,
+		},
+		{
+			from: `DOM.EventType.DRAG, (event) => {\n\t\t\tif (event.shiftKey) {`,
+			to: `DOM.EventType.DRAG, (event) => {\n\t\t\tif (dragReachesWebview(event)) {`,
+		},
+		{
+			from: `DOM.EventType.DRAG_OVER, (event) => {\n\t\t\tif (event.shiftKey) {`,
+			to: `DOM.EventType.DRAG_OVER, (event) => {\n\t\t\tif (dragReachesWebview(event)) {`,
 		},
 	]
 );

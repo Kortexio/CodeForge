@@ -148,7 +148,7 @@ const EXPLORE_ALLOWED = EXPLORE_ALLOWED_TOOLS;
  * Default Agent surface: CORE (web, browser, and computer are always on for build).
  * Optional groups come from `codeforge.ai.toolGroups` and mode toolGroups.
  */
-export const WEB_CORE = ['web_search', 'web_fetch'] as const;
+export const WEB_CORE = ['web_search', 'web_fetch', 'web_download'] as const;
 
 export const BROWSER_CORE = [
 	'browser_navigate',
@@ -173,6 +173,26 @@ export const COMPUTER_CORE = [
 	'computer_key',
 	'computer_scroll',
 	'computer_move',
+	'computer_drag',
+	'computer_hotkey',
+	'computer_ocr',
+	'computer_find_image',
+] as const;
+
+/** Processes, live machine metrics, clipboard. */
+export const SYSTEM_CORE = ['process', 'system_monitor', 'clipboard'] as const;
+
+/** Talk to the person at the machine: notifications and blocking questions. */
+export const INTERACTION_CORE = ['notify_user', 'ask_user'] as const;
+
+/** Machine administration. Mutating actions always show the approval dialog. */
+export const WINDOWS_ADMIN_CORE = [
+	'registry',
+	'service',
+	'scheduled_task',
+	'package',
+	'windows_account',
+	'run_elevated',
 ] as const;
 
 /**
@@ -205,6 +225,9 @@ export const TOOL_GROUPS = {
 	web: [...WEB_CORE],
 	browser: [...BROWSER_CORE],
 	computer: [...COMPUTER_CORE],
+	system: [...SYSTEM_CORE],
+	interaction: [...INTERACTION_CORE],
+	windows_admin: [...WINDOWS_ADMIN_CORE],
 	git: [
 		'git_status',
 		'git_diff',

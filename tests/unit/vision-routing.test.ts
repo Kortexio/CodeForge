@@ -7,6 +7,7 @@ import {
 	resolveReachableVisionRoute,
 	resolveVisionRoute,
 	serverSupportsVision,
+	visionModelIdsFromModelsResponse,
 	visionModelsForServer,
 } from '../../extensions/codeforge/src/agent/visionRouting';
 
@@ -46,6 +47,53 @@ describe('modelLikelySupportsVision', () => {
 	it('has no heuristic support for an unknown name', () => {
 		expect(modelLikelySupportsVision('custom', 'acme-coder-30b')).toBe(false);
 		expect(modelLikelySupportsVision('custom', '')).toBe(false);
+	});
+});
+
+describe('visionModelIdsFromModelsResponse', () => {
+	it('reads llama-swap architecture.input_modalities', () => {
+		const body = {
+			object: 'list',
+			data: [
+				{
+					id: 'qwen4-35b-a3b-ud-q4_k_xl',
+					status: { value: 'loaded' },
+					architecture: { input_modalities: ['text', 'image'], output_modalities: ['text'] },
+				},
+				{ id: 'coder-30b', architecture: { input_modalities: ['text'], output_modalities: ['text'] } },
+			],
+		};
+		expect(visionModelIdsFromModelsResponse(body)).toEqual(['qwen4-35b-a3b-ud-q4_k_xl']);
+	});
+
+	it('reads llama.cpp / Ollama capabilities', () => {
+		expect(
+			visionModelIdsFromModelsResponse({
+				data: [{ id: 'a', capabilities: ['completion', 'multimodal'] }, { id: 'b', capabilities: ['completion'] }],
+				models: [{ name: 'c', capabilities: ['vision'] }],
+			})
+		).toEqual(['a', 'c']);
+	});
+
+	it('reads OpenRouter architecture.modality only on the input side', () => {
+		expect(
+			visionModelIdsFromModelsResponse({
+				data: [
+					{ id: 'in-image', architecture: { modality: 'text+image->text' } },
+					{ id: 'out-image', architecture: { modality: 'text->image' } },
+				],
+			})
+		).toEqual(['in-image']);
+	});
+
+	it('reads modalities.input', () => {
+		expect(visionModelIdsFromModelsResponse({ data: [{ id: 'm', modalities: { input: ['image', 'text'] } }] })).toEqual([
+			'm',
+		]);
+	});
+
+	it('returns nothing when no entry declares image input', () => {
+		expect(visionModelIdsFromModelsResponse({ data: [{ id: 'x' }, { id: 'y', capabilities: 'multimodal' }] })).toEqual([]);
 	});
 });
 

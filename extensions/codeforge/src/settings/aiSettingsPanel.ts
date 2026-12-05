@@ -44,6 +44,7 @@ import {
 	serverRoot,
 	shouldProbeLlamaSlots,
 } from '../agent/llamaSlots';
+import { visionModelIdsFromModelsResponse, type ModelsListResponse } from '../agent/visionRouting';
 import {
 	applyProfileEditorPatch,
 	collectModelProfileChoices,
@@ -2505,10 +2506,7 @@ async function fetchRemoteModels(
 				errors.push(`${url} → ${res.status}`);
 				continue;
 			}
-			const data = (await res.json()) as {
-				data?: Array<{ id?: string; capabilities?: string[] }>;
-				models?: Array<{ name?: string; model?: string; capabilities?: string[] }>;
-			};
+			const data = (await res.json()) as ModelsListResponse;
 			let ids: string[] = [];
 			if (Array.isArray(data.data)) {
 				ids = data.data.map(m => m.id).filter((x): x is string => Boolean(x));
@@ -2538,28 +2536,6 @@ async function fetchRemoteModels(
 	throw new Error(
 		`No models endpoint found. Tried:\n${errors.join('\n')}\n\nTip: use a base URL like https://host/v1 (OpenAI-compatible) or http://localhost:11434 for Ollama.`
 	);
-}
-
-/**
- * Model ids whose `capabilities` (llama.cpp/llama-swap `/v1/models` extension)
- * lists "multimodal" or "vision". `data[]` entries key by `id`, `models[]`
- * entries key by `name`/`model` — merge both since either side may carry it.
- */
-function visionModelIdsFromModelsResponse(data: {
-	data?: Array<{ id?: string; capabilities?: string[] }>;
-	models?: Array<{ name?: string; model?: string; capabilities?: string[] }>;
-}): string[] {
-	const isVision = (caps: string[] | undefined): boolean =>
-		Array.isArray(caps) && caps.some(c => /^(multimodal|vision)$/i.test(c));
-	const ids = new Set<string>();
-	for (const m of data.data ?? []) {
-		if (m.id && isVision(m.capabilities)) ids.add(m.id);
-	}
-	for (const m of data.models ?? []) {
-		const id = m.name || m.model;
-		if (id && isVision(m.capabilities)) ids.add(id);
-	}
-	return Array.from(ids);
 }
 
 /** Fallback when /models has ids but no n_ctx — llama.cpp GET /slots. */

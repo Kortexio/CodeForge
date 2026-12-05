@@ -46,6 +46,7 @@ async function main() {
 	await run('npx', ['gulp', 'vscode-linux-x64'], vscodeDir);
 	const linuxOut = path.join(root, 'VSCode-linux-x64');
 	if (fs.existsSync(linuxOut)) {
+		await run('node', ['scripts/bundle-bench-runtime.mjs', '--root', linuxOut]);
 		await run('node', ['scripts/strip-release-secrets.mjs', '--root', linuxOut]);
 	}
 

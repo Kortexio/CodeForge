@@ -155,6 +155,8 @@ ensureCodeForgeExecutable();
 const finalExe = findExe();
 console.log(`Found executable: ${path.basename(finalExe ?? exe)}`);
 
+await run('node', ['scripts/bundle-bench-runtime.mjs', '--root', portableOut]);
+
 // Drop Microsoft Copilot before the secret scan — CodeForge ships its own AI,
 // and Copilot's node_modules trip false-positive credential-URL checks.
 const copilotDir = path.join(portableOut, 'resources', 'app', 'extensions', 'copilot');

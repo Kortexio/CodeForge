@@ -9,6 +9,7 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import * as vscode from 'vscode';
+import { benchProcessEnv } from './benchSpawn';
 
 export type CalibrateOpts = {
 	model: string;
@@ -123,8 +124,7 @@ export function runModelProfileCalibration(opts: CalibrateOpts): Promise<Calibra
 		try {
 			child = spawn(process.execPath, args, {
 				cwd: repoRoot,
-				env: {
-					...process.env,
+				env: benchProcessEnv(process.env, process.execPath, {
 					CODEFORGE_DISABLE_HYSTERESIS: '1',
 					CODEFORGE_EXT_OUT: extOut,
 					NODE_PATH: [
@@ -134,7 +134,7 @@ export function runModelProfileCalibration(opts: CalibrateOpts): Promise<Calibra
 					]
 						.filter(Boolean)
 						.join(path.delimiter),
-				},
+				}),
 				windowsHide: true,
 			}) as ChildProcessWithoutNullStreams;
 		} catch (err) {
@@ -355,8 +355,7 @@ export function runHarnessRevision(opts: CalibrateOpts): Promise<CalibrateResult
 		try {
 			child = spawn(process.execPath, args, {
 				cwd: repoRoot,
-				env: {
-					...process.env,
+				env: benchProcessEnv(process.env, process.execPath, {
 					CODEFORGE_DISABLE_HYSTERESIS: '1',
 					CODEFORGE_EXT_OUT: extOut,
 					NODE_PATH: [
@@ -366,7 +365,7 @@ export function runHarnessRevision(opts: CalibrateOpts): Promise<CalibrateResult
 					]
 						.filter(Boolean)
 						.join(path.delimiter),
-				},
+				}),
 				windowsHide: true,
 			}) as ChildProcessWithoutNullStreams;
 		} catch (err) {

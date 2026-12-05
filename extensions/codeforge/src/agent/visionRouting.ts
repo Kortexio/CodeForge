@@ -17,8 +17,8 @@
  *
  * Detection, in priority order:
  *  - `AiServer.visionModels`, filled in by "Refresh from API" when the server's
- *    `/v1/models` response carries capability metadata (llama.cpp / llama-swap:
- *    `capabilities: ["completion", "multimodal"]`).
+ *    `/v1/models` response carries capability metadata
+ *    (see {@link modelsEntryAcceptsImages}).
  *  - A name heuristic, `modelLikelySupportsVision`, for servers/models that
  *    don't expose capability metadata (most cloud providers, Ollama tags).
  */
@@ -63,6 +63,57 @@ export function visionModelsForServer(server: AiServer): string[] {
 		if (measured.length) return measured;
 	}
 	return server.models.filter(m => modelLikelySupportsVision(server.kind, m));
+}
+
+/** One `/v1/models` entry, as llama.cpp, llama-swap, OpenRouter or Ollama report it. */
+export interface ModelsListEntry {
+	id?: string;
+	name?: string;
+	model?: string;
+	capabilities?: unknown;
+	architecture?: { input_modalities?: unknown; modality?: unknown };
+	modalities?: { input?: unknown } | unknown;
+}
+
+export interface ModelsListResponse {
+	data?: ModelsListEntry[];
+	models?: ModelsListEntry[];
+}
+
+function stringList(value: unknown): string[] {
+	return Array.isArray(value) ? value.filter((v): v is string => typeof v === 'string') : [];
+}
+
+/**
+ * Whether a `/v1/models` entry declares image input. Accepted shapes:
+ *  - `capabilities: ["completion", "multimodal" | "vision"]` (llama.cpp, llama-swap, Ollama)
+ *  - `architecture.input_modalities: ["text", "image"]` (OpenRouter, llama-swap)
+ *  - `architecture.modality: "text+image->text"` (OpenRouter)
+ *  - `modalities.input: ["text", "image"]`
+ */
+export function modelsEntryAcceptsImages(entry: ModelsListEntry): boolean {
+	if (stringList(entry.capabilities).some(c => /^(multimodal|vision)$/i.test(c))) return true;
+	if (stringList(entry.architecture?.input_modalities).some(m => /^image$/i.test(m))) return true;
+	const modality = entry.architecture?.modality;
+	if (typeof modality === 'string') {
+		const inputs = modality.split('->')[0].split(/[+,\s]+/);
+		if (inputs.some(m => /^image$/i.test(m))) return true;
+	}
+	const modalities = entry.modalities;
+	if (modalities && typeof modalities === 'object' && !Array.isArray(modalities)) {
+		if (stringList((modalities as { input?: unknown }).input).some(m => /^image$/i.test(m))) return true;
+	}
+	return false;
+}
+
+/** Model ids in a `/v1/models` (`data[]`) or Ollama (`models[]`) response that declare image input. */
+export function visionModelIdsFromModelsResponse(data: ModelsListResponse): string[] {
+	const ids = new Set<string>();
+	for (const m of [...(data.data ?? []), ...(data.models ?? [])]) {
+		const id = m.id || m.name || m.model;
+		if (id && modelsEntryAcceptsImages(m)) ids.add(id);
+	}
+	return Array.from(ids);
 }
 
 export function serverSupportsVision(server: AiServer): boolean {

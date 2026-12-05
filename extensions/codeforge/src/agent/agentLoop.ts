@@ -2,6 +2,7 @@
  * Agent tool-calling loop — OpenAI-compatible chat.completions + VSCodeAIBridge.
  */
 
+import * as path from 'path';
 import * as vscode from 'vscode';
 import { VSCodeAIBridge } from '../bridge/vscodeBridge';
 import { createScratchDir, isInsideScratch, removeScratchDir } from '../bridge/scratchDir';
@@ -131,6 +132,14 @@ import {
 	grantComputerTurn,
 	isComputerTool,
 } from '../computer/guard';
+import {
+	describeSystemCall,
+	isSystemTool,
+	isWindowsAdminTool,
+	systemToolApproval,
+} from '../system/actions';
+import { runSystemTool } from '../system/systemTools';
+import { webDownload } from '../system/download';
 import {
 	buildKnowledgeMarkdown,
 	knowledgePrefetchEnabled,
@@ -311,6 +320,11 @@ const MUTATING = new Set([
 	'computer_key',
 	'computer_scroll',
 	'computer_move',
+	'computer_drag',
+	'computer_hotkey',
+	'computer_ocr',
+	'computer_find_image',
+	'web_download',
 	'git_add',
 	'git_commit',
 	'git_push',
@@ -320,8 +334,10 @@ const MUTATING = new Set([
 	'canvas_write',
 ]);
 
+/** Name-only view (parallel batching). The per-call system approval uses the action. */
 function agentToolNeedsUserApproval(name: string): boolean {
 	if (MUTATING.has(name)) return true;
+	if (isSystemTool(name)) return true;
 	const reg = getToolRegistry().get(name);
 	if (reg && toolNeedsApproval(reg)) return true;
 	if (name === 'mcp_call') {
@@ -1314,8 +1330,79 @@ export const AGENT_TOOLS = [
 			description: toolDescription('computer_click'),
 			parameters: {
 				type: 'object',
-				properties: { x: { type: 'number' }, y: { type: 'number' } },
+				properties: {
+					x: { type: 'number' },
+					y: { type: 'number' },
+					button: { type: 'string', enum: ['left', 'right', 'middle'] },
+					double: { type: 'boolean', description: 'Double-click' },
+				},
 				required: ['x', 'y'],
+			},
+		},
+	},
+	{
+		type: 'function' as const,
+		function: {
+			name: 'computer_drag',
+			description: toolDescription('computer_drag'),
+			parameters: {
+				type: 'object',
+				properties: {
+					x1: { type: 'number' },
+					y1: { type: 'number' },
+					x2: { type: 'number' },
+					y2: { type: 'number' },
+					button: { type: 'string', enum: ['left', 'right', 'middle'] },
+				},
+				required: ['x1', 'y1', 'x2', 'y2'],
+			},
+		},
+	},
+	{
+		type: 'function' as const,
+		function: {
+			name: 'computer_hotkey',
+			description: toolDescription('computer_hotkey'),
+			parameters: {
+				type: 'object',
+				properties: { keys: { type: 'string', description: 'Chord such as ctrl+shift+esc or win+r' } },
+				required: ['keys'],
+			},
+		},
+	},
+	{
+		type: 'function' as const,
+		function: {
+			name: 'computer_find_image',
+			description: toolDescription('computer_find_image'),
+			parameters: {
+				type: 'object',
+				properties: {
+					path: { type: 'string', description: 'PNG, BMP or JPG of the element to find' },
+					x: { type: 'number' },
+					y: { type: 'number' },
+					width: { type: 'number' },
+					height: { type: 'number' },
+					min_score: { type: 'number', description: '0-1, default 0.9. Below this the result is No match.' },
+				},
+				required: ['path'],
+			},
+		},
+	},
+	{
+		type: 'function' as const,
+		function: {
+			name: 'computer_ocr',
+			description: toolDescription('computer_ocr'),
+			parameters: {
+				type: 'object',
+				properties: {
+					x: { type: 'number' },
+					y: { type: 'number' },
+					width: { type: 'number' },
+					height: { type: 'number' },
+					find: { type: 'string', description: 'Return only lines containing this text, with click points' },
+				},
 			},
 		},
 	},
@@ -1364,6 +1451,272 @@ export const AGENT_TOOLS = [
 				type: 'object',
 				properties: { dy: { type: 'number', description: 'Wheel notches. Positive is up.' } },
 				required: ['dy'],
+			},
+		},
+	},
+	{
+		type: 'function' as const,
+		function: {
+			name: 'web_download',
+			description: toolDescription('web_download'),
+			parameters: {
+				type: 'object',
+				properties: {
+					url: { type: 'string' },
+					path: { type: 'string', description: 'Workspace-relative target file' },
+					max_mb: { type: 'number' },
+					overwrite: { type: 'boolean' },
+				},
+				required: ['url', 'path'],
+			},
+		},
+	},
+	{
+		type: 'function' as const,
+		function: {
+			name: 'process',
+			description: toolDescription('process'),
+			parameters: {
+				type: 'object',
+				properties: {
+					action: { type: 'string', enum: ['list', 'kill', 'set_priority'] },
+					name: { type: 'string', description: 'Process name (without .exe)' },
+					pid: { type: 'number' },
+					all: { type: 'boolean', description: 'kill every process matching name' },
+					priority: { type: 'string', enum: ['Idle', 'BelowNormal', 'Normal', 'AboveNormal', 'High'] },
+					sort: { type: 'string', enum: ['memory', 'cpu'] },
+					limit: { type: 'number' },
+				},
+				required: ['action'],
+			},
+		},
+	},
+	{
+		type: 'function' as const,
+		function: {
+			name: 'system_monitor',
+			description: toolDescription('system_monitor'),
+			parameters: {
+				type: 'object',
+				properties: {
+					action: { type: 'string', enum: ['snapshot', 'event_log'] },
+					samples: { type: 'number' },
+					interval_ms: { type: 'number' },
+					log: { type: 'string' },
+					level: { type: 'string', description: 'critical | error | warning | information (comma-separated for several)' },
+					since_minutes: { type: 'number' },
+					provider: { type: 'string' },
+					max: { type: 'number' },
+				},
+				required: ['action'],
+			},
+		},
+	},
+	{
+		type: 'function' as const,
+		function: {
+			name: 'clipboard',
+			description: toolDescription('clipboard'),
+			parameters: {
+				type: 'object',
+				properties: {
+					action: { type: 'string', enum: ['read', 'write'] },
+					text: { type: 'string' },
+				},
+				required: ['action'],
+			},
+		},
+	},
+	{
+		type: 'function' as const,
+		function: {
+			name: 'notify_user',
+			description: toolDescription('notify_user'),
+			parameters: {
+				type: 'object',
+				properties: {
+					message: { type: 'string' },
+					title: { type: 'string' },
+					level: { type: 'string', enum: ['info', 'warning', 'error'] },
+					tray: { type: 'boolean' },
+				},
+				required: ['message'],
+			},
+		},
+	},
+	{
+		type: 'function' as const,
+		function: {
+			name: 'ask_user',
+			description: toolDescription('ask_user'),
+			parameters: {
+				type: 'object',
+				properties: {
+					question: { type: 'string' },
+					options: { type: 'array', items: { type: 'string' } },
+					multiple: { type: 'boolean' },
+					allow_free_text: { type: 'boolean' },
+				},
+				required: ['question'],
+			},
+		},
+	},
+	{
+		type: 'function' as const,
+		function: {
+			name: 'registry',
+			description: toolDescription('registry'),
+			parameters: {
+				type: 'object',
+				properties: {
+					action: {
+						type: 'string',
+						enum: ['read', 'list', 'write', 'create_key', 'delete_value', 'delete_key'],
+					},
+					path: { type: 'string', description: 'e.g. HKCU\\Software\\MyApp' },
+					name: { type: 'string', description: 'Value name; "(default)" for the default value' },
+					value: {
+						type: 'string',
+						description: 'Value as text: number for DWord/QWord, newline-separated for MultiString, hex ("01 ab") for Binary',
+					},
+					type: {
+						type: 'string',
+						enum: ['String', 'ExpandString', 'DWord', 'QWord', 'MultiString', 'Binary'],
+					},
+				},
+				required: ['action', 'path'],
+			},
+		},
+	},
+	{
+		type: 'function' as const,
+		function: {
+			name: 'service',
+			description: toolDescription('service'),
+			parameters: {
+				type: 'object',
+				properties: {
+					action: {
+						type: 'string',
+						enum: ['list', 'status', 'start', 'stop', 'restart', 'set_startup'],
+					},
+					name: { type: 'string', description: 'Service name (not display name)' },
+					filter: { type: 'string' },
+					status: { type: 'string', enum: ['running', 'stopped'] },
+					startup_type: { type: 'string', enum: ['Automatic', 'Manual', 'Disabled'] },
+					force: { type: 'boolean' },
+					limit: { type: 'number' },
+				},
+				required: ['action'],
+			},
+		},
+	},
+	{
+		type: 'function' as const,
+		function: {
+			name: 'scheduled_task',
+			description: toolDescription('scheduled_task'),
+			parameters: {
+				type: 'object',
+				properties: {
+					action: {
+						type: 'string',
+						enum: ['list', 'get', 'create', 'delete', 'run', 'enable', 'disable'],
+					},
+					name: { type: 'string' },
+					path: { type: 'string', description: 'Task folder, default \\' },
+					filter: { type: 'string' },
+					include_microsoft: { type: 'boolean' },
+					command: { type: 'string' },
+					arguments: { type: 'string' },
+					working_directory: { type: 'string' },
+					description: { type: 'string' },
+					trigger: { type: 'string', enum: ['once', 'daily', 'weekly', 'logon', 'startup'] },
+					at: { type: 'string', description: '"HH:mm" or "YYYY-MM-DDTHH:mm"' },
+					days_of_week: { type: 'array', items: { type: 'string' } },
+					run_level: { type: 'string', enum: ['limited', 'highest'] },
+					replace: { type: 'boolean' },
+				},
+				required: ['action'],
+			},
+		},
+	},
+	{
+		type: 'function' as const,
+		function: {
+			name: 'package',
+			description: toolDescription('package'),
+			parameters: {
+				type: 'object',
+				properties: {
+					action: {
+						type: 'string',
+						enum: ['search', 'list', 'show', 'list_upgrades', 'install', 'uninstall', 'upgrade'],
+					},
+					manager: { type: 'string', enum: ['winget', 'choco', 'msi'] },
+					id: {
+						type: 'string',
+						description: 'winget id (Git.Git), Chocolatey id, or MSI product code {GUID}',
+					},
+					query: { type: 'string' },
+					path: { type: 'string', description: 'msi: path to the .msi file' },
+					properties: {
+						type: 'array',
+						items: { type: 'string' },
+						description: 'msi public properties, each NAME=VALUE',
+					},
+					version: { type: 'string' },
+					scope: { type: 'string', enum: ['user', 'machine'] },
+					source: { type: 'string' },
+				},
+				required: ['action'],
+			},
+		},
+	},
+	{
+		type: 'function' as const,
+		function: {
+			name: 'windows_account',
+			description: toolDescription('windows_account'),
+			parameters: {
+				type: 'object',
+				properties: {
+					action: {
+						type: 'string',
+						enum: [
+							'list_users',
+							'list_groups',
+							'group_members',
+							'create_user',
+							'delete_user',
+							'enable_user',
+							'disable_user',
+							'add_to_group',
+							'remove_from_group',
+						],
+					},
+					user: { type: 'string' },
+					group: { type: 'string' },
+					full_name: { type: 'string' },
+					description: { type: 'string' },
+				},
+				required: ['action'],
+			},
+		},
+	},
+	{
+		type: 'function' as const,
+		function: {
+			name: 'run_elevated',
+			description: toolDescription('run_elevated'),
+			parameters: {
+				type: 'object',
+				properties: {
+					command: { type: 'string' },
+					cwd: { type: 'string' },
+					timeout_ms: { type: 'number' },
+				},
+				required: ['command'],
 			},
 		},
 	},
@@ -1498,6 +1851,9 @@ function riskForAgentTool(name: string): ToolRisk {
 	if (ext && !AGENT_TOOL_NAMES.has(name)) return ext.risk;
 	if (READONLY_TOOLS.has(name) || name === 'update_status') return 'read';
 	if (name === 'shell' || name === 'dotnet' || name === 'set_verify_command') return 'shell';
+	if (isWindowsAdminTool(name) || name === 'process') return 'shell';
+	if (name === 'clipboard') return 'local-write';
+	if (isSystemTool(name)) return 'read';
 	if (name === 'mcp_call') return 'remote-write';
 	if (MUTATING.has(name)) return 'local-write';
 	return 'read';
@@ -3727,7 +4083,7 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 							: name === 'shell'
 								? String(args.command ?? '')
 								: undefined;
-					const effectfulForCap = success && isEffectfulTool(name, cmdForCap, effectfulTools);
+					const effectfulForCap = success && isEffectfulTool(name, cmdForCap, effectfulTools, args);
 					const capDecision = exploreCap.onTool(name, effectfulForCap);
 					if (capDecision === 'escalate') {
 						emitProtocol('explore_cap_escalate', `streak=${exploreCap.streak()}`);
@@ -3754,7 +4110,7 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 								: name === 'shell'
 									? String(args.command ?? '')
 									: undefined;
-						const effectfulNow = isEffectfulTool(name, cmdForRuntime, effectfulTools);
+						const effectfulNow = isEffectfulTool(name, cmdForRuntime, effectfulTools, args);
 						if (effectfulNow) {
 							effectfulCount += 1;
 							if (opts.runStats) opts.runStats.effectful += 1;
@@ -4651,6 +5007,35 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 						}
 						grantComputerTurn(computerTurnId);
 					}
+				} else if (isSystemTool(name)) {
+					const sys = systemToolApproval(name, args);
+					const autoOk = sys.autoApprovable && (gateApproved || getApprovalPolicy().isAutoApproved(name));
+					if (sys.needed && !autoOk) {
+						const approval = await ApprovalDialog.show({
+							tool: name,
+							arguments: summarizeArgs(name, args),
+							risk: sys.risk,
+							reason: sys.autoApprovable
+								? describeSystemCall(name, args)
+								: `${describeSystemCall(name, args)}. This changes the machine outside the workspace; Allow all does not cover it.`,
+						});
+						trace?.record({
+							type: 'approval',
+							label: name,
+							detail: approval.approved ? 'approved' : 'denied',
+						});
+						if (!approval.approved) {
+							await flushLane();
+							messages.push({
+								role: 'tool',
+								tool_call_id: call.id,
+								name,
+								content: `Denied by user: ${describeSystemCall(name, args)}`,
+							});
+							actions.push(`${name} denied`);
+							continue;
+						}
+					}
 				} else if (agentToolNeedsUserApproval(name) && !gateApproved) {
 					const policy = getApprovalPolicy();
 					if (policy.isAutoApproved(name)) {
@@ -5445,7 +5830,65 @@ async function executeTool(
 			case 'computer_screenshot':
 				return await computer.computerScreenshot(opts.sessionId ?? undefined);
 			case 'computer_click':
-				return await computer.computerClick(Number(args.x), Number(args.y));
+				return await computer.computerClick(Number(args.x), Number(args.y), {
+					button: args.button ? String(args.button) : undefined,
+					double: args.double === true,
+				});
+			case 'computer_drag':
+				return await computer.computerDrag(
+					Number(args.x1),
+					Number(args.y1),
+					Number(args.x2),
+					Number(args.y2),
+					args.button ? String(args.button) : 'left'
+				);
+			case 'computer_hotkey':
+				return await computer.computerHotkey(String(args.keys ?? ''));
+			case 'computer_find_image': {
+				const rawPath = String(args.path ?? '');
+				const template = path.isAbsolute(rawPath)
+					? rawPath
+					: opts.workspaceRoot
+						? path.resolve(opts.workspaceRoot, rawPath)
+						: rawPath;
+				return await computer.computerFindImage(template, {
+					x: args.x === undefined ? undefined : Number(args.x),
+					y: args.y === undefined ? undefined : Number(args.y),
+					width: args.width === undefined ? undefined : Number(args.width),
+					height: args.height === undefined ? undefined : Number(args.height),
+					minScore: args.min_score === undefined ? undefined : Number(args.min_score),
+				});
+			}
+			case 'computer_ocr':
+				return await computer.computerOcr({
+					x: args.x === undefined ? undefined : Number(args.x),
+					y: args.y === undefined ? undefined : Number(args.y),
+					width: args.width === undefined ? undefined : Number(args.width),
+					height: args.height === undefined ? undefined : Number(args.height),
+					find: args.find ? String(args.find) : undefined,
+				});
+			case 'web_download':
+				return await webDownload(String(args.url ?? ''), String(args.path ?? ''), {
+					workspaceRoot: opts.workspaceRoot,
+					maxMb: args.max_mb === undefined ? undefined : Number(args.max_mb),
+					overwrite: args.overwrite === true,
+					signal: opts.abortSignal,
+				});
+			case 'process':
+			case 'system_monitor':
+			case 'clipboard':
+			case 'notify_user':
+			case 'ask_user':
+			case 'registry':
+			case 'service':
+			case 'scheduled_task':
+			case 'package':
+			case 'windows_account':
+			case 'run_elevated':
+				return await runSystemTool(name, args, {
+					workspaceRoot: opts.workspaceRoot,
+					signal: opts.abortSignal,
+				});
 			case 'computer_move':
 				return await computer.computerMove(Number(args.x), Number(args.y));
 			case 'computer_type':
@@ -7709,8 +8152,10 @@ function describeMutation(name: string, args: Record<string, unknown>): string {
 			return `Rename ${String(args.oldPath)} → ${String(args.newPath)}`;
 		case 'shell':
 			return `Run shell: ${String(args.command)}`;
+		case 'web_download':
+			return `Download ${String(args.url)} to ${String(args.path)}`;
 		default:
-			return `Execute ${name}`;
+			return isSystemTool(name) ? describeSystemCall(name, args) : `Execute ${name}`;
 	}
 }
 

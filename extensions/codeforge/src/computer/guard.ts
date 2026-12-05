@@ -12,9 +12,12 @@ export function isComputerTool(name: string): boolean {
 	return name.trim().toLowerCase().startsWith('computer_');
 }
 
+/** Screen reads are allowed while an approval dialog is open; input is not. */
+const COMPUTER_READS = new Set(['computer_screenshot', 'computer_ocr', 'computer_find_image']);
+
 export function isComputerInput(name: string): boolean {
 	const key = name.trim().toLowerCase();
-	return key.startsWith('computer_') && key !== 'computer_screenshot';
+	return key.startsWith('computer_') && !COMPUTER_READS.has(key);
 }
 
 export function computerChannelOpen(): boolean {

@@ -43,6 +43,24 @@ describe('tool groups (phase 4)', () => {
 		expect(names).toContain('web_search');
 		expect(names).toContain('browser_navigate');
 		expect(names).toContain('computer_screenshot');
+		expect(names).toContain('computer_find_image');
+	}, 60_000);
+
+	it('system, interaction and windows_admin groups add the machine tools', async () => {
+		const result = await runLoop({
+			files: { 'a.ts': 'const x = 1;\n' },
+			task: 'Read a.ts.',
+			script: [callTool('read', { path: 'a.ts' }), reply({ content: 'ok' })],
+			maxSteps: 6,
+			config: { 'codeforge.ai.toolGroups': ['system', 'interaction', 'windows_admin'] },
+		});
+		const names = ((result.requests[0]?.body.tools ?? []) as Array<{ function?: { name?: string } }>)
+			.map(t => t.function?.name)
+			.filter(Boolean) as string[];
+		for (const n of ['process', 'system_monitor', 'clipboard', 'ask_user', 'notify_user', 'registry', 'service', 'scheduled_task', 'package', 'windows_account', 'run_elevated']) {
+			expect(names).toContain(n);
+		}
+		expect(names).not.toContain('computer_ocr');
 	}, 60_000);
 
 	it('enabling git toolGroup adds git tools', async () => {

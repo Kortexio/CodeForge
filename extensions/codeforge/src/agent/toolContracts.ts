@@ -92,7 +92,32 @@ export function buildToolSystemContract(
 	}
 	if (has('computer_click', 'computer_screenshot')) {
 		lines.push(
-			'Computer: virtual-screen pixels across monitors. It bypasses the shell sandbox and needs a grant for this turn. Screenshot is allowed during an approval dialog; clicks are not.'
+			'Computer: virtual-screen pixels across monitors. It bypasses the shell sandbox and needs a grant for this turn. Screenshot and OCR are allowed during an approval dialog; input is not.'
+		);
+	}
+	if (has('computer_ocr')) {
+		lines.push(
+			'To act on visible text, call computer_ocr with find, then click the returned cx,cy. Do not guess pixel positions from memory.'
+		);
+	}
+	if (has('computer_find_image')) {
+		lines.push(
+			'To click a picture rather than text, call computer_find_image with a template image, then computer_click at the returned cx,cy. A score below the minimum is no match — do not click a guess.'
+		);
+	}
+	if (has('process', 'system_monitor', 'registry', 'service', 'scheduled_task', 'package', 'windows_account')) {
+		lines.push(
+			'Windows: prefer process / system_monitor / registry / service / scheduled_task / package / windows_account over shell equivalents (tasklist, reg, sc, schtasks, winget, net user). Read actions run directly; changes show an approval dialog and report the state read back afterwards. An "Error:" result means the change did not take effect.'
+		);
+	}
+	if (has('run_elevated')) {
+		lines.push(
+			'Access denied means the action needs Administrator: use run_elevated (the user confirms at the UAC prompt) — do not retry the same call.'
+		);
+	}
+	if (has('ask_user')) {
+		lines.push(
+			'When a decision belongs to the user (destructive choice, ambiguous target, missing credential), call ask_user with options instead of guessing. A dismissed question is not consent.'
 		);
 	}
 
@@ -241,11 +266,71 @@ export const TOOL_DESCRIPTIONS = {
 	browser_close: 'Close the Playwright browser session.',
 	computer_screenshot:
 		'Capture the Windows virtual screen (all monitors) to an artifact. Needs the turn grant. Not written to the wiki.',
-	computer_click: 'Click virtual-screen x,y on Windows. Needs the turn grant. Refused while an approval dialog is open.',
+	computer_click:
+		'Click virtual-screen x,y on Windows. Optional button (left | right | middle, default left) and double (true for a double-click). Needs the turn grant. Refused while an approval dialog is open.',
 	computer_move: 'Move the pointer to virtual-screen x,y. Needs the turn grant.',
 	computer_type: 'Type text into the focused OS window via SendKeys. text required. Needs the turn grant.',
-	computer_key: 'Press a SendKeys token such as {ENTER}. key required. Needs the turn grant.',
+	computer_key:
+		'Press a SendKeys token: {ENTER}, {TAB}, ^c (Ctrl+C), %{F4} (Alt+F4), +{TAB} (Shift+Tab). key required. For the Windows key use computer_hotkey. Needs the turn grant.',
 	computer_scroll: 'Scroll the mouse wheel. dy is notches (positive up). Needs the turn grant.',
+	computer_drag:
+		'Press at x1,y1, move to x2,y2 and release (drag-and-drop, selections, sliders). Optional button (default left). Virtual-screen pixels. Needs the turn grant.',
+	computer_hotkey:
+		'Press a key chord such as ctrl+shift+esc, win+r, alt+tab, ctrl+s. keys required (names: ctrl, shift, alt, win, enter, esc, tab, space, f1-f24, arrows, letters, digits). Needs the turn grant.',
+	computer_ocr:
+		'Read text on screen with Windows OCR. Optional region x,y,width,height (default: all monitors). Optional find: returns only lines containing that text with a cx,cy click point. Coordinates are virtual-screen pixels for computer_click. Needs the turn grant.',
+	computer_find_image:
+		'Find a template image on the Windows virtual screen (pixel match). path is a PNG/BMP/JPG of the element. Optional region x,y,width,height and min_score (0-1, default 0.9). Returns the box and a cx,cy click point, or "No match" when the best score is below min_score. Needs the turn grant.',
+	web_download:
+		'Download an http(s) URL to a workspace file. url and path (workspace-relative) required; optional max_mb (default 200) and overwrite. Returns bytes and sha256 of the saved file.',
+	process: [
+		'Windows processes. action: list | kill | set_priority.',
+		'list: optional name filter, sort (memory | cpu), limit. kill: pid, or name (all: true when several match); protected system processes and the CodeForge host are refused; the result lists what is still running.',
+		'set_priority: pid and priority (Idle | BelowNormal | Normal | AboveNormal | High).',
+	].join(' '),
+	system_monitor: [
+		'Live machine metrics and logs on Windows. action: snapshot | event_log.',
+		'snapshot: CPU %, free memory, disks, uptime; optional samples (1-10) and interval_ms for a short series.',
+		'event_log: log (default System; e.g. Application, Microsoft-Windows-PowerShell/Operational), optional level (critical | error | warning | information, or a list), since_minutes, provider, max.',
+	].join(' '),
+	clipboard: 'Read or replace the clipboard text. action: read | write (text required for write). Each call asks the user, since the clipboard can hold secrets.',
+	notify_user:
+		'Notify the user without waiting for a reply: a CodeForge notification, plus a Windows tray balloon when the IDE is not focused (tray true/false overrides). message required; optional title, level (info | warning | error).',
+	ask_user:
+		'Ask the user a question and wait for the answer (quick pick / input box). question required; optional options (string list), multiple (pick several), allow_free_text (default true). Returns the answer, or that the user dismissed it.',
+	registry: [
+		'Windows registry. action: read | list | write | create_key | delete_value | delete_key.',
+		'path like HKCU\\Software\\MyApp (HKLM, HKCU, HKCR, HKU, HKCC). name is the value name ("(default)" for the default value).',
+		'write: name, value, type (String | ExpandString | DWord | QWord | MultiString | Binary; default String); the key is created when missing and the value is read back.',
+		'delete_key refuses hive roots and core Windows keys. HKLM writes need Administrator.',
+	].join(' '),
+	service: [
+		'Windows services. action: list | status | start | stop | restart | set_startup.',
+		'list: optional filter (name or display name), status (running | stopped), limit. Others need name (the service name, not the display name).',
+		'start/stop/restart wait up to 30s for the final state; optional force stops dependents. set_startup: startup_type (Automatic | Manual | Disabled). Core Windows services cannot be stopped or disabled. Changes usually need Administrator.',
+	].join(' '),
+	scheduled_task: [
+		'Windows Task Scheduler. action: list | get | create | delete | run | enable | disable.',
+		'path is the task folder (default \\). list: optional filter, include_microsoft. Others need name.',
+		'create: command (program), optional arguments, working_directory, description, trigger (once | daily | weekly | logon | startup), at ("HH:mm" or "YYYY-MM-DDTHH:mm" for once/daily/weekly), days_of_week for weekly, run_level (limited | highest), replace (overwrite an existing task).',
+		'Tasks under \\Microsoft\\ are read-only here.',
+	].join(' '),
+	package: [
+		'Install software. manager: winget (default) | choco | msi. action: search | list | show | list_upgrades | install | uninstall | upgrade.',
+		'winget: id is the exact id from search (e.g. Git.Git); optional version, scope (user | machine), source. Checked with winget list afterwards.',
+		'choco: id is the Chocolatey id. Needs Chocolatey installed; otherwise the result is Not run.',
+		'msi: list/search/show read installed products. install/upgrade need path (a .msi); uninstall needs id (product code {GUID}) or path. Optional properties (NAME=VALUE). msiexec runs quiet (/qn) and the product code is checked in the uninstall registry afterwards.',
+	].join(' '),
+	windows_account: [
+		'Local Windows users and groups. action: list_users | list_groups | group_members | create_user | delete_user | enable_user | disable_user | add_to_group | remove_from_group.',
+		'user and group are names. create_user makes an account with no password (optional full_name, description); the user sets the password.',
+		'The signed-in user and the built-in Administrator are protected. Changes need Administrator.',
+	].join(' '),
+	run_elevated: [
+		'Run one cmd.exe command line as Administrator. The user must accept the Windows UAC prompt; a declined prompt returns "Not run: denied by user".',
+		'command required (single line, && chaining OK; it runs from a .cmd file, so write %% for for-loop variables); optional cwd (default workspace), timeout_ms (default 300000).',
+		'Returns the exit code and combined output.',
+	].join(' '),
 	browser_screenshot: [
 		'Viewport screenshot saved as an artifact, plus After text state (console and network issues included).',
 		'Use when a visual check helps; for automation logic prefer browser_snapshot / After state from click.',

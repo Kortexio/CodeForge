@@ -50,7 +50,9 @@ async function main() {
 
 	for (const name of fs.readdirSync(root)) {
 		if (!name.startsWith('VSCode-darwin-')) continue;
-		await run('node', ['scripts/strip-release-secrets.mjs', '--root', path.join(root, name)]);
+		const portable = path.join(root, name);
+		await run('node', ['scripts/bundle-bench-runtime.mjs', '--root', portable]);
+		await run('node', ['scripts/strip-release-secrets.mjs', '--root', portable]);
 	}
 
 	const dist = path.join(root, 'dist', 'codeforge-darwin');

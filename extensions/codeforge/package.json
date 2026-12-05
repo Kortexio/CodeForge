@@ -494,11 +494,14 @@
               "files",
               "web",
               "browser",
-              "computer"
+              "computer",
+              "system",
+              "interaction",
+              "windows_admin"
             ]
           },
           "default": [],
-          "description": "Optional tool groups on top of Agent CORE (git, wiki, media, notebook, navigation, files, web, browser, computer). Web, browser and computer are off unless listed here or enabled by an agent mode. Empty = CORE only."
+          "description": "Optional tool groups on top of Agent CORE (git, wiki, media, notebook, navigation, files, web, browser, computer, system, interaction, windows_admin). system = processes, live metrics/event log, clipboard. interaction = notify_user and ask_user. windows_admin = registry, services, Task Scheduler, winget, local accounts, run as Administrator (changes always ask; Allow all does not cover them). Empty = CORE only."
         },
         "codeforge.ai.browserHeadless": {
           "type": "boolean",

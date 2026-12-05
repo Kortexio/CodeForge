@@ -127,6 +127,22 @@ const expected = [
 	'computer_type',
 	'computer_key',
 	'computer_scroll',
+	'computer_drag',
+	'computer_hotkey',
+	'computer_ocr',
+	'computer_find_image',
+	'web_download',
+	'process',
+	'system_monitor',
+	'clipboard',
+	'notify_user',
+	'ask_user',
+	'registry',
+	'service',
+	'scheduled_task',
+	'package',
+	'windows_account',
+	'run_elevated',
 	'delegate_task',
 	'mcp_call',
 	'skill',
@@ -146,6 +162,10 @@ assert(
 		!/dotnet|npm|pytest|cargo/i.test(toolDescription('set_verify_command')),
 	'verification contract: the agent finds the commands; no stack named'
 );
+assert(!/Windows: prefer process/.test(coreOnly), 'core omits the Windows section when its groups are off');
+const withAdmin = buildToolSystemContract([...CORE, 'registry', 'run_elevated', 'ask_user']);
+assert(/Windows: prefer process/.test(withAdmin), 'Windows section when admin tools are active');
+assert(/run_elevated/.test(withAdmin) && /ask_user with options/.test(withAdmin), 'elevation and ask_user rules');
 assert(/old_string/i.test(toolDescription('edit')), 'edit contract mentions old_string');
 assert(/read/i.test(toolDescription('edit')), 'edit contract requires read');
 

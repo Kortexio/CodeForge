@@ -1,45 +1,39 @@
-# CodeForge — IDE de ponta? (readiness assessment)
+# CodeForge — estamos numa "IDE de ponta"?
 
-Date: 2026-12-02 · Branch: master @ 17d73ef
+Autoavaliação em 2026-12-02, após os commits `1cb74d7` (product agent package + live streaming), `004a43e` (live agent progress rows) e `17d73ef` (thrash/retrieve polish, hide Copilot, Explorer drop fix).
 
-## Veredito
+Revisada na mesma data após o cross-check do Cursor: três dos quatro gaps originais descreviam código que já existe. Versão atual corrigida contra o repositório.
 
-Melhoramos o harness de forma significativa (gates estruturais para modelos fracos),
-mas **ainda não podemos dizer que temos uma "IDE de ponta"**. A arquitetura está certa
-(fork do VS Code + harness próprio); faltam os pilares que separam um harness bom de
-uma IDE de ponta.
+## Resposta curta
 
-## O que já é nível "ponta"
+**Ainda não.** O harness está forte — provavelmente a melhor parte do produto — mas "IDE de ponta" exige que o *resultado* do agente seja medido e demonstrado, e isso ainda não existe de forma automatizada. O que temos hoje é um agente bem protegido contra maus comportamentos, não um agente *provadamente* melhor que a concorrência.
 
-- Gates estruturais no agent loop: explore cap (`exploreCap.ts`), retrieve-first,
-  tool failure kinds (`toolFailureKind.ts`) — raro até no Cursor/Copilot.
-- Context packet adaptativo por perfil de modelo; oracle de verificação por workspace.
-- Browser (Playwright único, headed) e computer use Windows no CORE, com grant por turn.
-- Streaming no chat (~20fps) e timeline com linhas de progresso ao vivo (activityUi).
-- Disciplina de engenharia: testes unitários por feature, selftests, patches rastreados.
+## O que já é de ponta (e por quê)
 
-## Lacunas para "de ponta"
+- **Harness estrutural para modelos fracos:** retrieve-first obrigatório, `exploreCap` (streaks escalate/refuse), `toolFailureKind` com kinds estruturados, thrash badges no composer. Isso é raro em IDEs comerciais.
+- **Paridade de recursos de produto:** browser Playwright único com After-state, computer use Windows com grant por turn, streaming ~20fps, timeline com linhas upsert, modes (explore/plan/general).
+- **Distribuição:** empacotamento offline do Code na extensão (`6d9591f`), patches no VS Code upstream com testes (`hide-copilot-chat.test.ts`).
 
-1. **Avaliação de qualidade do agente (prioridade nº 1.**
-   Hoje os testes provam que o harness funciona, não que o agente resolve tarefas bem.
-   Falta um harness de avaliação offline: suíte de tarefas reais (bugfix, refactor,
-   feature) em repos-sintéticos, medindo steps-to-green, taxa de edição-first,
-   custo/tokens. `benchmarks/` existe, mas não é um scorecard comparável.
-   Sem isso, "melhoramos o harness" não é mensurável.
+## O que falta para "de ponta" (versão corrigida)
 
-2. **Paralelismo e sub-agentes concorrentes.** O loop é sequencial; concorrentes
-   estão rodando múltiplos agentes (exploração + edição, worktrees).
+1. **Métricas faltantes no bench, não um harness inexistente.** `benchmarks/bench.mjs` + `benchmarks/headlessAgent.mjs` já gravam a sessão headless (`toolLog`, `loopExit`, `steps`, `refusals`, `protocol`, `falseDone`, score 0–100), com `calibrate` e suite externo contra Aider/OpenHands. O que falta: (a) métrica *edit-first* / tempo até a primeira mutação; (b) gate de regressão no CI (os results JSON já permitem diffar scores entre runs).
+2. **Fan-out de subagentes com merge.** `read`/`search`/`list` já rodam em paralelo no mesmo passo. `delegate_task` é serial e para em `depth >= 1` (`agentLoop.ts`). O orchestrator de planos (`orchestratorRun.ts` → `runPlan`) roda um item por vez, serial, aceito pelo oracle — o buraco real é fan-out paralelo com merge/verificação, não a ausência total de paralelismo.
+3. **Embeddings prontos.** O índice híbrido já existe (`workspaceIndex.ts`: `hasSemanticEmbeddings`, `semanticRetrieve`, chunker + `vectors.f32`, watcher com `semanticIndex: auto`). "lexical-only (embeddings not ready)" é o texto quando `vectorDim` é 0 — ou seja, o código está pronto e falta o embedding model rodando na máquina.
+4. **E2E de UI e de loop (gap real confirmado).** `tests/e2e/smoke.spec.ts` só abre o workbench; timeline e streaming não têm suíte. Os selftests de tool são bons, mas não cobrem o fluxo visual.
 
-3. **Indexação semântica real.** Índice atual é lexical-only (embeddings não prontos).
-   Retrieve de qualidade é a fundação do agente.
+## O que estava errado na versão anterior
 
-4. **Testes E2E da extensão no VS Code real.** Há playwright.config.ts e testes de
-   browser, mas não há suíte E2E da extensão rodando na instância real.
+- "Não há harness offline" — incorreto: `bench.mjs` existe desde v0.2.0 e é o runner de calibrate.
+- "Índice lexical, embeddings não prontos" como ausência de arquitetura — incorreto: o caminho híbrido está implementado; falta o modelo de embeddings ativo.
+- "Sem paralelismo" — incorreto: tool calls de leitura já são paralelos no mesmo passo.
 
-5. **Polimento de produto:** telemetria de sessões, replay/diff review,
-   checkpoints/rollback de multi-file edits, continuidade de contexto entre sessões.
+## Próximo passo concreto sugerido
 
-## Próximo passo sugerido
+No bench: adicionar *edit-first* (índice da primeira ferramenta de mutação no `toolLog`) e um gate de regressão no CI que compare scores/`falseDone`/thrash com a baseline gravada. O A/B contra Cursor (`docs/ab-codeforge-vs-cursor.md`) continua manual e — ver critério abaixo — só vale com o mesmo modelo.
 
-Harness de avaliação offline: sessões de agente gravadas + métricas (steps-to-green,
-edit-first, tokens por tarefa), para que cada mudança de harness possa ser comparada.
+## Critério de "de ponta" (corrigido)
+
+Duas réguas separadas, para não misturar:
+
+- **Absoluta (a que fecha o gap real):** um benchmark offline reproduzível mostra que o agente resolve tarefas reais em menos passos e com menos thrash que a *sua própria baseline* ao longo do tempo (gate de regressão no CI).
+- **Relativa (A/B contra Cursor/Copilot):** só comparável com o *mesmo modelo* nos dois lados. O A/B de 2/dez (explore: 4 chamadas CodeForge vs 2 Cursor) usou modelos diferentes e não fecha a conta.

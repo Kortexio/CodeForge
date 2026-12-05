@@ -3,6 +3,8 @@
  * (weak models otherwise stop at a bug list). Not intent sniffing on user text.
  */
 
+import { isSystemTool, systemToolApproval } from '../system/actions';
+
 /** Tools that change the workspace, run mutating commands, or act on the browser UI. */
 export const EFFECTFUL_TOOLS = new Set([
 	'edit',
@@ -22,6 +24,9 @@ export const EFFECTFUL_TOOLS = new Set([
 	'computer_click',
 	'computer_type',
 	'computer_key',
+	'computer_drag',
+	'computer_hotkey',
+	'web_download',
 ]);
 
 /** Shell/dotnet commands that only inspect — not effectful for the finish gate. */
@@ -44,7 +49,15 @@ export function resolveEffectfulTools(declared?: readonly string[]): Set<string>
 	return new Set(declared?.length ? declared : EFFECTFUL_TOOLS);
 }
 
-export function isEffectfulTool(name: string, command?: string, declared?: ReadonlySet<string>): boolean {
+export function isEffectfulTool(
+	name: string,
+	command?: string,
+	declared?: ReadonlySet<string>,
+	args?: Record<string, unknown>
+): boolean {
+	if (isSystemTool(name)) {
+		return name !== 'ask_user' && name !== 'notify_user' && systemToolApproval(name, args ?? {}).needed;
+	}
 	const set = declared ?? EFFECTFUL_TOOLS;
 	if (name === 'shell' || name === 'dotnet') {
 		if (!set.has(name)) return false;
