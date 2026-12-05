@@ -82,9 +82,6 @@ secrets/
 # Model cache (can be large)
 model-cache/
 
-# Code-OSS clone (setup via: npm run vscode:setup)
-vscode/
-
 # Local planning docs (keep offline)
 BLUEPRINT-02-Open-Source-AI-IDE-Revised-Embedded-AI-Platform.md
 
@@ -96,3 +93,10 @@ benchmarks/results/
 *.user
 *.suo
 
+
+# Code-OSS tree (vscode/) is versioned. Its own vscode/.gitignore decides what is generated.
+# The generic rules above must not hide its sources (platform/secrets, workbench/contrib/logs, cli/src/bin, resources/*/bin).
+!vscode/**
+
+# Generated copy of extensions/codeforge (written by sync-builtin-extension). Not source.
+vscode/extensions/codeforge/
