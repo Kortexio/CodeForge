@@ -26,6 +26,8 @@ export const PROTOCOL_COUNTER_KEYS = [
 	'exploreQueryRepeats',
 	/** Weak explore-cap escalate or refuse events. */
 	'exploreCapHits',
+	/** Covered re-read or inspect command refused by the read-loop gate. */
+	'readLoopRefusals',
 	'systemChars',
 	'toolsChars',
 ] as const;
@@ -64,6 +66,7 @@ export function emptyProtocolCounters(): ProtocolCounters {
 		exploreCalls: 0,
 		exploreQueryRepeats: 0,
 		exploreCapHits: 0,
+		readLoopRefusals: 0,
 		systemChars: 0,
 		toolsChars: 0,
 	};

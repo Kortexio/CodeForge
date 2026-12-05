@@ -94,6 +94,7 @@ Classes:
 | Soft cache / noop-step stuck heuristics | replace | done — `loopDetector.ts` (identical call+result for 3 steps, UI unchanged ≥3); strong models keep unlimited reads within the turn step budget |
 | Soft explore-cap refused new reads and stalled T2 | remove | done — removed global `EXPLORE_SOFT_CAP` / `EXPLORE_HARD_CAP`; budget exhaustion shows Continue button (`continueTurn`) instead of refusing reads |
 | Weak models thrash with serial retrieve/search/grep before mutating | replace | done — `exploreCap.ts` (weak profile only: escalate then refuse after consecutive explore-only tools); identical retrieve/search query reuses `repeatedExploreRefusal` via `retrieveQueriesSeen`; thrash counters in `protocolTelemetry` + hysteresis `exploreThrash.*` |
+| Strong models re-read the same files with a shifted line window and never write | replace | done — `readLoop.ts` omits a body already in the conversation (shifted window, or `type` / `Get-Content` / `more +N` via shell, including `echo` separators). A partial overlap returns only the new lines. `dir`, `git`, `npm`, and `tsc` still run. No write is ordered and the turn is not stopped. Ask, Plan, and Explore stay uncapped |
 | Localized Windows cmd “command not found” (exit 1, pt-BR / U+FFFD) recorded as a verify command | replace | done — `commandNotFound` matches EN + accent-free `reconhecido como um comando`; structured `kind:` lines (`toolFailureKind.ts`) on shell/edit/timeout/MCP failures |
 | Lean-only turn-1 context forces the model to rediscover the repo | replace | done — slim `buildContextPacket` (retrieve) on step 1 with a weak char cap; prefetch/retrieve query prefers the last tool-error symptom |
 | Concrete tip after stuck still only re-reads | replace | done — stuck wrap says next turn must use edit/write/shell/browser; identical-repeat detector still stops loops |
@@ -149,6 +150,7 @@ Classes:
 | `profileHysteresis.ts` | online flips at run start from rollup (write cap, tool temperature, explore thrash → weak knobs); quality knobs stay calibrate-only |
 | `toolFailureKind.ts` | closed English `kind:` labels for tool failures |
 | `exploreCap.ts` | weak-only consecutive explore streak → escalate / refuse |
+| `readLoop.ts` | covered re-read omits the body already in the conversation; the turn continues |
 
 ## Pending
 

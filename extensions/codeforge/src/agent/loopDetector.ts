@@ -2,8 +2,8 @@
  * Detects tool-loop stalls from identical call+result streaks (and related counters).
  * Pure — no vscode.
  *
- * No explore-step soft/hard caps: like Cursor/Claude Code, reads are unlimited within the
- * turn step budget. Stall = identical repeats or browser UI unchanged.
+ * Identical call+result stalls and a browser UI that stays unchanged stop the turn.
+ * A line range already returned is not sent again (`readLoop.ts`). The turn keeps going.
  */
 
 export const EXPLORE_TOOL_NAMES = [

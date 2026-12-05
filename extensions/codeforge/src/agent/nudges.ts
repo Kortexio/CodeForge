@@ -50,7 +50,22 @@ export const IDENTICAL_STALL_RECOVERY = [
 	'Edit only when that check shows a change to make.',
 ].join('\n');
 
-/** Tool result when an explore call repeats. The previous body is not sent again. */
+/** Tool result when a read asks for lines already returned this turn. The body is not sent again. */
+export function coveredReadRefusal(path: string, start: number, end: number): string {
+	return [
+		`Lines ${start}-${end} of ${path} are already in this conversation.`,
+		'A different startLine is still the same file. The body was not sent again.',
+	].join('\n');
+}
+
+/** Tool result when a directory listing is repeated. The listing is not sent again. */
+export function coveredListRefusal(path: string): string {
+	return [
+		`The listing of ${path} is already in this conversation.`,
+		'It was not sent again.',
+	].join('\n');
+}
+
 export function repeatedExploreRefusal(note: string): string {
 	return [
 		note,

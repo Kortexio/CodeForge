@@ -161,6 +161,8 @@ import {
 	TRUNCATED_TOOL_JSON_FINAL_NOTE,
 	TRUNCATED_TOOL_JSON_NOTE,
 	IDENTICAL_STALL_RECOVERY,
+	coveredListRefusal,
+	coveredReadRefusal,
 	repeatedExploreRefusal,
 	LENGTH_EXHAUSTED_PROMPT,
 	MAX_STEPS_PROMPT,
@@ -229,6 +231,8 @@ import {
 } from './oracle';
 import { appendKindLine } from './toolFailureKind';
 import { createExploreCap, EXPLORE_CAP_REFUSAL } from './exploreCap';
+import { createReadLoop } from './readLoop';
+import { applyDumpTrim, coveredDumpNote } from './shellDump';
 import {
 	ASK_ALLOWED_TOOLS,
 	buildDotnetCommand,
@@ -2383,6 +2387,10 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 		limit: 8,
 		refuseAfter: 4,
 	});
+	/** Covered re-reads omit the body. Off in Ask, Plan, and Explore. */
+	const readLoop = createReadLoop({
+		enabled: !opts.planMode && !opts.askMode && !opts.exploreOnly,
+	});
 	/** Last structured tool/oracle failure text for retrieve/prefetch queries. */
 	let lastToolSymptom = '';
 	/** Weak retrieve-first: search stays blocked until retrieve has run once this turn. */
@@ -4046,6 +4054,9 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 					readAliases,
 				} = job;
 				let output = ran.output;
+				if (name === 'shell' && !ran.threw && /^exit 0\b/.test(output)) {
+					output = applyDumpTrim(readLoop, String(args.command ?? ''), output);
+				}
 				const durationMs = ran.durationMs;
 				if (name === 'retrieve') {
 					retrieveRanThisTurn = true;
@@ -4084,6 +4095,9 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 								? String(args.command ?? '')
 								: undefined;
 					const effectfulForCap = success && isEffectfulTool(name, cmdForCap, effectfulTools, args);
+					if (effectfulForCap) {
+						readLoop.noteEffectful(pathKey || undefined);
+					}
 					const capDecision = exploreCap.onTool(name, effectfulForCap);
 					if (capDecision === 'escalate') {
 						emitProtocol('explore_cap_escalate', `streak=${exploreCap.streak()}`);
@@ -4367,8 +4381,11 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 					wins.push({ start: startLine, end: endLine });
 					readWindows.set(pathKey, wins);
 					const diskBody = output;
+					const shown = readLoop.trimRead(pathKey, diskBody);
+					readLoop.noteRead(pathKey, startLine, endLine, parsed?.total);
+					output = shown;
 					const prevMeta = readWindowKey ? readWindowBodies.get(readWindowKey) : undefined;
-					if (prevMeta && diskBody === prevMeta.body) {
+					if (shown === diskBody && prevMeta && diskBody === prevMeta.body) {
 						output = `(unchanged since step ${prevMeta.step})\n${diskBody}`;
 					}
 					if (readWindowKey) {
@@ -4383,6 +4400,7 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 				if (name === 'list' && pathKey && success) {
 					listPathsSeen.add(pathKey);
 					resultCache.set(`list:${pathKey}`, output);
+					readLoop.noteList(pathKey);
 				}
 
 				if (
@@ -4914,6 +4932,28 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 					actions.push(`${name} refused (explore-cap)`);
 					thinkingEscalation.note('loop_note');
 					emitProtocol('exploreCapHits');
+					continue;
+				}
+
+				const readEnd = readStart + readLimit - 1;
+				const readLoopNote =
+					name === 'read' && pathKey && readLoop.decideRead(pathKey, readStart, readLimit) === 'refuse'
+						? coveredReadRefusal(String(args.path ?? pathKey), readStart, readEnd)
+						: name === 'list' && pathKey && readLoop.decideList(pathKey) === 'refuse'
+							? coveredListRefusal(String(args.path ?? pathKey))
+							: name === 'shell'
+								? coveredDumpNote(readLoop, String(args.command ?? ''))
+								: '';
+				if (readLoopNote) {
+					await flushLane();
+					messages.push({
+						role: 'tool',
+						tool_call_id: call.id,
+						name,
+						content: readLoopNote,
+					});
+					actions.push(`${name} already in context`);
+					emitProtocol('readLoopRefusals', '1');
 					continue;
 				}
 
