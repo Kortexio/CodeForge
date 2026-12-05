@@ -31,7 +31,6 @@ import { IEditorService } from '../../../../workbench/services/editor/common/edi
 import { IMcpService } from '../../../../workbench/contrib/mcp/common/mcpTypes.js';
 import { IAgentPluginService } from '../../../../workbench/contrib/chat/common/plugins/agentPluginService.js';
 import { ILanguageModelToolsService } from '../../../../workbench/contrib/chat/common/tools/languageModelToolsService.js';
-import { AGENT_HOST_COPILOT_CLI_SESSION_TYPE, countEnabledCustomizationTools, IAgentHostToolSetEnablementService } from '../../../../workbench/contrib/chat/browser/agentSessions/agentHost/agentHostToolSetEnablementService.js';
 
 const $ = DOM.$;
 
@@ -79,7 +78,6 @@ export class AICustomizationOverviewView extends ViewPane {
 		@IMcpService private readonly mcpService: IMcpService,
 		@IAgentPluginService private readonly agentPluginService: IAgentPluginService,
 		@ILanguageModelToolsService private readonly languageModelToolsService: ILanguageModelToolsService,
-		@IAgentHostToolSetEnablementService private readonly toolEnablementService: IAgentHostToolSetEnablementService,
 	) {
 		super(options, keybindingService, contextMenuService, configurationService, contextKeyService, viewDescriptorService, instantiationService, openerService, themeService, hoverService);
 
@@ -226,9 +224,14 @@ export class AICustomizationOverviewView extends ViewPane {
 		const toolsSection = this.sections.find(s => s.id === AICustomizationManagementSection.Tools);
 		if (toolsSection) {
 			this._register(autorun(reader => {
-				const state = this.toolEnablementService.observe(AGENT_HOST_COPILOT_CLI_SESSION_TYPE).read(reader);
 				const toolSets = this.languageModelToolsService.toolSets.read(reader);
-				toolsSection.count = countEnabledCustomizationTools(toolSets, state, reader);
+				let count = 0;
+				for (const toolSet of toolSets) {
+					if (!toolSet.deprecated) {
+						count += Array.from(toolSet.getTools(reader)).length;
+					}
+				}
+				toolsSection.count = count;
 				this.updateCountElements();
 			}));
 		}

@@ -13,7 +13,6 @@ import { ICommandService } from '../../../../../platform/commands/common/command
 import { IConfigurationService } from '../../../../../platform/configuration/common/configuration.js';
 import { IContextMenuService } from '../../../../../platform/contextview/browser/contextView.js';
 import { IKeybindingService } from '../../../../../platform/keybinding/common/keybinding.js';
-import { AgentsVoiceSettingId } from '../../../agentsVoice/common/agentsVoice.js';
 import { CONFIGURE_DICTATION_INSTRUCTIONS_ACTION_ID, CONFIGURE_VOICE_INSTRUCTIONS_ACTION_ID } from '../actions/configureVoiceInstructionsAction.js';
 import { DictationSettingId } from './chatSpeechToTextService.js';
 import { SHOW_DICTATION_ONBOARDING_COMMAND } from './dictationOnboarding.js';
@@ -38,6 +37,8 @@ const DICTATION_ENABLED_SETTING = 'dictation.enabled';
 const VOICE_ENABLED_SETTING = 'agents.voice.enabled';
 /** Setting that shows the live voice transcript overlay; toggled from the menu. */
 const VOICE_SHOW_TRANSCRIPT_SETTING = 'agents.voice.showTranscript';
+/** Setting that shows the Voice Mode toolbar button. */
+const VOICE_SHOW_BUTTON_SETTING = 'agents.voice.showButton';
 
 /**
  * "Select Microphone" entry shared by every dictation / Voice Mode mic button
@@ -81,7 +82,7 @@ function createShowDictationOnboardingAction(commandService: ICommandService): I
  * removes the toolbar affordance — dictation can still be launched with its
  * Cmd/Ctrl+I shortcut, and the button can be restored from Settings.
  */
-function createToggleButtonAction(configurationService: IConfigurationService, settingId: DictationSettingId.ShowButton | AgentsVoiceSettingId.ShowButton, id: string, label: string): IAction {
+function createToggleButtonAction(configurationService: IConfigurationService, settingId: DictationSettingId.ShowButton | typeof VOICE_SHOW_BUTTON_SETTING, id: string, label: string): IAction {
 	const shown = configurationService.getValue<boolean>(settingId) !== false;
 	return toAction({
 		id,
@@ -186,7 +187,7 @@ export function getVoiceModeContextMenuActions(commandService: ICommandService, 
 	return Separator.join(
 		[
 			createConfigureKeybindingAction(commandService, keybindingService, keybindingCommandId),
-			createToggleButtonAction(configurationService, AgentsVoiceSettingId.ShowButton, 'chat.voiceMode.toggleButton', localize('voiceMode.button', "Voice Mode Button")),
+			createToggleButtonAction(configurationService, VOICE_SHOW_BUTTON_SETTING, 'chat.voiceMode.toggleButton', localize('voiceMode.button', "Voice Mode Button")),
 			createToggleTranscriptAction(configurationService),
 			createDisableVoiceModeAction(commandService, configurationService),
 		],

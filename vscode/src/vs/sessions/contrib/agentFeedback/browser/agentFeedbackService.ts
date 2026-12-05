@@ -11,7 +11,7 @@ import { ResourceMap } from '../../../../base/common/map.js';
 import { derived, IObservable, runOnChange } from '../../../../base/common/observable.js';
 import { URI } from '../../../../base/common/uri.js';
 import { IRange } from '../../../../editor/common/core/range.js';
-import { createDecorator, IInstantiationService } from '../../../../platform/instantiation/common/instantiation.js';
+import { createDecorator } from '../../../../platform/instantiation/common/instantiation.js';
 import { generateUuid } from '../../../../base/common/uuid.js';
 import { isEqual } from '../../../../base/common/resources.js';
 import { Schemas } from '../../../../base/common/network.js';
@@ -28,9 +28,8 @@ import { ILogService } from '../../../../platform/log/common/log.js';
 import { IFeedbackPullRequest } from '../../../../platform/agentHost/common/meta/agentFeedbackAnnotations.js';
 import { ICodeReviewSuggestion } from '../../codeReview/browser/codeReviewService.js';
 import { ISession, ISessionFileChange, ISessionWorkspace, SessionStatus } from '../../../services/sessions/common/session.js';
-import { isAgentHostProviderId } from '../../../common/agentHostSessionsProvider.js';
-import { AnnotationsAgentFeedbackItemsBackend, IAgentFeedbackItemsBackend, InMemoryAgentFeedbackItemsBackend } from './agentFeedbackItemsBackend.js';
-import { ATTACHMENT_ID_PREFIX, createAgentFeedbackVariableEntry } from './agentFeedbackAttachmentEntry.js';
+import { IAgentFeedbackItemsBackend, InMemoryAgentFeedbackItemsBackend } from './agentFeedbackItemsBackend.js';
+import { ATTACHMENT_ID_PREFIX } from './agentFeedbackAttachmentEntry.js';
 import { AgentFeedbackKind, AgentFeedbackState, type IAgentFeedback } from './agentFeedbackModel.js';
 import { SessionEditorCommentSource, toSessionEditorCommentId } from './sessionEditorComments.js';
 import { whenChatWidgetForSession } from '../../chat/browser/chatWidgetUtils.js';
@@ -350,10 +349,8 @@ export class AgentFeedbackService extends Disposable implements IAgentFeedbackSe
 	/** Workspace of the draft the new-session scope currently targets. */
 	private readonly _newSessionWorkspaceKey: IObservable<string | undefined>;
 
-	/** In-memory store used for every non-agent-host provider. */
+	/** In-memory store. Agent host annotation channels are no longer available. */
 	private readonly _inMemoryBackend = this._register(new InMemoryAgentFeedbackItemsBackend());
-	/** Annotations-channel-backed store for agent-host sessions; created lazily. */
-	private _annotationsBackend: AnnotationsAgentFeedbackItemsBackend | undefined;
 
 	constructor(
 		@IChatEditingService private readonly _chatEditingService: IChatEditingService,
@@ -363,7 +360,6 @@ export class AgentFeedbackService extends Disposable implements IAgentFeedbackSe
 		@IEditorService private readonly _editorService: IEditorService,
 		@IChatWidgetService private readonly _chatWidgetService: IChatWidgetService,
 		@ILogService private readonly _logService: ILogService,
-		@IInstantiationService private readonly _instantiationService: IInstantiationService,
 	) {
 		super();
 
@@ -461,23 +457,12 @@ export class AgentFeedbackService extends Disposable implements IAgentFeedbackSe
 	}
 
 	/** Resolves the storage backend that owns feedback for the given session. */
-	private _backendForSession(sessionResource: URI): IAgentFeedbackItemsBackend {
-		if (this._isAgentHostSession(sessionResource)) {
-			return this._getAnnotationsBackend();
-		}
+	private _backendForSession(_sessionResource: URI): IAgentFeedbackItemsBackend {
 		return this._inMemoryBackend;
 	}
 
-	private _getAnnotationsBackend(): AnnotationsAgentFeedbackItemsBackend {
-		if (!this._annotationsBackend) {
-			this._annotationsBackend = this._register(this._instantiationService.createInstance(AnnotationsAgentFeedbackItemsBackend));
-			this._register(this._annotationsBackend.onDidChangeItems(resource => this._handleBackendChange(resource)));
-		}
-		return this._annotationsBackend;
-	}
-
 	private _backends(): readonly IAgentFeedbackItemsBackend[] {
-		return this._annotationsBackend ? [this._inMemoryBackend, this._annotationsBackend] : [this._inMemoryBackend];
+		return [this._inMemoryBackend];
 	}
 
 	/**
@@ -943,29 +928,22 @@ export class AgentFeedbackService extends Disposable implements IAgentFeedbackSe
 			return;
 		}
 
-		if (!this._isAgentHostSession(sessionResource)) {
-			// Wait for the attachment contribution to update the chat widget's attachment model
-			const widget = await whenChatWidgetForSession(this._chatWidgetService, sessionResource);
-			if (widget) {
-				const attachmentId = ATTACHMENT_ID_PREFIX + sessionResource.toString();
-				const hasAttachment = () => widget.attachmentModel.attachments.some(a => a.id === attachmentId);
+		// Wait for the attachment contribution to update the chat widget's attachment model.
+		const widget = await whenChatWidgetForSession(this._chatWidgetService, sessionResource);
+		if (widget) {
+			const attachmentId = ATTACHMENT_ID_PREFIX + sessionResource.toString();
+			const hasAttachment = () => widget.attachmentModel.attachments.some(a => a.id === attachmentId);
 
-				if (!hasAttachment()) {
-					await Event.toPromise(
-						Event.filter(widget.attachmentModel.onDidChange, () => hasAttachment())
-					);
-				}
-			} else {
-				this._logService.error('[AgentFeedback] addFeedbackAndSubmit: no chat widget found for session, feedback may not be submitted correctly', sessionResource.toString());
+			if (!hasAttachment()) {
+				await Event.toPromise(
+					Event.filter(widget.attachmentModel.onDidChange, () => hasAttachment())
+				);
 			}
+		} else {
+			this._logService.error('[AgentFeedback] addFeedbackAndSubmit: no chat widget found for session, feedback may not be submitted correctly', sessionResource.toString());
 		}
 
 		await this.submitFeedback(sessionResource);
-	}
-
-	private _isAgentHostSession(sessionResource: URI): boolean {
-		const session = this._resolveSession(sessionResource);
-		return session ? isAgentHostProviderId(session.providerId) : false;
 	}
 
 	async submitFeedback(sessionResource: URI, options?: ISubmitFeedbackOptions): Promise<boolean> {
@@ -982,31 +960,10 @@ export class AgentFeedbackService extends Disposable implements IAgentFeedbackSe
 			return false;
 		}
 
-		// Agent-host sessions don't keep a reactive feedback attachment in the
-		// chat input (their feedback lives in the annotations backend and is
-		// submitted via the "Submit Feedback" button). Attach the accepted
-		// items — which are about to become submitted — to this single request
-		// so the agent receives the comments, then remove the transient
-		// attachment again once the request has been accepted.
-		if (this._isAgentHostSession(sessionResource)) {
-			const feedbackIds = options?.feedbackIds ? new Set(options.feedbackIds) : undefined;
-			const acceptedItems = this.getFeedback(sessionResource).filter(item =>
-				item.state === AgentFeedbackState.Accepted && (!feedbackIds || feedbackIds.has(item.id)));
-			const attachmentId = ATTACHMENT_ID_PREFIX + sessionResource.toString();
-			if (acceptedItems.length) {
-				const annotationsResource = this._getAnnotationsBackend().getAnnotationsChannelResource(sessionResource);
-				widget.attachmentModel.delete(attachmentId);
-				widget.attachmentModel.addContext(createAgentFeedbackVariableEntry(sessionResource, acceptedItems, annotationsResource));
-			}
-
-			return this._sendActOnFeedbackRequest(widget, sessionResource, options, () => widget.attachmentModel.delete(attachmentId));
-		}
-
-		// For non-agent-host sessions the reactive attachment contribution also
-		// marks submission on send; marking from the helper is idempotent and
-		// covers sessions without that contribution.
-		const nonAgentHostOptions = options?.feedbackIds ? { ...options, feedbackIds: undefined } : options;
-		return this._sendActOnFeedbackRequest(widget, sessionResource, nonAgentHostOptions);
+		// The reactive attachment contribution also marks submission on send;
+		// marking from the helper is idempotent and covers sessions without that contribution.
+		const submitOptions = options?.feedbackIds ? { ...options, feedbackIds: undefined } : options;
+		return this._sendActOnFeedbackRequest(widget, sessionResource, submitOptions);
 	}
 
 	/**
@@ -1045,14 +1002,8 @@ export class AgentFeedbackService extends Disposable implements IAgentFeedbackSe
 		const feedbackItems = backend.getItems(sessionResource);
 		const selectedFeedbackIds = feedbackIds ? new Set(feedbackIds) : undefined;
 
-		// Agent-host sessions hand the feedback to an agent that resolves each
-		// comment (via the resolveComments tool) once it has acted on it, so the
-		// items stay visible in the submitted state until then. Other providers
-		// have no such agent loop, so submitting resolves the comments directly
-		// to hide them from the UI.
-		const submittedState = this._isAgentHostSession(sessionResource)
-			? AgentFeedbackState.Submitted
-			: AgentFeedbackState.Resolved;
+		// Submitting resolves the comments so they leave the active UI.
+		const submittedState = AgentFeedbackState.Resolved;
 
 		let userCount = 0;
 		let codeReviewCount = 0;

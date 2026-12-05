@@ -2,7 +2,7 @@
 
 ## Project Overview
 
-CodeForge is an open-source AI coding IDE built on Code-OSS (VS Code fork). It provides an agentic coding loop (read → edit → test → finish) with a model-independent tool contract, adaptive per-model harness, and language-agnostic verification oracle. The core product is the **contract around the model**, not the model itself.
+CodeForge is an open-source AI coding IDE built on a frozen Code-OSS tree. It provides an agentic coding loop (read → edit → test → finish) with a model-independent tool contract, adaptive per-model harness, and language-agnostic verification oracle. The core product is the **contract around the model**, not the model itself. Copilot, Copilot Chat, and the Agent Host runtime are removed. `platform/agentHost/common` stays for protocol types. The Agents window registers only the CodeForge sessions provider. `kortexio.codeforge` is a built-in extension and cannot be disabled or uninstalled.
 
 - **License:** MIT
 - **Author:** Kortexio
@@ -14,7 +14,7 @@ CodeForge is an open-source AI coding IDE built on Code-OSS (VS Code fork). It p
 | Layer | Technology |
 |-------|-----------|
 | Language | TypeScript (strict mode), Node.js ≥ 20 |
-| Editor base | Code-OSS (VS Code fork) in `vscode/` |
+| Editor base | Frozen Code-OSS tree versioned in `vscode/` (SHA `3d7cfab6d77dce362755ac573a7a350e8f64528f`) |
 | Extension | VS Code Extension API (`extensions/codeforge/`) |
 | Build | `tsc` (tsconfig in `extensions/codeforge/`), custom Node scripts |
 | Unit/Integration tests | Jest |
@@ -73,7 +73,7 @@ npm run vscode:package:win
 | `extensions/codeforge/` | **Main extension source** (TypeScript). All agent logic, tool contracts, model profiles, UI. |
 | `extensions/codeforge/src/` | Extension source code |
 | `extensions/codeforge/tsconfig.json` | TS config for the extension |
-| `vscode/` | Code-OSS fork (the editor shell) |
+| `vscode/` | Frozen, versioned Code-OSS tree. Compile from this checkout; do not clone upstream. |
 | `benchmarks/` | Headless benchmark tasks (T1–T4, CS1–CS6) and `bench.mjs` runner |
 | `tests/unit/` | Jest unit tests |
 | `tests/integration/` | Jest integration tests |
@@ -110,7 +110,7 @@ npm run vscode:package:win
 
 - **Don't** add Docker, vendor SDKs, or cloud-only dependencies.
 - **Don't** paper over tool-call failures with intent matchers or prose heuristics — use the structured tool contract.
-- **Don't** modify `vscode/` directly; use `scripts/apply-branding.mjs` and `scripts/apply-vscode-patches.mjs` for upstream patches.
+- **Don't** clone `microsoft/vscode` over `vscode/`. The tree is frozen in this repository. Edits to it are commits on this repo. Branding and surviving patches still go through `scripts/apply-branding.mjs` and `scripts/apply-vscode-patches.mjs`. `scripts/strip-vendor.mjs` is the one-shot removal of Copilot, Copilot Chat and the Agent Host runtime; do not wire it into setup or package.
 - **Don't** commit `node_modules/`, `dist/`, `coverage/`, `test-results/`, or `compile-out.txt`.
 - **Don't** skip the verification oracle — every write must be followed by a re-run of the recorded command.
 - **Don't** introduce new top-level directories without updating this file.

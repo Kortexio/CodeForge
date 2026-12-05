@@ -12,14 +12,10 @@ import { ResourceMap } from '../../../../base/common/map.js';
 import { IObservable, observableValue } from '../../../../base/common/observable.js';
 import { URI } from '../../../../base/common/uri.js';
 import { ILogService } from '../../../../platform/log/common/log.js';
-import { agentHostAuthority } from '../../../../platform/agentHost/common/agentHostUri.js';
-import { IRemoteAgentHostService } from '../../../../platform/agentHost/common/remoteAgentHostService.js';
 import { IChatService } from '../../../../workbench/contrib/chat/common/chatService/chatService.js';
 import { ChatAgentLocation } from '../../../../workbench/contrib/chat/common/constants.js';
 import { IChatWidgetHistoryService } from '../../../../workbench/contrib/chat/common/widget/chatWidgetHistoryService.js';
-import { buildHostLocalEventsPath, dedupeMigratedCopilotCliSessions, getCopilotCliSessionRawId } from '../../../../workbench/contrib/chat/browser/copilotCliEventsUri.js';
 import { IChatRequestVariableEntry } from '../../../../workbench/contrib/chat/common/attachments/chatVariableEntries.js';
-import { IPathService } from '../../../../workbench/services/path/common/pathService.js';
 import { IUriIdentityService } from '../../../../platform/uriIdentity/common/uriIdentity.js';
 import { getSessionReferenceResource } from './sessionReference.js';
 import { ICreateNewChatInSessionOptions, ICreateNewSessionOptions, IDeferredNewSessionRequestOptions, IProviderSessionType, ISendRequestOptions, ISendRequestSentEvent, ISessionsChangeEvent, ISessionsManagementService, NewSessionRequestOptions, WorkspaceNotTrustedError } from '../common/sessionsManagement.js';
@@ -103,8 +99,6 @@ export class SessionsManagementService extends Disposable implements ISessionsMa
 		@IChatService private readonly chatService: IChatService,
 		@IChatWidgetHistoryService private readonly chatWidgetHistoryService: IChatWidgetHistoryService,
 		@IStorageService private readonly storageService: IStorageService,
-		@IPathService private readonly pathService: IPathService,
-		@IRemoteAgentHostService private readonly remoteAgentHostService: IRemoteAgentHostService,
 		@IWorkspaceTrustManagementService private readonly workspaceTrustManagementService: IWorkspaceTrustManagementService,
 	) {
 		super();
@@ -220,11 +214,8 @@ export class SessionsManagementService extends Disposable implements ISessionsMa
 		return resource;
 	}
 
-	getSessions(): ISession[] {		// Dedup only affects the displayed list; lookups (`getSession`,
-		// `getSessionForChatResource`) use the raw merged set so a hidden EH row can
-		// still be resolved by resource, and {@link resolveSessionResource} redirects
-		// it to its agent-host twin when it is opened.
-		return this._dedupeMigratedCopilotCliSessions(this._getMergedSessions());
+	getSessions(): ISession[] {
+		return this._getMergedSessions();
 	}
 
 	getInFlightNewSessionRequests(): readonly ISession[] {
@@ -255,21 +246,6 @@ export class SessionsManagementService extends Disposable implements ISessionsMa
 			sessions.push(...provider.getSessions());
 		}
 		return sessions;
-	}
-
-	/**
-	 * A legacy Copilot CLI session migrated in place to the agent host is briefly
-	 * listed by BOTH the extension-host provider (`copilotcli:/<id>`) and the
-	 * agent-host provider (`agent-host-copilotcli:/<id>`) for the same underlying
-	 * SDK session id — the workbench agent-session model caches the stale legacy
-	 * entry even after the extension stops reporting it. Drop the legacy entry so
-	 * exactly one row shows per session.
-	 *
-	 * A legacy row that has no twin yet stays visible: opening it redirects through
-	 * {@link resolveSessionResource} and adopts it, so it is never a dead end.
-	 */
-	private _dedupeMigratedCopilotCliSessions(sessions: ISession[]): ISession[] {
-		return dedupeMigratedCopilotCliSessions(sessions, session => session.resource);
 	}
 
 	getSession(resource: URI): ISession | undefined {
@@ -647,12 +623,11 @@ export class SessionsManagementService extends Disposable implements ISessionsMa
 	}
 
 	/**
-	 * For a `/troubleshoot` request, strip any `#session` marker attachments and
-	 * append a `Session log:` line with the resolved host-local `events.jsonl`
-	 * path(s) — the referenced sessions if present, otherwise the current one.
-	 * Returns `options` unchanged when there is nothing to do.
+	 * Strip `#session` marker attachments from a request. They are only meaningful
+	 * to the sessions service, not to the model. Returns `options` unchanged when
+	 * there is nothing to strip.
 	 */
-	private _augmentOptionsForTroubleshoot(session: ISession, options: ISendRequestOptions): ISendRequestOptions {
+	private _augmentOptionsForTroubleshoot(_session: ISession, options: ISendRequestOptions): ISendRequestOptions {
 		// Separate any `#session` reference attachments from the real context.
 		const referencedResources: URI[] = [];
 		let remainingAttachments: IChatRequestVariableEntry[] | undefined;
@@ -681,26 +656,7 @@ export class SessionsManagementService extends Disposable implements ISessionsMa
 		if (remainingAttachments) {
 			result = { ...result, attachedContext: remainingAttachments.length ? remainingAttachments : undefined };
 		}
-		if (!isTroubleshoot) {
-			return result;
-		}
-
-		// Resolve the target session(s): referenced ones if present, else the
-		// current session.
-		const targets = referencedResources.length
-			? referencedResources
-			: (getCopilotCliSessionRawId(session.resource) ? [session.resource] : []);
-		const userHome = this.pathService.userHome({ preferLocal: true });
-		const getConnection = (authority: string) => this.remoteAgentHostService.connections.find(c => agentHostAuthority(c.address) === authority);
-		const eventPaths = Array.from(new Set(
-			targets
-				.map(resource => buildHostLocalEventsPath(resource, userHome, getConnection))
-				.filter((path): path is string => !!path)
-		));
-		if (eventPaths.length === 0) {
-			return result;
-		}
-		return { ...result, query: `${result.query}\n\nSession log: ${eventPaths.join(', ')}` };
+		return result;
 	}
 
 	async sendNewChatRequest(session: ISession, options: ISendRequestOptions): Promise<void> {

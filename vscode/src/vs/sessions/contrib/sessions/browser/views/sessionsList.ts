@@ -81,7 +81,6 @@ import { IPreferencesService } from '../../../../../workbench/services/preferenc
 // =============================================================================
 // eslint-disable-next-line no-restricted-imports
 import { IAgentSessionsService } from '../../../../../workbench/contrib/chat/browser/agentSessions/agentSessionsService.js';
-import { IAgentHostFilterService } from '../../../../services/agentHostFilter/common/agentHostFilter.js';
 import { IAgentHostConnectionsService } from '../../../../../platform/agentHost/common/agentHostConnectionsService.js';
 import { buildOpenSessionLinkUri } from '../../../../../platform/agentHost/common/openSessionLink.js';
 import { LocalSelectionTransfer } from '../../../../../platform/dnd/browser/dnd.js';
@@ -2495,7 +2494,6 @@ export class SessionsList extends Disposable implements ISessionsList {
 		@ISessionsListModelService private readonly _sessionsListModelService: ISessionsListModelService,
 		@ISessionGroupsService private readonly _sessionGroupsService: ISessionGroupsService,
 		@ISessionSectionOrderService private readonly _sessionSectionOrderService: ISessionSectionOrderService,
-		@IAgentHostFilterService private readonly _agentHostFilterService: IAgentHostFilterService,
 		@IInstantiationService instantiationService: IInstantiationService,
 		@IContextKeyService private readonly contextKeyService: IContextKeyService,
 		@IStorageService private readonly storageService: IStorageService,
@@ -2998,12 +2996,6 @@ export class SessionsList extends Disposable implements ISessionsList {
 			}
 		}));
 
-		this._register(this._agentHostFilterService.onDidChange(() => {
-			if (this.visible) {
-				this.update();
-			}
-		}));
-
 		// Re-render when the active session changes.
 		this._register(autorun(reader => {
 			const activeSession = this._sessionsService.activeSession.read(reader);
@@ -3071,14 +3063,7 @@ export class SessionsList extends Disposable implements ISessionsList {
 	update(expandAll?: boolean): void {
 		const activeSession = this._sessionsService.activeSession.get();
 
-		// Scope to the selected host's providers; an empty set (a declared
-		// group with no members yet) matches nothing rather than everything.
 		let filtered = this.sessions.filter(session => !isAutomationSession(session));
-		const scopedProviderIds = this._agentHostFilterService.selectedHost?.providerIds;
-		if (scopedProviderIds) {
-			const scoped = new Set(scopedProviderIds);
-			filtered = filtered.filter(s => scoped.has(s.providerId));
-		}
 		if (this.excludedSessionTypes.size > 0) {
 			filtered = filtered.filter(s => !this.excludedSessionTypes.has(s.sessionType));
 		}

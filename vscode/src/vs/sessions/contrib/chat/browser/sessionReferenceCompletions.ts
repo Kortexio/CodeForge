@@ -9,18 +9,12 @@ import { CodeEditorWidget } from '../../../../editor/browser/widget/codeEditor/c
 import { Position } from '../../../../editor/common/core/position.js';
 import { Range } from '../../../../editor/common/core/range.js';
 import { getWordAtText } from '../../../../editor/common/core/wordHelper.js';
-import { CompletionContext, CompletionItem, CompletionItemKind, CompletionList } from '../../../../editor/common/languages.js';
+import { CompletionContext, CompletionItem, CompletionList } from '../../../../editor/common/languages.js';
 import { IModelDeltaDecoration, ITextModel } from '../../../../editor/common/model.js';
 import { IEditorDecorationsCollection } from '../../../../editor/common/editorCommon.js';
 import { ILanguageFeaturesService } from '../../../../editor/common/services/languageFeatures.js';
-import { localize } from '../../../../nls.js';
 import { CommandsRegistry } from '../../../../platform/commands/common/commands.js';
 import { IChatRequestVariableEntry } from '../../../../workbench/contrib/chat/common/attachments/chatVariableEntries.js';
-import { getCopilotCliSessionRawId } from '../../../../workbench/contrib/chat/browser/copilotCliEventsUri.js';
-import { ISessionsManagementService } from '../../../services/sessions/common/sessionsManagement.js';
-import { ISession } from '../../../services/sessions/common/session.js';
-import { ISessionsService } from '../../../services/sessions/browser/sessionsService.js';
-import { createSessionReferenceVariableEntry } from '../../../services/sessions/browser/sessionReference.js';
 import { NewChatContextAttachments } from './newChatContextAttachments.js';
 
 const VARIABLE_LEADER = '#';
@@ -43,12 +37,9 @@ CommandsRegistry.registerCommand(ADD_SESSION_REFERENCE_COMMAND, (_accessor, arg:
 });
 
 /**
- * Provides `#session` completions in the sessions new-chat input — one item per
- * Copilot CLI session (active, past, or archived). Accepting an item inserts an
- * inline `#session:<title>` reference (like `#file:`) and adds the session as a
- * context attachment; the sessions management service later resolves referenced
- * sessions to their event-log paths for the `/troubleshoot` skill. Both Enter
- * and Tab accept, since these are native editor suggestions.
+ * Provides `#session` completions in the sessions new-chat input. Copilot CLI
+ * session ids are no longer available, so the provider yields no items.
+ * Previously accepted references can still be decorated.
  */
 export class SessionReferenceCompletionHandler extends Disposable {
 
@@ -64,8 +55,6 @@ export class SessionReferenceCompletionHandler extends Disposable {
 		private readonly _editor: CodeEditorWidget,
 		private readonly _contextAttachments: NewChatContextAttachments,
 		@ILanguageFeaturesService private readonly languageFeaturesService: ILanguageFeaturesService,
-		@ISessionsManagementService private readonly sessionsManagementService: ISessionsManagementService,
-		@ISessionsService private readonly sessionsService: ISessionsService,
 	) {
 		super();
 		this._decorations = this._editor.createDecorationsCollection();
@@ -115,53 +104,8 @@ export class SessionReferenceCompletionHandler extends Disposable {
 		this._updateDecorations();
 	}
 
-	private _collectSessionItems(range: { insert: Range; replace: Range }): CompletionItem[] {
-		const activeResource = this.sessionsService.activeSession.get()?.resource;
-		const activeResourceStr = activeResource?.toString();
-
-		// Only Copilot CLI sessions have a readable event log; include active,
-		// past, and archived. Resolve the id once, then newest first.
-		const sessions = this.sessionsManagementService.getSessions()
-			.map(session => ({ session, rawId: getCopilotCliSessionRawId(session.resource) }))
-			.filter((entry): entry is { session: ISession; rawId: string } => entry.rawId !== undefined)
-			.filter(entry => {
-				// Scope to the active session's host: each host has a distinct
-				// resource scheme (local `agent-host-copilotcli` vs remote
-				// `remote-<authority>-copilotcli`), so a session whose events.jsonl
-				// lives on another machine — and thus can't be read by the skill
-				// running on the active host — is excluded. When there is no active
-				// session we can't determine the host, so don't filter.
-				return !activeResource || entry.session.resource.scheme === activeResource.scheme;
-			})
-			.sort((a, b) => b.session.updatedAt.get().getTime() - a.session.updatedAt.get().getTime());
-
-		return sessions.map(({ session, rawId }, index) => {
-			const title = session.title.get() || localize('untitledSession', "Untitled session");
-			// Collapse whitespace so the inline `#session:<title>` reference (and its
-			// decoration) stays on one line even if the title contains newlines.
-			const referenceTitle = title.replace(/\s+/g, ' ').trim() || localize('untitledSession', "Untitled session");
-			const isActive = activeResourceStr === session.resource.toString();
-			const date = session.updatedAt.get().toLocaleString();
-			const description = isActive ? localize('currentSessionLabel', "{0} (current)", date) : date;
-			const referenceText = `${VARIABLE_LEADER}${SESSION_TOKEN}:${referenceTitle}`;
-			const entry = createSessionReferenceVariableEntry(rawId, referenceTitle, session.resource);
-			return {
-				label: { label: referenceTitle, description },
-				// Include the leading `#` so the typed `#session` word matches
-				// (Monaco filters against the word including the trigger char).
-				filterText: `${VARIABLE_LEADER}${SESSION_TOKEN} ${referenceTitle}`,
-				// Insert the inline reference, replacing the typed `#session…` token.
-				insertText: `${referenceText} `,
-				range,
-				kind: CompletionItemKind.Reference,
-				sortText: String(index).padStart(4, '0'),
-				command: {
-					id: ADD_SESSION_REFERENCE_COMMAND,
-					title: '',
-					arguments: [{ handler: this, entry, referenceText } satisfies IReferenceArg],
-				},
-			} satisfies CompletionItem;
-		});
+	private _collectSessionItems(_range: { insert: Range; replace: Range }): CompletionItem[] {
+		return [];
 	}
 
 	// --- Decorations ---

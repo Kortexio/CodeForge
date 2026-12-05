@@ -13,9 +13,6 @@ import { getChatSessionType } from '../../common/model/chatUri.js';
 import { PromptsType } from '../../common/promptSyntax/promptTypes.js';
 import { CustomizationMigration, CustomizationMigrationHintTarget, CustomizationMigrationType, FileCustomizationMigration, FileCustomizationMigrationType, getCustomizationMigrationTargetType, ICustomizationMigrationHint, ICustomizationMigrationService, isConfiguredLocationMigrationCandidate, isPromptFileMigrationCandidate, isUserDataMigrationCandidate, McpServerCustomizationMigration, MigratableConfiguration } from '../../common/promptSyntax/service/customizationMigrationService.js';
 import { IPromptsService, PromptsStorage } from '../../common/promptSyntax/service/promptsService.js';
-import { IAgentHostActiveClientService } from '../agentSessions/agentHost/agentHostActiveClientService.js';
-import { IAgentHostCustomizationService } from '../agentSessions/agentHost/agentHostCustomizationService.js';
-import { AgentHostMcpServerApplicability } from '../agentSessions/agentHost/agentHostMcpServerSupport.js';
 
 export class CustomizationMigrationService implements ICustomizationMigrationService {
 	declare readonly _serviceBrand: undefined;
@@ -23,8 +20,6 @@ export class CustomizationMigrationService implements ICustomizationMigrationSer
 	constructor(
 		@IPromptsService private readonly promptsService: IPromptsService,
 		@ICustomizationHarnessService private readonly customizationHarnessService: ICustomizationHarnessService,
-		@IAgentHostActiveClientService private readonly activeClientService: IAgentHostActiveClientService,
-		@IAgentHostCustomizationService private readonly agentHostCustomizationService: IAgentHostCustomizationService,
 	) { }
 
 	computeMigration(sessionResource: URI, type: FileCustomizationMigrationType, token?: CancellationToken): Promise<FileCustomizationMigration>;
@@ -57,7 +52,7 @@ export class CustomizationMigrationService implements ICustomizationMigrationSer
 				return this.createFileMigration(sessionResource, type, customizations.filter(isConfiguredLocationMigrationCandidate), token, true);
 			}
 			case CustomizationMigrationType.McpServers:
-				return this.computeMcpServerMigration(sessionResource);
+				return this.computeMcpServerMigration();
 		}
 	}
 
@@ -138,31 +133,18 @@ export class CustomizationMigrationService implements ICustomizationMigrationSer
 		return { type, files: filteredCandidates.map(customization => customization.uri), candidates: filteredCandidates };
 	}
 
-	private async computeMcpServerMigration(sessionResource: URI): Promise<McpServerCustomizationMigration> {
-		const roots = this.agentHostCustomizationService.getWorkingDirectories(sessionResource).map(path => URI.file(path));
-		const scope = this.activeClientService.acquireMcpServerSupportScope(getChatSessionType(sessionResource), roots);
-		if (!scope) {
-			return this.emptyMcpServerMigration();
-		}
-
-		try {
-			await scope.whenResolved();
-			const snapshot = scope.support.get();
-			return {
-				type: CustomizationMigrationType.McpServers,
-				servers: snapshot.servers
-					.filter(server => server.applicability !== AgentHostMcpServerApplicability.OutsideCurrentScope)
-					.map(server => ({
-						id: server.id,
-						name: server.name,
-						supported: server.compatibility.kind === 'supported',
-					})),
-				discoveryComplete: snapshot.discoveryComplete,
-				coverage: snapshot.coverage,
-			};
-		} finally {
-			scope.dispose();
-		}
+	private computeMcpServerMigration(): McpServerCustomizationMigration {
+		// MCP support discovery lived on the deleted Agent Host customization service.
+		// discoveryComplete stays false so an empty server list is not treated as a finished check.
+		return {
+			type: CustomizationMigrationType.McpServers,
+			servers: [],
+			discoveryComplete: false,
+			coverage: {
+				restrictedByMcpAccess: false,
+				restrictedByCustomizationPolicy: false,
+			},
+		};
 	}
 
 	private emptyMcpServerMigration(): McpServerCustomizationMigration {

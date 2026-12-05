@@ -4,35 +4,25 @@
  *--------------------------------------------------------------------------------------------*/
 
 import { Disposable } from '../../../../base/common/lifecycle.js';
-import { autorun, derived, IReader } from '../../../../base/common/observable.js';
+import { autorun, IReader } from '../../../../base/common/observable.js';
 import { isEqual } from '../../../../base/common/resources.js';
 import { Schemas } from '../../../../base/common/network.js';
 import { URI } from '../../../../base/common/uri.js';
 import { localize2 } from '../../../../nls.js';
 import { Action2, registerAction2 } from '../../../../platform/actions/common/actions.js';
-import { AGENT_HOST_SCHEME, fromAgentHostUri } from '../../../../platform/agentHost/common/agentHostUri.js';
-import { IInstantiationService } from '../../../../platform/instantiation/common/instantiation.js';
+import { AGENT_HOST_SCHEME } from '../../../../platform/agentHost/common/agentHostUri.js';
 import { IFileService } from '../../../../platform/files/common/files.js';
 import { ILogService } from '../../../../platform/log/common/log.js';
 import { IWorkbenchContribution, getWorkbenchContribution, registerWorkbenchContribution2, WorkbenchPhase } from '../../../../workbench/common/contributions.js';
-import { IAgentHostTerminalService } from '../../../../workbench/contrib/terminal/browser/agentHostTerminalService.js';
 import { ITerminalInstance, ITerminalService } from '../../../../workbench/contrib/terminal/browser/terminal.js';
 import { TerminalCapability } from '../../../../platform/terminal/common/capabilities/capabilities.js';
 import { IPathService } from '../../../../workbench/services/path/common/pathService.js';
-import { isAgentHostProvider, LOCAL_AGENT_HOST_PROVIDER_ID } from '../../../common/agentHostSessionsProvider.js';
 import { ISessionsManagementService } from '../../../services/sessions/common/sessionsManagement.js';
 import { ISessionsService } from '../../../services/sessions/browser/sessionsService.js';
 import { ISession } from '../../../services/sessions/common/session.js';
-import { ISessionsProvidersService } from '../../../services/sessions/browser/sessionsProvidersService.js';
-import { ITerminalProfileService } from '../../../../workbench/contrib/terminal/common/terminal.js';
-import { ISessionTaskRunnerRegistry } from '../../chat/browser/sessionTaskRunner.js';
-import { AgentHostSessionTaskRunner } from './agentHostSessionTaskRunner.js';
-
 interface ISessionTerminalInfo {
-	/** The cwd to use for terminal matching/creation. For agent host sessions this is the unwrapped file URI. */
+	/** The cwd to use for local terminal matching and creation. */
 	readonly cwd: URI;
-	/** When set, the terminal should be created on the agent host rather than locally. */
-	readonly agentHostCwd?: URI;
 }
 
 interface IPendingTerminalOperation {
@@ -59,7 +49,7 @@ function getSessionTerminalInfo(session: ISession | undefined, reader?: IReader)
 		return undefined;
 	}
 	if (cwd.scheme === AGENT_HOST_SCHEME) {
-		return { cwd: fromAgentHostUri(cwd), agentHostCwd: cwd };
+		return undefined;
 	}
 	return { cwd };
 }
@@ -102,13 +92,10 @@ export class SessionsTerminalContribution extends Disposable implements IWorkben
 	constructor(
 		@ISessionsManagementService private readonly _sessionsManagementService: ISessionsManagementService,
 		@ISessionsService private readonly _sessionsService: ISessionsService,
-		@ISessionsProvidersService private readonly _sessionsProvidersService: ISessionsProvidersService,
 		@ITerminalService private readonly _terminalService: ITerminalService,
-		@IAgentHostTerminalService private readonly _agentHostTerminalService: IAgentHostTerminalService,
 		@ILogService private readonly _logService: ILogService,
 		@IPathService private readonly _pathService: IPathService,
 		@IFileService private readonly _fileService: IFileService,
-		@ITerminalProfileService private readonly _terminalProfileService: ITerminalProfileService,
 	) {
 		super();
 
@@ -120,45 +107,6 @@ export class SessionsTerminalContribution extends Disposable implements IWorkben
 				this._archivedSessionIds.add(session.sessionId);
 			}
 		}
-
-		const profileOverride = derived(reader => {
-			const session = this._sessionsService.activeSession.read(reader);
-			if (!session || session.providerId === LOCAL_AGENT_HOST_PROVIDER_ID) {
-				return; // no need to override local default profiles with the local AH
-			}
-
-			const address = this._getSessionAgentHostAddress(session);
-			if (!address) {
-				return;
-			}
-
-			const profiles = this._agentHostTerminalService.profiles.read(reader);
-			return profiles.find(p => p.address === address) ?? this._agentHostTerminalService.getProfileForConnection(address);
-		});
-
-		this._register(autorun(reader => {
-			const profile = profileOverride.read(reader);
-			if (profile) {
-				reader.store.add(this._terminalProfileService.overrideDefaultProfile(
-					profile.extensionIdentifier, profile.profileId,
-				));
-			}
-		}));
-
-		// Keep the default cwd in sync with the active session's working directory
-		// so that "New Terminal" uses it automatically.
-		// This is a little hacky but I don't see any better approach.
-		this._register(autorun(reader => {
-			const session = this._sessionsService.activeSession.read(reader);
-			const remoteConnectionStatus = session?.remoteConnectionStatus?.read(reader);
-			const remoteHostAvailable = remoteConnectionStatus === undefined || remoteConnectionStatus.kind === 'connected';
-			if (session?.loading.read(reader) || session?.isArchived.read(reader) || session?.worktreePending?.read(reader) || !remoteHostAvailable) {
-				this._agentHostTerminalService.setDefaultCwd(undefined);
-				return;
-			}
-			const info = getSessionTerminalInfo(session, reader);
-			this._agentHostTerminalService.setDefaultCwd(info?.cwd);
-		}));
 
 		// React to active session changes — use worktree/repo for background sessions, home dir otherwise
 		this._register(autorun(reader => {
@@ -290,8 +238,6 @@ export class SessionsTerminalContribution extends Disposable implements IWorkben
 	 * compatibility before creating a new terminal. Sets newly created terminals
 	 * as active and optionally focuses them.
 	 *
-	 * When {@link session} is provided and the session is backed by an agent
-	 * host, the terminal is created on the agent host instead of locally.
 	 */
 	async ensureTerminal(cwd: URI, focus: boolean, session?: ISession): Promise<ITerminalInstance[]> {
 		if (!session) {
@@ -380,34 +326,9 @@ export class SessionsTerminalContribution extends Disposable implements IWorkben
 		this._sessionTerminalGenerations.set(sessionId, this._getTerminalOperationGeneration(sessionId) + 1);
 	}
 
-	/**
-	 * Creates a terminal for the given cwd. If the session is backed by an
-	 * agent host, creates an agent host terminal; otherwise creates a local one.
-	 */
-	private async _createTerminalForSession(cwd: URI, session: ISession | undefined): Promise<ITerminalInstance> {
-		const address = session && this._getSessionAgentHostAddress(session);
-		if (address) {
-			const instance = await this._agentHostTerminalService.createTerminalForEntry(address, { cwd });
-			if (instance) {
-				return instance;
-			}
-		}
+	/** Creates a local terminal for the given cwd. */
+	private async _createTerminalForSession(cwd: URI, _session: ISession | undefined): Promise<ITerminalInstance> {
 		return this._terminalService.createTerminal({ config: { cwd } });
-	}
-
-	/**
-	 * Returns the agent host address for the given session's provider,
-	 * or `undefined` if the session is not backed by an agent host.
-	 */
-	private _getSessionAgentHostAddress(session: ISession | undefined): string | undefined {
-		if (!session) {
-			return undefined;
-		}
-		const provider = this._sessionsProvidersService.getProvider(session.providerId);
-		if (!provider || !isAgentHostProvider(provider)) {
-			return undefined;
-		}
-		return provider.remoteAddress ?? '__local__';
 	}
 
 	private async _onActiveSessionChanged(session: ISession | undefined): Promise<void> {
@@ -423,7 +344,7 @@ export class SessionsTerminalContribution extends Disposable implements IWorkben
 			// recreated lazily on the first send). Launching a local terminal into a
 			// missing cwd fails with "starting directory does not exist", so defer
 			// until the directory exists; a later session refresh retries.
-			if (info?.cwd && !info.agentHostCwd && info.cwd.scheme === Schemas.file && !(await this._fileService.exists(info.cwd))) {
+			if (info?.cwd.scheme === Schemas.file && !(await this._fileService.exists(info.cwd))) {
 				return;
 			}
 			const targetPath = info?.cwd ?? await this._pathService.userHome();
@@ -516,9 +437,7 @@ export class SessionsTerminalContribution extends Disposable implements IWorkben
 
 		const fromCwd = getSessionTerminalInfo(from)?.cwd.fsPath.toLowerCase();
 		const toCwd = getSessionTerminalInfo(to)?.cwd.fsPath.toLowerCase();
-		const fromAgentHostAddress = this._getSessionAgentHostAddress(from);
-		const toAgentHostAddress = this._getSessionAgentHostAddress(to);
-		if (fromCwd === toCwd && fromAgentHostAddress === toAgentHostAddress) {
+		if (fromCwd === toCwd) {
 			this._transferTerminals(from.sessionId, to.sessionId);
 		} else {
 			this._rehomeTerminals(from.sessionId);
@@ -831,28 +750,6 @@ export class SessionsTerminalContribution extends Disposable implements IWorkben
 }
 
 registerWorkbenchContribution2(SessionsTerminalContribution.ID, SessionsTerminalContribution, WorkbenchPhase.AfterRestored);
-
-/**
- * Registers an {@link AgentHostSessionTaskRunner} with the
- * {@link ISessionTaskRunnerRegistry}. Lives next to the other agent-host
- * terminal wiring so that the runner is removed together with the rest of
- * the sessions terminal contribution if the agents app shuts down.
- */
-class RegisterAgentHostSessionTaskRunnerContribution extends Disposable implements IWorkbenchContribution {
-
-	static readonly ID = 'workbench.contrib.sessions.registerAgentHostTaskRunner';
-
-	constructor(
-		@IInstantiationService instantiationService: IInstantiationService,
-		@ISessionTaskRunnerRegistry registry: ISessionTaskRunnerRegistry,
-	) {
-		super();
-		const runner = instantiationService.createInstance(AgentHostSessionTaskRunner);
-		this._register(registry.register(runner));
-	}
-}
-
-registerWorkbenchContribution2(RegisterAgentHostSessionTaskRunnerContribution.ID, RegisterAgentHostSessionTaskRunnerContribution, WorkbenchPhase.BlockStartup);
 
 class DumpTerminalTrackingAction extends Action2 {
 

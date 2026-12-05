@@ -22,8 +22,6 @@ import { UNARCHIVE_SESSION_COMMAND_ID } from '../../common/sessionCommands.js';
 import { SessionFocusedChatIsRenameTargetContext } from '../../common/contextkeys.js';
 import { IChatViewFactory } from '../../services/chatView/browser/chatViewFactory.js';
 import { ChatCompositeBar, IChatCompositeBarDelegate } from './chatCompositeBar.js';
-import { type IRemoteHostUnavailableEmptyStateContent, RemoteHostUnavailableEmptyState } from './remoteHostUnavailableEmptyState.js';
-import { SessionRemoteConnection } from './sessionRemoteConnection.js';
 import { ISessionReadOnlyBannerContent, SessionReadOnlyBanner } from './sessionReadOnlyBanner.js';
 import { AbstractChatView, ChatViewKind, IChatViewOptions, ISelectWorkspaceOptions } from './chatView.js';
 
@@ -64,11 +62,6 @@ export interface IChatGroupContext {
 	onTabDragEnd(): void;
 }
 
-interface IChatGroupSurface {
-	readonly banner: ISessionReadOnlyBannerContent | undefined;
-	readonly recovery: IRemoteHostUnavailableEmptyStateContent | undefined;
-}
-
 /**
  * A single leaf in the {@link ChatGroupsView} grid. Hosts a
  * {@link ChatCompositeBar} (this group's chats) on top of a kind-switched
@@ -96,13 +89,11 @@ export class ChatGroupView extends Disposable implements ISerializableView {
 	private readonly _barContainer: HTMLElement;
 	private readonly _readOnlyBanner: SessionReadOnlyBanner;
 	private readonly _contentContainer: HTMLElement;
-	private readonly _remoteHostUnavailableEmptyState: RemoteHostUnavailableEmptyState;
 
 	private readonly _currentView = this._register(new MutableDisposable<AbstractChatView>());
 	private readonly _contextDisposables = this._register(new DisposableStore());
 	private readonly _scopedInstantiationService: IInstantiationService;
 	private readonly _focusedChatIsRenameTargetKey: IContextKey<boolean>;
-	private readonly _connection: SessionRemoteConnection;
 
 	/** The configured wording for the archive/unarchive action (Archive vs Delete). */
 	private readonly _archiveActionWording: IObservable<ReturnType<typeof getChatSessionArchiveActionWording>>;
@@ -132,11 +123,6 @@ export class ChatGroupView extends Disposable implements ISerializableView {
 		this._scopedInstantiationService = this._register(this._instantiationService.createChild(new ServiceCollection([IContextKeyService, scopedContextKeyService])));
 		this._focusedChatIsRenameTargetKey = SessionFocusedChatIsRenameTargetContext.bindTo(scopedContextKeyService);
 
-		// Assigned here rather than as a field initializer: `_instantiationService`
-		// is a parameter property of this class, which class-field semantics
-		// initialize after the field initializers run.
-		this._connection = this._register(this._instantiationService.createInstance(SessionRemoteConnection));
-
 		this._archiveActionWording = observableFromEvent(
 			this,
 			configurationService.onDidChangeConfiguration,
@@ -150,14 +136,12 @@ export class ChatGroupView extends Disposable implements ISerializableView {
 		this._barContainer.appendChild(this._compositeBar.element);
 
 		// Single status banner, shown flush below this group's tab bar when the
-		// active chat is non-interactive or its remote host is unavailable.
+		// active chat is non-interactive.
 		this._readOnlyBanner = this._register(new SessionReadOnlyBanner());
 		this._barContainer.appendChild(this._readOnlyBanner.domNode);
 
 		this._contentContainer = $('.chat-group-view-content');
 		this.element.appendChild(this._contentContainer);
-		this._remoteHostUnavailableEmptyState = this._register(new RemoteHostUnavailableEmptyState());
-		this._contentContainer.appendChild(this._remoteHostUnavailableEmptyState.domNode);
 
 		this._register(this._compositeBar.onDidChangeVisibility(() => this._layoutChildren()));
 		this._register(this._compositeBar.onDidChangeHeight(() => this._layoutChildren()));
@@ -185,14 +169,13 @@ export class ChatGroupView extends Disposable implements ISerializableView {
 	/** Sets (or clears) the group this view renders. */
 	setContext(context: IChatGroupContext | undefined): void {
 		this._contextDisposables.clear();
-		this._connection.setSession(context?.session);
 
 		if (!context) {
 			this._focusedChatIsRenameTargetKey.reset();
 			this._compositeBar.setGroup(undefined);
 			this._currentView.clear();
-			this._setRemoteHostUnavailableEmptyState(undefined);
-			this._contentContainer.replaceChildren(this._remoteHostUnavailableEmptyState.domNode);
+			this._setReadOnlyBanner(undefined);
+			this._contentContainer.replaceChildren();
 			return;
 		}
 
@@ -243,29 +226,7 @@ export class ChatGroupView extends Disposable implements ISerializableView {
 			return { archived: false, content: { message: localize('sessionReadOnlyBanner.message', "This chat is read-only") } };
 		});
 
-		const surface = derived<IChatGroupSurface>(reader => {
-			const readOnly = readOnlyContent.read(reader);
-			if (readOnly?.archived) {
-				return { banner: readOnly.content, recovery: undefined };
-			}
-
-			// Keep the banner while history loads to avoid flashing the centered recovery state.
-			const view = currentView.read(reader);
-			const transcriptSettled = view === undefined || !view.isLoadingTranscript.read(reader);
-			const recovery = !transcriptSettled || view?.hasVisibleTranscriptContent.read(reader)
-				? undefined
-				: this._connection.recoveryContent.read(reader);
-			if (recovery) {
-				return { banner: undefined, recovery };
-			}
-			// Explain connection-related read-only state before falling back to the generic notice.
-			const connectionBanner = this._connection.bannerContent.read(reader);
-			if (connectionBanner) {
-				return { banner: connectionBanner, recovery: undefined };
-			}
-
-			return { banner: readOnly?.content, recovery: undefined };
-		});
+		const readOnlyBanner = derived<ISessionReadOnlyBannerContent | undefined>(reader => readOnlyContent.read(reader)?.content);
 
 		this._contextDisposables.add(autorun(reader => {
 			const session = context.session;
@@ -287,7 +248,7 @@ export class ChatGroupView extends Disposable implements ISerializableView {
 				view = desiredKind === 'chat'
 					? this._chatViewFactory.createChatView(this._scopedInstantiationService)
 					: this._chatViewFactory.createNewChatView(desiredKind === 'newChatInSession', context.options, this._scopedInstantiationService);
-				this._contentContainer.replaceChildren(view.element, this._remoteHostUnavailableEmptyState.domNode);
+				this._contentContainer.replaceChildren(view.element);
 				this._currentView.value = view;
 				currentView.set(view, undefined);
 				view.setPrimary(this._primary);
@@ -300,9 +261,7 @@ export class ChatGroupView extends Disposable implements ISerializableView {
 				view.setChat(chat, session.sessionId, session);
 			}
 
-			const surfaceContent = surface.read(reader);
-			this._setRemoteHostUnavailableEmptyState(surfaceContent.recovery);
-			this._setReadOnlyBanner(surfaceContent.banner);
+			this._setReadOnlyBanner(readOnlyBanner.read(reader));
 		}));
 	}
 
@@ -316,11 +275,6 @@ export class ChatGroupView extends Disposable implements ISerializableView {
 			this._readOnlyBanner.setVisible(!!content);
 			this._layoutChildren();
 		}
-	}
-
-	private _setRemoteHostUnavailableEmptyState(content: IRemoteHostUnavailableEmptyStateContent | undefined): void {
-		this._remoteHostUnavailableEmptyState.setContent(content);
-		this._contentContainer.classList.toggle('remote-host-unavailable', !!content);
 	}
 
 	/** Whether this group is the active (focused) group within the session. */
@@ -407,10 +361,6 @@ export class ChatGroupView extends Disposable implements ISerializableView {
 	}
 
 	focus(): void {
-		if (this._remoteHostUnavailableEmptyState.visible) {
-			this._remoteHostUnavailableEmptyState.focus();
-			return;
-		}
 		this._currentView.value?.focus();
 	}
 }

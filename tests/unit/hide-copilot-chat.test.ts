@@ -17,6 +17,9 @@ describe('hide Copilot Chat chrome', () => {
 		expect(src).toMatch(/delete product\.defaultChatAgent\.generateCommitMessageCommand/);
 		expect(src).toMatch(/delete product\.defaultChatAgent\.resolveMergeConflictsCommand/);
 		expect(src).not.toMatch(/delete product\.defaultChatAgent\s*;/);
+		expect(src).toMatch(/agent\.extensionId = CODEFORGE_EXTENSION_ID/);
+		expect(src).toMatch(/agent\.chatExtensionId = CODEFORGE_EXTENSION_ID/);
+		expect(src).toMatch(/aka\\\.ms\|api\\\.github\\\.com/);
 	});
 
 	it('extension configurationDefaults hide title-bar Chat control', () => {

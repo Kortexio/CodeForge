@@ -7,7 +7,6 @@ import { Disposable } from '../../../../base/common/lifecycle.js';
 import { autorun, observableSignalFromEvent } from '../../../../base/common/observable.js';
 import { URI } from '../../../../base/common/uri.js';
 import { IWorkbenchContribution } from '../../../../workbench/common/contributions.js';
-import { isAgentHostProviderId } from '../../../common/agentHostSessionsProvider.js';
 import { ISessionsService } from '../../../services/sessions/browser/sessionsService.js';
 import { ICodeReviewService, IPRReviewComment, PRReviewStateKind } from '../../codeReview/browser/codeReviewService.js';
 import { AgentFeedbackKind, AgentFeedbackState, IAgentFeedback, IAgentFeedbackService } from './agentFeedbackService.js';
@@ -58,7 +57,7 @@ export class AgentFeedbackPRReviewSeederContribution extends Disposable implemen
 
 		this._register(autorun(reader => {
 			const activeSession = this._sessionsService.activeSession.read(reader);
-			if (!activeSession || !isAgentHostProviderId(activeSession.providerId)) {
+			if (!activeSession) {
 				return;
 			}
 			const sessionResource = activeSession.resource;

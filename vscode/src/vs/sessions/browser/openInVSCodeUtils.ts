@@ -3,9 +3,8 @@
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
 
-import { IRemoteAgentHostService, IRemoteAgentHostSSHConnection, RemoteAgentHostEntryType } from '../../platform/agentHost/common/remoteAgentHostService.js';
+import { IRemoteAgentHostService, IRemoteAgentHostSSHConnection } from '../../platform/agentHost/common/remoteAgentHostService.js';
 import { ISessionsProvidersService } from '../services/sessions/browser/sessionsProvidersService.js';
-import { isAgentHostProvider } from '../common/agentHostSessionsProvider.js';
 import { encodeHex, VSBuffer } from '../../base/common/buffer.js';
 import { URI } from '../../base/common/uri.js';
 import { AGENT_HOST_SCHEME, fromAgentHostUri } from '../../platform/agentHost/common/agentHostUri.js';
@@ -23,29 +22,12 @@ export function resolveRemoteAuthority(
 	sessionsProvidersService: ISessionsProvidersService,
 	remoteAgentHostService: IRemoteAgentHostService,
 ): string | undefined {
-	const provider = sessionsProvidersService.getProvider(providerId);
-	if (!provider || !isAgentHostProvider(provider) || !provider.remoteAddress) {
-		return undefined;
-	}
-
-	const entry = remoteAgentHostService.getEntryByAddress(provider.remoteAddress);
-	if (!entry) {
-		return undefined;
-	}
-
-	switch (entry.connection.type) {
-		case RemoteAgentHostEntryType.SSH:
-			if (entry.connection.sshConfigHost) {
-				return `ssh-remote+${entry.connection.sshConfigHost}`;
-			}
-			return `ssh-remote+${sshAuthorityString(entry.connection)}`;
-		case RemoteAgentHostEntryType.Tunnel:
-			return `tunnel+${entry.connection.label ?? `${entry.connection.tunnelId}.${entry.connection.clusterId}`}`;
-		case RemoteAgentHostEntryType.DevContainer:
-			return `dev-container+${encodeHex(VSBuffer.fromString(entry.connection.hostPath))}`;
-		default:
-			return undefined;
-	}
+	// Session providers no longer expose an agent-host remote address.
+	// Local and GitHub workspaces open in VS Code without a remote authority.
+	void providerId;
+	void sessionsProvidersService;
+	void remoteAgentHostService;
+	return undefined;
 }
 
 /** Resolves an Agent Host folder to the URI understood by its VS Code remote extension. */

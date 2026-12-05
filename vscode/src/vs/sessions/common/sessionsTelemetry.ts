@@ -9,17 +9,16 @@ import { RemoteAgentHostConnectionStatus } from '../../platform/agentHost/common
 import { isSSHHostKeyDeniedError } from '../../platform/agentHost/common/sshRemoteAgentHost.js';
 import { PROTOCOL_VERSION } from '../../platform/agentHost/common/state/protocol/version/registry.js';
 import { ITelemetryService } from '../../platform/telemetry/common/telemetry.js';
-import { LOCAL_AGENT_HOST_PROVIDER_ID, REMOTE_AGENT_HOST_PROVIDER_PREFIX } from './agentHostSessionsProvider.js';
 
 /** Bounded provider categories emitted by Agents window telemetry. */
 export type SessionsTelemetryProviderId = 'default-copilot' | 'local-agent-host' | 'remote-agent-host' | 'other';
 
 /** Removes connection-specific details from a sessions provider identifier. */
 export function getSessionsTelemetryProviderId(providerId: string): SessionsTelemetryProviderId {
-	if (providerId === 'default-copilot' || providerId === LOCAL_AGENT_HOST_PROVIDER_ID) {
+	if (providerId === 'default-copilot' || providerId === 'local-agent-host') {
 		return providerId;
 	}
-	if (providerId === 'remote-agent-host' || providerId.startsWith(REMOTE_AGENT_HOST_PROVIDER_PREFIX)) {
+	if (providerId === 'remote-agent-host' || providerId.startsWith('agenthost-')) {
 		return 'remote-agent-host';
 	}
 	return 'other';

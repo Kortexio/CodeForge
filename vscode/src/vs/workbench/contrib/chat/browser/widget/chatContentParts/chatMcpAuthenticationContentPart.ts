@@ -8,13 +8,10 @@ import { IRenderedMarkdown } from '../../../../../../base/browser/markdownRender
 import { Codicon } from '../../../../../../base/common/codicons.js';
 import { escapeMarkdownSyntaxTokens, MarkdownString } from '../../../../../../base/common/htmlContent.js';
 import { Disposable, IDisposable, MutableDisposable } from '../../../../../../base/common/lifecycle.js';
-import { autorun, observableValue } from '../../../../../../base/common/observable.js';
+import { autorun } from '../../../../../../base/common/observable.js';
 import { ThemeIcon } from '../../../../../../base/common/themables.js';
-import { URI } from '../../../../../../base/common/uri.js';
 import { localize } from '../../../../../../nls.js';
-import { McpServerStatus } from '../../../../../../platform/agentHost/common/state/protocol/state.js';
 import { IMarkdownRendererService } from '../../../../../../platform/markdown/browser/markdownRenderer.js';
-import { IAgentHostCustomizationService } from '../../agentSessions/agentHost/agentHostCustomizationService.js';
 import { IChatMcpAuthenticationRequired, IChatMcpAuthenticationRequiredServer } from '../../../common/chatService/chatService.js';
 import { ChatTreeItem } from '../../chat.js';
 import { IChatRendererContent } from '../../../common/model/chatViewModel.js';
@@ -36,44 +33,25 @@ export class ChatMcpAuthenticationContentPart extends Disposable implements ICha
 	 */
 	private _hasBeenVisible = false;
 
-	/**
-	 * The MCP server currently being authenticated, or `undefined` when idle.
-	 * While set, the part shows an "Authenticating …" progress message for that
-	 * server and stays visible regardless of the underlying auth-required state.
-	 */
-	private readonly _authenticating = observableValue<IChatMcpAuthenticationRequiredServer | undefined>(this, undefined);
-
 	constructor(
 		private readonly data: IChatMcpAuthenticationRequired,
 		@IMarkdownRendererService private readonly markdownRendererService: IMarkdownRendererService,
-		@IAgentHostCustomizationService private readonly agentHostCustomizationService: IAgentHostCustomizationService,
 	) {
 		super();
 		this.domNode = dom.$('.chat-mcp-servers-interaction');
 		// Re-render whenever the set of servers requiring auth changes — e.g. a
 		// server whose auth requirement surfaced after this part was first shown
-		// is pushed into the same observable by the session handler — or while a
-		// server is actively being authenticated.
+		// is pushed into the same observable by the session handler.
 		this._register(autorun(reader => {
 			const servers = this.data.servers.read(reader);
-			const authenticating = this._authenticating.read(reader);
-			this.render(servers, authenticating);
-			this.updateVisibility(servers, authenticating);
+			this.render(servers);
+			this.updateVisibility(servers);
 		}));
-		this._register(this.agentHostCustomizationService.onDidChangeCustomizations(() => this.updateVisibility(this.data.servers.get(), this._authenticating.get())));
 	}
 
-	private render(servers: readonly IChatMcpAuthenticationRequiredServer[], authenticating: IChatMcpAuthenticationRequiredServer | undefined): void {
+	private render(servers: readonly IChatMcpAuthenticationRequiredServer[]): void {
 		dom.clearNode(this.domNode);
 		this.rendered.clear();
-
-		if (authenticating) {
-			this._renderMessage(
-				ThemeIcon.modify(Codicon.loading, 'spin'),
-				localize('mcp.auth.authenticating', 'Authenticating {0}...', '`' + escapeMarkdownSyntaxTokens(authenticating.name) + '`'),
-			);
-			return;
-		}
 
 		if (!servers.length) {
 			return;
@@ -83,9 +61,9 @@ export class ChatMcpAuthenticationContentPart extends Disposable implements ICha
 			.map(server => '`' + escapeMarkdownSyntaxTokens(server.name) + '`')
 			.join(', ');
 		const content = servers.length === 1
-			? localize('mcp.auth.single', 'The MCP server {0} requires authentication. [Authenticate](#authenticate)?', links)
-			: localize('mcp.auth.multiple', 'The MCP servers {0} require authentication. [Authenticate](#authenticate)?', links);
-		this._renderMessage(Codicon.mcp, content, { href: '#authenticate', run: () => void this.authenticate() });
+			? localize('mcp.auth.single', 'The MCP server {0} requires authentication.', links)
+			: localize('mcp.auth.multiple', 'The MCP servers {0} require authentication.', links);
+		this._renderMessage(Codicon.mcp, content);
 	}
 
 	private _renderMessage(icon: ThemeIcon, content: string, action?: { href: string; run: () => void }): void {
@@ -123,33 +101,13 @@ export class ChatMcpAuthenticationContentPart extends Disposable implements ICha
 		}
 	}
 
-	private async authenticate(): Promise<void> {
-		const sessionResource = URI.revive(this.data.sessionResource);
-		try {
-			for (const server of this.data.servers.get()) {
-				this._authenticating.set(server, undefined);
-				await this.agentHostCustomizationService.authenticateMcpServer(sessionResource, server.id);
-			}
-		} finally {
-			this._authenticating.set(undefined, undefined);
-		}
-	}
-
-	private updateVisibility(dataServers: readonly IChatMcpAuthenticationRequiredServer[], authenticating: IChatMcpAuthenticationRequiredServer | undefined): void {
-		// Stay visible while actively authenticating so the progress message is shown.
-		if (authenticating) {
-			this.domNode.style.display = '';
-			this._hasBeenVisible = true;
-			return;
-		}
-		const sessionResource = URI.revive(this.data.sessionResource);
-		const servers = this.agentHostCustomizationService.getMcpServers(sessionResource);
-		const visible = dataServers.some(server => servers.some(current => current.id === server.id && current.status === McpServerStatus.AuthRequired));
+	private updateVisibility(dataServers: readonly IChatMcpAuthenticationRequiredServer[]): void {
+		const visible = dataServers.length > 0;
 		this.domNode.style.display = visible ? '' : 'none';
 		if (visible) {
 			this._hasBeenVisible = true;
 		} else if (this._hasBeenVisible) {
-			// Every server has been authenticated. Mark this part used so a
+			// No servers still require authentication. Mark this part used so a
 			// subsequent auth requirement surfaces as a fresh prompt rather than
 			// silently reusing this now-hidden one.
 			this.data.isUsed = true;

@@ -29,12 +29,8 @@ jobs:
       - name: Install Inno Setup
         run: winget install -e --id JRSoftware.InnoSetup --accept-package-agreements --accept-source-agreements
 
-      - name: Setup Code-OSS
+      - name: Install versioned Code-OSS dependencies
         run: npm run vscode:setup
-        env:
-          # Override via repo variable VSCODE_REF. Default in setup-vscode.mjs is the
-          # last npm-era SHA — upstream main is pnpm-only and breaks this workflow.
-          VSCODE_REF: ${{ vars.VSCODE_REF }}
 
       - name: Build extensions
         run: npm run build:extensions

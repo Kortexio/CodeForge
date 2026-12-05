@@ -74,7 +74,6 @@ import { focusChatModelFeedbackSurveyAction } from '../actions/chatModelFeedback
 import { ChatTreeItem, IChatCodeBlockInfo, IChatFileTreeInfo, IChatListItemRendererOptions, IChatWidgetService } from '../chat.js';
 import { getCompactCodicon } from '../chatIcons.js';
 import { ChatModelFeedbackSurveyWidget } from '../feedbackSurvey/chatModelFeedbackSurveyWidget.js';
-import { AgentHostSnapshotController } from '../agentSessions/agentHost/agentHostSnapshotController.js';
 import { RestoreCheckpointActionId, StartOverActionId } from '../chatEditing/chatEditingActions.js';
 import { ChatForkActionViewItem } from './chatForkActionViewItem.js';
 import { ChatRestoreCheckpointActionViewItem } from './chatRestoreCheckpointActionViewItem.js';
@@ -1268,25 +1267,8 @@ export class ChatListItemRenderer extends Disposable implements ITreeRenderer<Ch
 	 * Determines whether an action at the given chat item would discard file
 	 * edits that the user should confirm in-place.
 	 */
-	private discardEditsActionNeedsConfirmation(context: unknown): boolean {
-		if (!isRequestVM(context) && !isResponseVM(context)) {
-			return false;
-		}
-
-		const requestId = isRequestVM(context) ? context.id : context.requestId;
-		const model = this.chatService.getSession(context.sessionResource);
-		const session = model?.editingSession;
-		if (!model || !(session instanceof AgentHostSnapshotController)) {
-			return false;
-		}
-
-		const requests = model.getRequests();
-		const index = requests.findIndex(request => request.id === requestId);
-		if (index === -1) {
-			return false;
-		}
-
-		return requests.slice(index).some(request => session.hasEditsInRequest(request.id));
+	private discardEditsActionNeedsConfirmation(_context: unknown): boolean {
+		return false;
 	}
 
 	renderElement(node: ITreeNode<ChatTreeItem, FuzzyScore>, index: number, templateData: IChatListItemTemplate, details?: IListElementRenderDetails): void {

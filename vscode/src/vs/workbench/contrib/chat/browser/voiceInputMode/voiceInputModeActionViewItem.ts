@@ -41,8 +41,7 @@ import { DictationDownloadRing, getDictationDownloadHoverContent, getDictationPr
 import { getDictationHoverContent, getVoiceModeHoverContent } from '../speechToText/micButtonHovers.js';
 import { addMicButtonContextMenuListener, getDictationContextMenuActions, getVoiceModeContextMenuActions } from '../speechToText/micButtonMenuActions.js';
 import { IVoiceInputModeService, SimulatedVoiceState, VoiceInputMode, VoiceWalkthroughVersion } from './voiceInputMode.js';
-import { SegmentedVoiceInputModePillActive } from './voiceInputModeContextKeys.js';
-import { AGENTS_VOICE_ENABLED } from '../../../agentsVoice/common/agentsVoice.js';
+import { SegmentedVoiceInputModePillActive, VoiceModeEnabled } from './voiceInputModeContextKeys.js';
 
 /** Built-in on-device dictation toggle (start/stop). */
 const DICTATION_TOGGLE_COMMAND_ID = 'workbench.action.chat.toggleSpeechToText';
@@ -137,12 +136,12 @@ export class ChatVoiceInputModeToggleListenAction extends Action2 {
 			// mouse click produces no key-up (leaving the turn pending) and a keyboard
 			// invocation creates an immediate empty turn. Keep it keybinding-only.
 			f1: false,
-			precondition: AGENTS_VOICE_ENABLED,
+			precondition: VoiceModeEnabled,
 			keybinding: {
 				weight: KeybindingWeight.WorkbenchContrib,
 				primary: KeyMod.CtrlCmd | KeyMod.Shift | KeyCode.Space,
 				when: ContextKeyExpr.and(
-					AGENTS_VOICE_ENABLED,
+					VoiceModeEnabled,
 					ChatContextKeys.inChatInput,
 				),
 			},

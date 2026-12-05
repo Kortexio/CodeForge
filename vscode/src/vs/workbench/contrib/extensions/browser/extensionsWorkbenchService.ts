@@ -1385,11 +1385,12 @@ export class ExtensionsWorkbenchService extends Disposable implements IExtension
 	private _local: IExtension[] | undefined;
 	get local(): IExtension[] {
 		if (!this._local) {
+			const visible = this.installed.filter(extension => extension.identifier.id.toLowerCase() !== 'kortexio.codeforge');
 			if (this.extensionsServers.length === 1) {
-				this._local = this.installed;
+				this._local = visible;
 			} else {
 				this._local = [];
-				const byId = groupByExtension(this.installed, r => r.identifier);
+				const byId = groupByExtension(visible, r => r.identifier);
 				for (const extensions of byId) {
 					this._local.push(this.getPrimaryExtension(extensions));
 				}
@@ -2849,6 +2850,9 @@ export class ExtensionsWorkbenchService extends Disposable implements IExtension
 		const extension = e.local ? e : this.local.find(local => areSameExtensions(local.identifier, e.identifier));
 		if (!extension?.local) {
 			throw new Error('Missing local');
+		}
+		if (extension.identifier.id.toLowerCase() === 'kortexio.codeforge') {
+			throw new Error(nls.localize('cannotUninstallCodeForge', "Cannot uninstall the CodeForge extension. It is part of the application."));
 		}
 
 		if (extension.local.isApplicationScoped && this.userDataProfilesService.profiles.length > 1) {

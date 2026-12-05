@@ -10,7 +10,6 @@ import { HighlightedLabel } from '../../../../../base/browser/ui/highlightedlabe
 import { InputBox } from '../../../../../base/browser/ui/inputbox/inputBox.js';
 import { IListContextMenuEvent, IListRenderer, IListVirtualDelegate } from '../../../../../base/browser/ui/list/list.js';
 import { DomScrollableElement } from '../../../../../base/browser/ui/scrollbar/scrollableElement.js';
-import { Checkbox, TriStateCheckbox } from '../../../../../base/browser/ui/toggle/toggle.js';
 import { StandardMouseEvent } from '../../../../../base/browser/mouseEvent.js';
 import { IAnchor } from '../../../../../base/browser/ui/contextview/contextview.js';
 import { Action } from '../../../../../base/common/actions.js';
@@ -33,13 +32,12 @@ import { IInstantiationService } from '../../../../../platform/instantiation/com
 import { WorkbenchList } from '../../../../../platform/list/browser/listService.js';
 import { layoutVirtualizedSectionList, layoutVirtualizedSections, setupCollapsibleSection } from './customizationCardList.js';
 import { IOpenerService } from '../../../../../platform/opener/common/opener.js';
-import { defaultButtonStyles, defaultCheckboxStyles, defaultInputBoxStyles } from '../../../../../platform/theme/browser/defaultStyles.js';
+import { defaultButtonStyles, defaultInputBoxStyles } from '../../../../../platform/theme/browser/defaultStyles.js';
 import { IExtensionManifestPropertiesService } from '../../../../services/extensions/common/extensionManifestPropertiesService.js';
 import { IWorkbenchEnvironmentService } from '../../../../services/environment/common/environmentService.js';
 import { ExtensionState, IExtension, IExtensionsWorkbenchService } from '../../../extensions/common/extensions.js';
 import { GalleryItemInstallState, GalleryItemRenderer, IGalleryItemProvider } from './galleryItemRenderer.js';
 import { ILanguageModelToolsService, IToolData, IToolSet, ToolDataSource } from '../../common/tools/languageModelToolsService.js';
-import { countEnabledCustomizationTools, getToolSetTriState, IAgentHostToolSetEnablementService, isToolEnabledInSet, IToolEnablementState } from '../agentSessions/agentHost/agentHostToolSetEnablementService.js';
 import './media/aiCustomizationManagement.css';
 
 const $ = DOM.$;
@@ -121,7 +119,6 @@ class ToolsRowDelegate implements IListVirtualDelegate<IToolsRowEntry> {
 
 interface IToolsSetRowTemplateData {
 	readonly container: HTMLElement;
-	readonly checkbox: TriStateCheckbox;
 	readonly label: HighlightedLabel;
 	readonly subtext: HTMLElement;
 	readonly count: HTMLElement;
@@ -133,15 +130,13 @@ interface IToolsSetRowTemplateData {
 	currentIndex: number;
 }
 
-/** Renders a tool-set header row: checkbox/tri-state, name + detail, enabled count, more actions, chevron. */
+/** Renders a tool-set header row: name + detail, tool count, more actions, chevron. */
 class ToolsSetRowRenderer implements IListRenderer<IToolsSetRowEntry, IToolsSetRowTemplateData> {
 	readonly templateId = TOOLS_SET_ROW_TEMPLATE_ID;
 	private readonly _templates = new Set<IToolsSetRowTemplateData>();
 	private _focusedIndex = -1;
 
 	constructor(
-		private readonly _sessionType: string,
-		private readonly _enablementService: IAgentHostToolSetEnablementService,
 		private readonly _isExpanded: (vm: IToolSetViewModel, reader: IReader) => boolean,
 		private readonly _toggleExpand: (setId: string) => void,
 		private readonly _resolveExtension: (ts: IToolSet) => IExtension | undefined,
@@ -151,11 +146,6 @@ class ToolsSetRowRenderer implements IListRenderer<IToolsSetRowEntry, IToolsSetR
 	renderTemplate(container: HTMLElement): IToolsSetRowTemplateData {
 		container.classList.add('tools-list-setrow');
 		const templateDisposables = new DisposableStore();
-
-		const checkbox = templateDisposables.add(new TriStateCheckbox('', false, defaultCheckboxStyles));
-		checkbox.domNode.tabIndex = -1;
-		container.appendChild(checkbox.domNode);
-		templateDisposables.add(DOM.addDisposableGenericMouseDownListener(checkbox.domNode, event => DOM.EventHelper.stop(event, true)));
 
 		const main = DOM.append(container, $('.tools-list-row-main'));
 		const text = DOM.append(main, $('.tools-list-row-text'));
@@ -176,7 +166,7 @@ class ToolsSetRowRenderer implements IListRenderer<IToolsSetRowEntry, IToolsSetR
 		const chevron = DOM.append(container, $('a.tools-list-chevron.codicon')) as HTMLAnchorElement;
 		chevron.setAttribute('aria-hidden', 'true');
 
-		const template = { container, checkbox, label, subtext, count, alwaysAvailable, moreButton, chevron, templateDisposables, elementDisposables: templateDisposables.add(new DisposableStore()), currentIndex: -1 };
+		const template = { container, label, subtext, count, alwaysAvailable, moreButton, chevron, templateDisposables, elementDisposables: templateDisposables.add(new DisposableStore()), currentIndex: -1 };
 		this._templates.add(template);
 		return template;
 	}
@@ -193,29 +183,9 @@ class ToolsSetRowRenderer implements IListRenderer<IToolsSetRowEntry, IToolsSetR
 		data.subtext.style.display = vm.detail ? '' : 'none';
 		data.subtext.textContent = vm.detail ?? '';
 		data.alwaysAvailable.style.display = vm.readOnly ? '' : 'none';
-		data.checkbox.domNode.style.display = vm.readOnly ? 'none' : '';
-
-		if (!vm.readOnly) {
-			data.checkbox.setTitle(localize('toolsSetCheckbox', "Enable {0}", setName));
-			data.elementDisposables.add(data.checkbox.onChange(() => {
-				this._enablementService.setToolSetEnabled(this._sessionType, ts.id, vm.allToolIds, data.checkbox.checked === true);
-			}));
-		}
-
-		// Tri-state, enabled count and aria-checked all follow the same enablement observable.
-		data.elementDisposables.add(autorun(reader => {
-			const state = this._enablementService.observe(this._sessionType).read(reader);
-			const triState = getToolSetTriState(state, ts.id, vm.allToolIds);
-			if (!vm.readOnly) {
-				data.checkbox.checked = triState;
-				data.container.setAttribute('aria-checked', triState === 'mixed' ? 'mixed' : String(triState));
-			} else {
-				data.container.removeAttribute('aria-checked');
-			}
-			const enabledCount = vm.allToolIds.reduce((n, id) => n + (isToolEnabledInSet(state, ts.id, id) ? 1 : 0), 0);
-			data.count.textContent = `${enabledCount}/${vm.allToolIds.length}`;
-			data.count.setAttribute('aria-label', localize('toolsRowEnabledOfTotal', "{0} of {1} tools enabled", enabledCount, vm.allToolIds.length));
-		}));
+		data.container.removeAttribute('aria-checked');
+		data.count.textContent = `${vm.allToolIds.length}`;
+		data.count.setAttribute('aria-label', localize('toolsRowToolCount', "{0} tools", vm.allToolIds.length));
 
 		data.elementDisposables.add(autorun(reader => {
 			const expanded = this._isExpanded(vm, reader);
@@ -239,7 +209,7 @@ class ToolsSetRowRenderer implements IListRenderer<IToolsSetRowEntry, IToolsSetR
 
 		// Clicking the row body (not the checkbox/more-actions button) toggles expand/collapse.
 		data.elementDisposables.add(DOM.addDisposableListener(data.container, 'click', e => {
-			if (data.checkbox.domNode.contains(e.target as Node) || data.moreButton.contains(e.target as Node)) {
+			if (data.moreButton.contains(e.target as Node)) {
 				return;
 			}
 			this._toggleExpand(ts.id);
@@ -261,7 +231,6 @@ class ToolsSetRowRenderer implements IListRenderer<IToolsSetRowEntry, IToolsSetR
 
 interface IToolsToolRowTemplateData {
 	readonly container: HTMLElement;
-	readonly checkbox: Checkbox;
 	readonly label: HighlightedLabel;
 	readonly subtext: HTMLElement;
 	readonly alwaysAvailable: HTMLElement;
@@ -273,19 +242,9 @@ interface IToolsToolRowTemplateData {
 class ToolsToolRowRenderer implements IListRenderer<IToolsToolRowEntry, IToolsToolRowTemplateData> {
 	readonly templateId = TOOLS_TOOL_ROW_TEMPLATE_ID;
 
-	constructor(
-		private readonly _sessionType: string,
-		private readonly _enablementService: IAgentHostToolSetEnablementService,
-	) { }
-
 	renderTemplate(container: HTMLElement): IToolsToolRowTemplateData {
 		container.classList.add('tools-list-toolrow');
 		const templateDisposables = new DisposableStore();
-
-		const checkbox = templateDisposables.add(new Checkbox('', false, defaultCheckboxStyles));
-		checkbox.domNode.tabIndex = -1;
-		container.appendChild(checkbox.domNode);
-		templateDisposables.add(DOM.addDisposableGenericMouseDownListener(checkbox.domNode, event => DOM.EventHelper.stop(event, true)));
 
 		const text = DOM.append(container, $('.tools-list-row-text'));
 		const labelEl = DOM.append(text, $('span.tools-list-row-label'));
@@ -295,7 +254,7 @@ class ToolsToolRowRenderer implements IListRenderer<IToolsToolRowEntry, IToolsTo
 		const alwaysAvailable = DOM.append(container, $('span.tools-list-always-available'));
 		alwaysAvailable.textContent = localize('toolsAlwaysAvailable', "Always Available");
 
-		return { container, checkbox, label, subtext, alwaysAvailable, templateDisposables, elementDisposables: templateDisposables.add(new DisposableStore()) };
+		return { container, label, subtext, alwaysAvailable, templateDisposables, elementDisposables: templateDisposables.add(new DisposableStore()) };
 	}
 
 	renderElement(entry: IToolsToolRowEntry, _index: number, data: IToolsToolRowTemplateData): void {
@@ -311,27 +270,7 @@ class ToolsToolRowRenderer implements IListRenderer<IToolsToolRowEntry, IToolsTo
 		data.subtext.style.display = description ? '' : 'none';
 		data.subtext.textContent = description ?? '';
 		data.alwaysAvailable.style.display = setVm.readOnly ? '' : 'none';
-		data.checkbox.domNode.style.display = setVm.readOnly ? 'none' : '';
-
-		if (!setVm.readOnly) {
-			data.checkbox.setTitle(localize('toolsToolCheckbox', "Enable {0}", toolName));
-			data.elementDisposables.add(data.checkbox.onChange(() => {
-				this._enablementService.setToolEnabled(this._sessionType, setVm.toolSet.id, tool.id, data.checkbox.checked);
-			}));
-			data.elementDisposables.add(autorun(reader => {
-				const enabled = isToolEnabledInSet(this._enablementService.observe(this._sessionType).read(reader), setVm.toolSet.id, tool.id);
-				data.checkbox.checked = enabled;
-				data.container.setAttribute('aria-checked', String(enabled));
-			}));
-			data.elementDisposables.add(DOM.addDisposableListener(data.container, 'click', e => {
-				if (data.checkbox.domNode.contains(e.target as Node)) {
-					return;
-				}
-				this._enablementService.setToolEnabled(this._sessionType, setVm.toolSet.id, tool.id, !data.checkbox.checked);
-			}));
-		} else {
-			data.container.removeAttribute('aria-checked');
-		}
+		data.container.removeAttribute('aria-checked');
 	}
 
 	disposeTemplate(data: IToolsToolRowTemplateData): void {
@@ -395,9 +334,7 @@ class ToolsGalleryItemProvider implements IGalleryItemProvider<IExtension> {
 }
 
 /**
- * Chat Customizations → Tools: a searchable, collapsible tree of tool sets and their member
- * tools. Enablement is read/written via {@link IAgentHostToolSetEnablementService}, scoped to
- * `sessionType` (the agent host is the only target for Tools customizations).
+ * Chat Customizations → Tools: a searchable, collapsible tree of tool sets and their member tools.
  */
 export class ToolsListWidget extends Disposable {
 
@@ -440,9 +377,7 @@ export class ToolsListWidget extends Disposable {
 	private readonly _staticReadOnlySets: readonly IToolSet[];
 
 	constructor(
-		private readonly _sessionType: string,
 		@ILanguageModelToolsService private readonly _toolsService: ILanguageModelToolsService,
-		@IAgentHostToolSetEnablementService private readonly _enablementService: IAgentHostToolSetEnablementService,
 		@IContextViewService private readonly _contextViewService: IContextViewService,
 		@IContextMenuService private readonly _contextMenuService: IContextMenuService,
 		@IDialogService private readonly _dialogService: IDialogService,
@@ -487,8 +422,13 @@ export class ToolsListWidget extends Disposable {
 		}));
 
 		this._register(autorun(reader => {
-			// Badge counts enabled individual tools across all visible sets, ignoring the search filter.
-			const count = countEnabledCustomizationTools(this._toolsService.toolSets.read(reader), this._readState(reader), reader);
+			// Badge counts individual tools in registered sets, ignoring the search filter.
+			let count = 0;
+			for (const toolSet of this._toolsService.toolSets.read(reader)) {
+				if (!toolSet.deprecated) {
+					count += Array.from(toolSet.getTools(reader)).length;
+				}
+			}
 			if (count !== this._lastCount) {
 				this._lastCount = count;
 				this._onDidChangeItemCount.fire(count);
@@ -501,7 +441,7 @@ export class ToolsListWidget extends Disposable {
 		DOM.append(DOM.append(this._header, $('.section-title-row')), $('h2.section-title')).textContent = localize('toolsListTitle', "Tools");
 
 		const description = DOM.append(this._header, $('p.section-title-description'));
-		DOM.append(description, $('span.section-title-description-text')).textContent = localize('toolsListSubtitle', "Enable or disable the tools available to chat. Disabled tools are not advertised to the agent. Tools other than Copilot's built-in tools run on the client and require it to be connected.");
+		DOM.append(description, $('span.section-title-description-text')).textContent = localize('toolsListSubtitle', "Tools available to chat. Tools other than Copilot's built-in tools run on the client and require it to be connected.");
 		// Whitespace node so the gap collapses when the link wraps.
 		description.appendChild(document.createTextNode(' '));
 
@@ -573,10 +513,6 @@ export class ToolsListWidget extends Disposable {
 		}));
 
 		this._register(this._galleryList.onContextMenu(e => this._onGalleryContextMenu(e)));
-	}
-
-	private _readState(reader: IReader): IToolEnablementState {
-		return this._enablementService.observe(this._sessionType).read(reader);
 	}
 
 	private _createStaticReadOnlySets(): readonly IToolSet[] {
@@ -920,8 +856,6 @@ export class ToolsListWidget extends Disposable {
 		const listContainer = DOM.append(sectionEl, $('.tools-inventory-list'));
 
 		const setRenderer = new ToolsSetRowRenderer(
-			this._sessionType,
-			this._enablementService,
 			(vm, reader) => vm.forceExpanded || this._expanded.read(reader).has(vm.toolSet.id),
 			setId => this._toggleCollapsed(setId),
 			ts => this._resolveExtensionForToolSet(ts),
@@ -934,7 +868,7 @@ export class ToolsListWidget extends Disposable {
 			new ToolsRowDelegate(),
 			[
 				setRenderer,
-				new ToolsToolRowRenderer(this._sessionType, this._enablementService),
+				new ToolsToolRowRenderer(),
 			],
 			{
 				multipleSelectionSupport: false,
@@ -1135,28 +1069,10 @@ export class ToolsListWidget extends Disposable {
 		}
 	}
 
-	/**
-	 * Space always toggles enablement (no-op for read-only rows). Enter toggles enablement too, except
-	 * on a read-only *set* row, where it expands/collapses instead (a read-only tool row does nothing).
-	 * This mirrors the original mouse-vs-keyboard asymmetry, where clicking the row body (not its
-	 * checkbox) toggles expand/collapse but Space/Enter on a focused row toggle its checkbox.
-	 */
-	private _onActivateKey(entry: IToolsRowEntry, viaEnter: boolean): void {
-		const readOnly = entry.kind === 'set' ? entry.vm.readOnly : entry.setVm.readOnly;
-		if (readOnly) {
-			if (viaEnter && entry.kind === 'set') {
-				this._toggleCollapsed(entry.vm.toolSet.id);
-			}
-			return;
-		}
+	/** Space and Enter expand or collapse a set row. Tool rows have no activation. */
+	private _onActivateKey(entry: IToolsRowEntry, _viaEnter: boolean): void {
 		if (entry.kind === 'set') {
-			const vm = entry.vm;
-			const current = getToolSetTriState(this._currentState(), vm.toolSet.id, vm.allToolIds);
-			this._enablementService.setToolSetEnabled(this._sessionType, vm.toolSet.id, vm.allToolIds, current !== true);
-		} else {
-			const { setVm, toolVm } = entry;
-			const current = isToolEnabledInSet(this._currentState(), setVm.toolSet.id, toolVm.tool.id);
-			this._enablementService.setToolEnabled(this._sessionType, setVm.toolSet.id, toolVm.tool.id, !current);
+			this._toggleCollapsed(entry.vm.toolSet.id);
 		}
 	}
 
@@ -1276,10 +1192,6 @@ export class ToolsListWidget extends Disposable {
 			next.delete(toolSetId);
 		}
 		this._expanded.set(next, undefined);
-	}
-
-	private _currentState(): IToolEnablementState {
-		return this._enablementService.getState(this._sessionType);
 	}
 
 	/** Resolve the installed, non-builtin extension backing an extension-provided tool set. */

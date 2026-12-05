@@ -4,19 +4,14 @@
  *--------------------------------------------------------------------------------------------*/
 
 import { Codicon } from '../../base/common/codicons.js';
-import { structuralEquals } from '../../base/common/equals.js';
-import { Event } from '../../base/common/event.js';
-import { constObservable, derivedOpts, IObservable, observableFromEvent } from '../../base/common/observable.js';
+import { constObservable, IObservable } from '../../base/common/observable.js';
 import { themeColorFromId, ThemeIcon } from '../../base/common/themables.js';
-import { AgentMergeConfiguration, AgentMergeSettingId, defaultAgentMergeConfiguration, isAgentMergeMergePullRequest, resolveAgentMergeConfiguration } from '../../platform/agentHost/common/agentMerge.js';
+import { AgentMergeConfiguration, AgentMergeSettingId, defaultAgentMergeConfiguration, isAgentMergeMergePullRequest } from '../../platform/agentHost/common/agentMerge.js';
 import { IConfigurationService } from '../../platform/configuration/common/configuration.js';
-import { IAgentMergeClientState, isAgentHostProvider } from '../common/agentHostSessionsProvider.js';
 import { ISessionsProvidersService } from '../services/sessions/browser/sessionsProvidersService.js';
 import { ISession } from '../services/sessions/common/session.js';
 
 const noAgentMergeConfiguration = constObservable<ISessionAgentMergeConfiguration | undefined>(undefined);
-const agentMergeSessionStateBySession = new WeakMap<ISession, IObservable<IAgentMergeClientState | undefined>>();
-const agentMergeConfigurationBySession = new WeakMap<ISession, IObservable<ISessionAgentMergeConfiguration | undefined>>();
 const openPullRequestIcon = { ...Codicon.gitPullRequest, color: themeColorFromId('charts.green') };
 
 /** Effective Agent Merge state used by client presentation. */
@@ -25,47 +20,14 @@ export interface ISessionAgentMergeConfiguration {
 	readonly actions: AgentMergeConfiguration;
 }
 
-/** Returns the Agent Merge state observable for a session. */
-export function getSessionAgentMergeStateObservable(session: ISession, sessionsProvidersService: ISessionsProvidersService): IObservable<IAgentMergeClientState | undefined> {
-	const cached = agentMergeSessionStateBySession.get(session);
-	if (cached) {
-		return cached;
-	}
-	const provider = sessionsProvidersService.getProvider(session.providerId);
-	if (!provider || !isAgentHostProvider(provider)) {
-		return constObservable(undefined);
-	}
-	const observable = provider.getAgentMergeClientStateObservable(session.sessionId);
-	agentMergeSessionStateBySession.set(session, observable);
-	return observable;
+/** Returns the Agent Merge state observable for a session. Agent host providers no longer publish per-session merge state. */
+export function getSessionAgentMergeStateObservable(_session: ISession, _sessionsProvidersService: ISessionsProvidersService): IObservable<undefined> {
+	return constObservable(undefined);
 }
 
-/** Returns effective Agent Merge actions for a session. */
-export function getSessionAgentMergeConfigurationObservable(session: ISession, sessionsProvidersService: ISessionsProvidersService, configurationService: IConfigurationService): IObservable<ISessionAgentMergeConfiguration | undefined> {
-	const cached = agentMergeConfigurationBySession.get(session);
-	if (cached) {
-		return cached;
-	}
-	const provider = sessionsProvidersService.getProvider(session.providerId);
-	if (!provider || !isAgentHostProvider(provider)) {
-		return noAgentMergeConfiguration;
-	}
-	const state = getSessionAgentMergeStateObservable(session, sessionsProvidersService);
-	const globalConfiguration = observableFromEvent(
-		Event.filter(configurationService.onDidChangeConfiguration, event => Object.values(AgentMergeSettingId).some(settingId => event.affectsConfiguration(settingId))),
-		() => getGlobalAgentMergeConfiguration(configurationService));
-	const observable = derivedOpts<ISessionAgentMergeConfiguration>({
-		owner: session,
-		equalsFn: structuralEquals,
-	}, reader => {
-		const sessionState = state.read(reader);
-		return {
-			enabled: sessionState?.enabled === true,
-			actions: resolveAgentMergeConfiguration(globalConfiguration.read(reader), sessionState?.overrides),
-		};
-	});
-	agentMergeConfigurationBySession.set(session, observable);
-	return observable;
+/** Returns effective Agent Merge actions for a session. Without an agent host provider there is no session merge configuration. */
+export function getSessionAgentMergeConfigurationObservable(_session: ISession, _sessionsProvidersService: ISessionsProvidersService, _configurationService: IConfigurationService): IObservable<ISessionAgentMergeConfiguration | undefined> {
+	return noAgentMergeConfiguration;
 }
 
 /** Hides pull-request blockers that an enabled Agent Merge session owns. */

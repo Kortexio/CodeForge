@@ -447,7 +447,7 @@ if (fs.existsSync(gulpVscodeWinPath)) {
 		changed = true;
 		console.log('Patched gulpfile.vscode.ts to skip Copilot ripgrep shim when SDK is missing');
 	} else {
-		console.warn('Could not find Copilot ripgrep shim call in gulpfile.vscode.ts');
+		console.log('Copilot ripgrep shim call already removed from gulpfile.vscode.ts');
 	}
 
 	const ensureCall = 'ensureCopilotPlatformPackage(platform, arch);';
@@ -461,7 +461,7 @@ if (fs.existsSync(gulpVscodeWinPath)) {
 		changed = true;
 		console.log('Patched gulpfile.vscode.ts to skip ensureCopilotPlatformPackage');
 	} else {
-		console.warn('Could not find ensureCopilotPlatformPackage call in gulpfile.vscode.ts');
+		console.log('ensureCopilotPlatformPackage call already removed from gulpfile.vscode.ts');
 	}
 
 	const copilotVersionsBlock =
@@ -486,7 +486,7 @@ if (fs.existsSync(gulpVscodeWinPath)) {
 		changed = true;
 		console.log('Patched gulpfile.vscode.ts to make copilotVersions optional');
 	} else {
-		console.warn('Could not find copilotVersions stamp in gulpfile.vscode.ts');
+		console.log('copilotVersions stamp already removed from gulpfile.vscode.ts');
 	}
 
 	if (changed) {
@@ -510,7 +510,7 @@ if (fs.existsSync(gulpRehPath)) {
 		fs.writeFileSync(gulpRehPath, rehSrc, 'utf8');
 		console.log('Patched gulpfile.reh.ts to skip ensureCopilotPlatformPackage');
 	} else {
-		console.warn('Could not find ensureCopilotPlatformPackage call in gulpfile.reh.ts');
+		console.log('ensureCopilotPlatformPackage call already removed from gulpfile.reh.ts');
 	}
 }
 
@@ -1132,8 +1132,13 @@ for (const setupPath of chatSetupCandidates) {
 	if (changed) {
 		fs.writeFileSync(setupPath, setupSrc, 'utf8');
 		console.log(`Patched ${path.relative(root, setupPath)}: Copilot setup hidden from F1`);
-	} else {
+	} else if (
+		setupSrc.includes('Use AI Features with Copilot for free') ||
+		setupSrc.includes('Learn How to Hide AI Features')
+	) {
 		console.warn(`Found Copilot setup strings in ${path.relative(root, setupPath)} but could not patch f1`);
+	} else {
+		console.log(`Copilot setup command palette entries already removed (${path.basename(setupPath)})`);
 	}
 	break;
 }

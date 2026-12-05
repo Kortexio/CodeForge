@@ -22,7 +22,6 @@ import { InstantiationType, registerSingleton } from '../../../../../platform/in
 import { CommandsRegistry, ICommandService } from '../../../../../platform/commands/common/commands.js';
 import { ILogService } from '../../../../../platform/log/common/log.js';
 import { IAuthenticationService } from '../../../../services/authentication/common/authentication.js';
-import { IVoiceTranscriptEntryMetadata, IVoiceTranscriptStore, IVoiceTranscriptTurn, VoiceTranscriptKind } from '../../../agentsVoice/common/voiceTranscriptStore.js';
 import { IVoiceAudioResponse, IVoiceBargeIn, IVoiceCheckpointNarrationMetadata, IVoiceClientService, IVoiceFatalDisconnect, IVoicePriorTimelineEntry, IVoiceSessionContext, IVoiceFeedbackPayload, IVoiceFeedbackTranscriptTurn, IVoiceTranscription, IVoiceTurnAutoEnded, IVoiceNarrationAck, IVoiceNarrationSignal, isVoiceCheckpointId, VoiceCheckpointId, VoiceConfirmationType, VoiceNarrationKind, IVoiceSessionPending, IVoicePendingQuestion, derivePendingId, getVoiceToolApprovalCommand, isPendingIdResolved, restoreResolvedPendingId, VOICE_AGENT_PROGRESS_SETTING } from '../../common/voiceClient/voiceClientService.js';
 import { voiceCloseCodeInfo, VoiceCloseCode } from '../../common/voiceClient/voiceCloseCodes.js';
 import { getVoiceConfirmationType, isPendingVoiceQuestionnaireInvocation, isVoiceQuestionnaireInvocation } from '../../common/voiceClient/voiceConfirmation.js';
@@ -32,7 +31,6 @@ import { IVoiceModelSelectionResult, IVoiceToolDispatchService, VoiceToolDispatc
 import { IVoicePlaybackService } from '../../common/voicePlaybackService.js';
 import { IAgentSessionsService } from '../agentSessions/agentSessionsService.js';
 import { AgentSessionStatus } from '../agentSessions/agentSessionsModel.js';
-import { toAgentHostBackendSessionUri } from '../agentSessions/agentHost/agentHostSessionUri.js';
 import { ChatSendResult, IChatConfirmation, IChatElicitationRequest, IChatPlanReview, IChatQuestionCarousel, IChatService, IChatToolInvocation, ToolConfirmKind, IChatModelReference } from '../../common/chatService/chatService.js';
 import { getDisplayedQuestionText, getOptionsWithDefaultsFirst } from '../../common/chatService/chatQuestionCarouselHelpers.js';
 import { formatQuestionPrompt } from '../../common/voiceClient/voicePendingNarration.js';
@@ -804,29 +802,10 @@ export class VoiceSessionController extends Disposable implements IVoiceSessionC
 	private _telemetryTtsInterrupted = false;
 	private _entitlementCheckScheduled = false;
 
-	// --- Transcript persistence (local-only) ---
-	/** Cached GitHub login resolved on connect; used as transcript partition key. */
+	/** Cached GitHub login resolved on connect. */
 	private _userLogin: string | undefined;
-	/** Locally-persisted turn id of the last assistant turn we appended.
-	 * Used as the ancestor of the next user turn we persist. */
-	private _lastPersistedTurnId: string | undefined;
-	/** Last-N cross-session timeline entries — voice turns, voice tool
-	 * calls, coding-session events, plus a synthesized first-2-sentences
-	 * summary of the latest Copilot reply per active session. Sent to the
-	 * BE on the next start_session and then cleared — single-shot recall. */
+	/** Prior timeline forwarded once on start_session. Transcript persistence was removed, so this stays empty. */
 	private _pendingPriorTimeline: IVoicePriorTimelineEntry[] = [];
-	/**
-	 * How many of the most recent persisted timeline entries we forward
-	 * to the BE (across all kinds). Coding-agent reply synthesis happens
-	 * on top of this — we add one entry per active coding session.
-	 */
-	private static readonly PRIOR_TIMELINE_ENTRY_LIMIT = 30;
-	/**
-	 * Max sentences of Copilot's last reply we include per active coding
-	 * session when synthesizing ``coding_agent_reply`` entries. Bounded
-	 * because the full reply can be arbitrarily long.
-	 */
-	private static readonly CODING_AGENT_REPLY_SENTENCE_LIMIT = 2;
 
 	constructor(
 		@IVoiceClientService private readonly voiceClientService: IVoiceClientService,
@@ -838,7 +817,6 @@ export class VoiceSessionController extends Disposable implements IVoiceSessionC
 		@IChatService private readonly chatService: IChatService,
 		@ICommandService private readonly commandService: ICommandService,
 		@IAuthenticationService private readonly authenticationService: IAuthenticationService,
-		@IVoiceTranscriptStore private readonly voiceTranscriptStore: IVoiceTranscriptStore,
 		@ILogService private readonly logService: ILogService,
 		@IWorkbenchEnvironmentService private readonly environmentService: IWorkbenchEnvironmentService,
 		@ITelemetryService private readonly telemetryService: ITelemetryService,
@@ -1093,15 +1071,13 @@ export class VoiceSessionController extends Disposable implements IVoiceSessionC
 		this._telemetryConnectStartMs = Date.now();
 
 		// Arm the watchdog before any awaited work below (resolving the GitHub
-		// session, loading transcripts) so a step that hangs can't leave the
-		// toolbar spinner stuck indefinitely — a real report when a chat request
-		// is in progress. Cleared on a successful handshake or an explicit
-		// disconnect.
+		// session) so a step that hangs can't leave the toolbar spinner stuck
+		// indefinitely — a real report when a chat request is in progress.
+		// Cleared on a successful handshake or an explicit disconnect.
 		this._armConnectWatchdog();
 
-		// Resolve the GitHub login used as the transcript partition key.
-		// Voice Code is tightly coupled to GitHub auth via Copilot — one session
-		// is expected to exist. If not, we skip persistence rather than fail.
+		// Resolve the GitHub login. Voice Code is coupled to GitHub auth via
+		// Copilot — one session is expected to exist.
 		let authToken: string | undefined;
 		try {
 			const sessions = await this.authenticationService.getSessions('github');
@@ -1111,35 +1087,7 @@ export class VoiceSessionController extends Disposable implements IVoiceSessionC
 			this._userLogin = sessions[0]?.account.label;
 			authToken = sessions[0]?.accessToken;
 			if (!this._userLogin) {
-				this.logService.warn('[voice] no GitHub session found; transcripts will not be persisted');
-			} else {
-				// Pick up the most recent prior turn id so the new chain
-				// continues off the existing one (cosmetic — we only ever
-				// chain locally).
-				const lastTurn = (await this.voiceTranscriptStore.loadTurns(this._userLogin, { limit: 1 }))[0];
-				if (connectAttemptGeneration !== this._connectAttemptGeneration) {
-					return;
-				}
-				this._lastPersistedTurnId = lastTurn?.turnId;
-
-				// Pull the last few persisted timeline entries (voice turns,
-				// voice tool calls, coding events) and synthesize one
-				// coding_agent_reply per active session. The BE consumes
-				// this once on the first command after reconnect so the
-				// model can answer "what were we doing?" / "remember xyz?".
-				try {
-					const recent = await this.voiceTranscriptStore.loadTurns(
-						this._userLogin,
-						{ limit: VoiceSessionController.PRIOR_TIMELINE_ENTRY_LIMIT }
-					);
-					if (connectAttemptGeneration !== this._connectAttemptGeneration) {
-						return;
-					}
-					this._pendingPriorTimeline = this._buildPriorTimeline(recent);
-				} catch (err) {
-					this.logService.warn('[voice] failed to load prior timeline entries for context', err);
-					this._pendingPriorTimeline = [];
-				}
+				this.logService.warn('[voice] no GitHub session found');
 			}
 		} catch (err) {
 			this.logService.warn('[voice] failed to resolve GitHub session', err);
@@ -1982,10 +1930,6 @@ export class VoiceSessionController extends Disposable implements IVoiceSessionC
 					}
 				}
 			}
-			// On the final chunk we have the complete assistant transcript to persist.
-			if (!isCheckpointNarration && e.isFinal && e.transcript) {
-				this._persistTurn('assistant', e.transcript);
-			}
 			// NOTE: a reply is marked "heard" (dedup set, pending indicator cleared)
 			// only when its audio finishes PLAYING - see onPlaybackStopped and the
 			// speech-disabled branch of _playChunk, keyed by responseId. Final-chunk
@@ -2034,10 +1978,6 @@ export class VoiceSessionController extends Disposable implements IVoiceSessionC
 				}
 				const createNewSession = e.args?.['new_session'] === true;
 				this._statusText.set(VoiceToolDispatchService.getActionLabel(e.name), undefined);
-				this._persistEntry('agent_tool_call', this._renderToolCallSummary(e.name, e.args), {
-					toolName: e.name,
-					toolArgs: e.args,
-				});
 				const shouldSend = text.trim().length > 0;
 				if (shouldSend) {
 					this._setAwaitingReply();
@@ -2083,10 +2023,6 @@ export class VoiceSessionController extends Disposable implements IVoiceSessionC
 					return;
 				}
 				this._statusText.set(VoiceToolDispatchService.getActionLabel(e.name), undefined);
-				this._persistEntry('agent_tool_call', this._renderToolCallSummary(e.name, e.args), {
-					toolName: e.name,
-					toolArgs: e.args,
-				});
 				// Exit listening mode so the response audio isn't suppressed.
 				if (this._pttHeld) {
 					this._finishPtt();
@@ -2379,7 +2315,6 @@ export class VoiceSessionController extends Disposable implements IVoiceSessionC
 		this._deferredNarrations.clear();
 		this._narratedPending.clear();
 		this._userLogin = undefined;
-		this._lastPersistedTurnId = undefined;
 		this._pendingPriorTimeline = [];
 		this._stopReplay();
 		this._sessionAudioCache.clear();
@@ -2747,7 +2682,6 @@ export class VoiceSessionController extends Disposable implements IVoiceSessionC
 			this._voiceState.set('processing', undefined);
 			this._statusText.set('Processing...', undefined);
 		}
-		this._persistTurn('user', event.text);
 		if (event.turnId && state) {
 			state.phase = 'final';
 		}
@@ -3853,200 +3787,10 @@ export class VoiceSessionController extends Disposable implements IVoiceSessionC
 		}
 	}
 
-	// --- Transcript persistence (local-only) ---
-
-	/**
-	 * Append a final entry to the on-disk transcript store.
-	 *
-	 * Entry ids are generated locally — voice_code's backend has no persistent
-	 * conversation memory today, so there's no server-issued id to defer to.
-	 * Each new entry chains off the previous one via ``ancestorIds`` so a UI
-	 * can show the linear conversation order.
-	 *
-	 * ``user_voice`` and ``agent_voice`` are user-visible in the transcripts
-	 * pane. ``agent_tool_call`` and ``coding_event`` are persisted only so we
-	 * can replay them as cross-session context to the backend on reconnect.
-	 */
-	private _persistEntry(
-		kind: VoiceTranscriptKind,
-		text: string,
-		metadata?: IVoiceTranscriptEntryMetadata,
-	): void {
-		const userId = this._userLogin;
-		if (!userId || !text) {
-			return;
-		}
-		const entry: IVoiceTranscriptTurn = {
-			turnId: generateUuid(),
-			ancestorIds: this._lastPersistedTurnId ? [this._lastPersistedTurnId] : [],
-			kind,
-			role: kind === 'user_voice' ? 'user' : 'assistant',
-			text,
-			timestamp: new Date().toISOString(),
-			...(metadata ? { metadata } : {}),
-		};
-		this._lastPersistedTurnId = entry.turnId;
-		this.voiceTranscriptStore.appendTurn(userId, entry).catch(err => {
-			this.logService.warn('[voice] failed to persist transcript entry', err);
-		});
-	}
-
-	/** Back-compat thin shim for the two existing voice call sites. */
-	private _persistTurn(role: 'user' | 'assistant', text: string): void {
-		this._persistEntry(role === 'user' ? 'user_voice' : 'agent_voice', text);
-	}
-
-	/**
-	 * One-line, human/LLM-readable summary of a voice tool call for the
-	 * timeline. Backend's prior_timeline renderer expects this format — keep
-	 * it stable.
-	 *
-	 *   send_to_chat(text="Open a new terminal and cd into the current directory.")
-	 *   send_to_chat(text="Refactor upload service", new_session=true)
-	 *   respond_to_session(...)
-	 */
-	private _renderToolCallSummary(name: string, args: Record<string, unknown> | undefined): string {
-		if (!args || Object.keys(args).length === 0) {
-			return `${name}()`;
-		}
-		const pairs: string[] = [];
-		for (const [k, v] of Object.entries(args)) {
-			// Bound long values — full args are still in metadata.toolArgs.
-			let rendered: string;
-			if (typeof v === 'string') {
-				rendered = v.length > 200 ? `${v.slice(0, 197)}...` : v;
-				rendered = JSON.stringify(rendered);
-			} else {
-				try {
-					const json = JSON.stringify(v);
-					rendered = json.length > 200 ? `${json.slice(0, 197)}...` : json;
-				} catch {
-					rendered = String(v);
-				}
-			}
-			pairs.push(`${k}=${rendered}`);
-		}
-		return `${name}(${pairs.join(', ')})`;
-	}
-
-	/**
-	 * Convert persisted transcript turns into typed timeline entries for
-	 * the BE, then top up with a synthesized ``coding_agent_reply`` per
-	 * active coding session (first ~2 sentences of the latest Copilot
-	 * response). The synthetic entries are *not* persisted — they read
-	 * live ``IChatModel`` state so the summary stays fresh on every
-	 * reconnect.
-	 *
-	 * Output is chronological (oldest first), matching what the BE
-	 * renders into its ``[PRIOR_CONTEXT]`` block. Synthetic
-	 * ``coding_agent_reply`` entries are appended at the end since they
-	 * represent the *current* state of coding sessions at reconnect.
-	 */
-	private _buildPriorTimeline(turns: readonly IVoiceTranscriptTurn[]): IVoicePriorTimelineEntry[] {
-		const out: IVoicePriorTimelineEntry[] = [];
-
-		for (const t of turns) {
-			// Pre-timeline rows (no kind) are filtered out by the store's
-			// auto-wipe in loadTurns; anything that reaches us here is
-			// well-formed. Guard anyway in case of partial-rollout cases.
-			const kind: VoiceTranscriptKind | undefined = t.kind;
-			if (!kind) {
-				continue;
-			}
-			const entry: IVoicePriorTimelineEntry = {
-				kind,
-				text: t.text,
-				timestamp: new Date(t.timestamp).toISOString(),
-				...(t.metadata?.toolName ? { toolName: t.metadata.toolName } : {}),
-				...(t.metadata?.codingSessionId ? { codingSessionId: t.metadata.codingSessionId } : {}),
-				...(t.metadata?.codingStatus ? { codingStatus: t.metadata.codingStatus } : {}),
-			};
-			out.push(entry);
-		}
-
-		// Synthesize coding_agent_reply per active session — reflects the
-		// model's latest response without any extra persistence layer.
-		try {
-			const sessions = this.agentSessionsService.model.sessions.filter(s => !s.isArchived());
-			for (const session of sessions) {
-				const model = this.chatService.getSession(session.resource);
-				const lastReq = model?.getRequests().at(-1);
-				const value = lastReq?.response?.response.value;
-				if (!value) {
-					continue;
-				}
-				const full = value
-					.filter(p => p.kind === 'markdownContent')
-					.map(p => (p as { content: { value: string } }).content.value)
-					.join(' ')
-					.trim();
-				if (!full) {
-					continue;
-				}
-				const summary = this._firstSentences(full, VoiceSessionController.CODING_AGENT_REPLY_SENTENCE_LIMIT);
-				if (!summary) {
-					continue;
-				}
-				out.push({
-					kind: 'coding_agent_reply',
-					text: summary,
-					timestamp: new Date().toISOString(),
-					codingSessionId: session.resource.toString(),
-				});
-			}
-		} catch (err) {
-			this.logService.warn('[voice] failed to synthesize coding_agent_reply timeline entries', err);
-		}
-
-		return out;
-	}
-
-	/**
-	 * Return the first ``n`` sentences of ``text``. Cheap regex split —
-	 * good enough for a prompt-prefix summary; we don't need perfect NLP
-	 * boundaries here. Falls back to a hard char cap if no terminator
-	 * shows up in the first 600 chars.
-	 */
-	private _firstSentences(text: string, n: number): string {
-		const collapsed = text.replace(/\s+/g, ' ').trim();
-		if (!collapsed) {
-			return '';
-		}
-		const sentences: string[] = [];
-		const re = /[^.!?]+[.!?]+(\s|$)/g;
-		let m: RegExpExecArray | null;
-		while ((m = re.exec(collapsed)) !== null && sentences.length < n) {
-			sentences.push(m[0].trim());
-		}
-		if (sentences.length === 0) {
-			return collapsed.length > 600 ? `${collapsed.slice(0, 597)}...` : collapsed;
-		}
-		return sentences.join(' ');
-	}
-
 	// --- Deferred responses for non-focused sessions ---
 
-	/**
-	 * Record the backend→UI resource alias for an agent-host session so a response
-	 * the voice backend tags with the bare backend id resolves to this UI session
-	 * resource (the space in which focus, defer/flush buffer keys, and the pending
-	 * indicator operate). No-op for non-agent-host resources.
-	 */
-	private _recordSessionAlias(uiResource: URI): void {
-		const backend = toAgentHostBackendSessionUri(uiResource);
-		if (!backend) {
-			return;
-		}
-		const from = backend.toString();
-		const to = uiResource.toString();
-		if (this._uiResourceByBackendId.get(from) === to) {
-			return;
-		}
-		this._uiResourceByBackendId.set(from, to);
-		// A newly-learned alias means any state stored under the bare backend id
-		// must move to the canonical UI key, so the two id spaces never diverge and
-		// no alias-aware iteration is needed anywhere else.
-		this._rekeySession(from, to);
+	/** Agent-host backend session aliases are no longer resolved. */
+	private _recordSessionAlias(_uiResource: URI): void {
 	}
 
 	/** Move every session-scoped entry (and the visible indicator) from a bare
@@ -4208,10 +3952,6 @@ export class VoiceSessionController extends Disposable implements IVoiceSessionC
 
 		this._rekeySession(canonicalFrom, to);
 		this._uiResourceByBackendId.set(from, to);
-		const previousBackend = toAgentHostBackendSessionUri(previous);
-		if (previousBackend) {
-			this._uiResourceByBackendId.set(previousBackend.toString(), to);
-		}
 		this._recordSessionAlias(current);
 		this.logService.trace(`[voice] rebound materialized session ${from.slice(-32)} -> ${to.slice(-32)}`);
 	}
@@ -6147,20 +5887,6 @@ export class VoiceSessionController extends Disposable implements IVoiceSessionC
 			this._handleNarratableStateChange(change.sessionId, change.currentState, change.detail, change.lastResponseSummary, shownNow, change.confirmationType);
 		}
 		this.logService.trace(`[voice] emitting ${netChanges.length} settled stateChange(s): ${netChanges.map(({ change, detailOnly }) => `${change.label}:${change.currentState}${detailOnly ? ' (detail-only)' : ''}`).join(', ')}`);
-		for (const { change } of netChanges) {
-			// Persist as a coding_event in the local timeline so
-			// "session X went from thinking → waiting_for_confirmation"
-			// can be replayed as cross-session context on reconnect.
-			this._persistEntry(
-				'coding_event',
-				`session "${change.label}" → ${change.currentState}`,
-				{
-					codingSessionId: change.sessionId,
-					codingStatus: change.currentState,
-					codingSessionLabel: change.label,
-				},
-			);
-		}
 	}
 
 	/**
@@ -6398,19 +6124,6 @@ export class VoiceSessionController extends Disposable implements IVoiceSessionC
 			this._handleNarratableStateChange(change.sessionId, change.currentState, change.detail, change.lastResponseSummary, shownNow, change.confirmationType);
 		}
 
-		if (stateChanges.length > 0) {
-			for (const change of stateChanges) {
-				this._persistEntry(
-					'coding_event',
-					`session "${change.label}" → ${change.currentState}`,
-					{
-						codingSessionId: change.sessionId,
-						codingStatus: change.currentState,
-						codingSessionLabel: change.label,
-					},
-				);
-			}
-		}
 	}
 
 	/**
@@ -7337,17 +7050,7 @@ export class VoiceSessionController extends Disposable implements IVoiceSessionC
 				userId = 'unknown';
 			}
 		}
-		let transcriptHistory: IVoiceFeedbackTranscriptTurn[] = [];
-		try {
-			const turns = await this.voiceTranscriptStore.loadTurns(userId);
-			transcriptHistory = turns.map(t => ({
-				role: t.role,
-				text: t.text,
-				timestamp: t.timestamp,
-			}));
-		} catch (err) {
-			this.logService.warn('[voice] failed to load transcript history for feedback', err);
-		}
+		const transcriptHistory: IVoiceFeedbackTranscriptTurn[] = [];
 
 		const sessions = this.agentSessionsService.model.sessions.filter(s => !s.isArchived());
 		const clientSessionState: Record<string, unknown> = {

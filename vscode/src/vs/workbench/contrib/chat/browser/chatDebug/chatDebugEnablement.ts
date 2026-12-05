@@ -12,20 +12,15 @@ import { IConfigurationService } from '../../../../../platform/configuration/com
 import { AgentHostAhpJsonlLoggingSettingId } from '../../../../../platform/agentHost/common/agentService.js';
 import { defaultButtonStyles } from '../../../../../platform/theme/browser/defaultStyles.js';
 import { IPreferencesService } from '../../../../services/preferences/common/preferences.js';
-import { AgentHostAgentDebugLogEnabledSettingId, AGENT_DEBUG_LOG_FILE_LOGGING_ENABLED_SETTING } from '../../common/promptSyntax/promptTypes.js';
-import { isAgentHostSession } from './agentHostLogSources.js';
+import { AGENT_DEBUG_LOG_FILE_LOGGING_ENABLED_SETTING } from '../../common/promptSyntax/promptTypes.js';
 
 const $ = DOM.$;
 
 /**
  * Returns the debug-log enablement setting that governs a given session.
- * Agent host (Copilot CLI) sessions are gated by the agent-host setting; all
- * other sessions use the local file-logging setting.
  */
-export function getChatDebugLoggingSettingId(sessionResource: URI | undefined): string {
-	return isAgentHostSession(sessionResource)
-		? AgentHostAgentDebugLogEnabledSettingId
-		: AGENT_DEBUG_LOG_FILE_LOGGING_ENABLED_SETTING;
+export function getChatDebugLoggingSettingId(_sessionResource: URI | undefined): string {
+	return AGENT_DEBUG_LOG_FILE_LOGGING_ENABLED_SETTING;
 }
 
 /**

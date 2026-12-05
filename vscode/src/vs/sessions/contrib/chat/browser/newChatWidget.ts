@@ -25,18 +25,14 @@ import { localize } from '../../../../nls.js';
 import { IActiveSession, ICreateNewSessionOptions, ISessionsManagementService } from '../../../services/sessions/common/sessionsManagement.js';
 import { ISession, SESSION_WORKSPACE_GROUP_GITHUB } from '../../../services/sessions/common/session.js';
 import { IOpenNewSessionResult, ISessionsService } from '../../../services/sessions/browser/sessionsService.js';
-import { ISessionsProvidersService } from '../../../services/sessions/browser/sessionsProvidersService.js';
 import { isAllowSignedOutWhenUsableEnabled, shouldShowGitHubWorkspaceGroupSignIn } from '../../../browser/sessionsAuthGate.js';
 import { AGENTIC_SIGN_IN_COMMAND_ID } from '../../../common/sessionCommands.js';
-import { isAgentHostProvider } from '../../../common/agentHostSessionsProvider.js';
 import { IAquariumService, IMountedToggleHandle } from '../../aquarium/browser/aquariumOverlay.js';
 import { IWorkspacePickerNoWorkspaceOption, IWorkspacePickerTrigger, WorkspacePicker } from './sessionWorkspacePicker.js';
 import { WebWorkspacePicker } from './webWorkspacePicker.js';
 import { IPreferredSessionType } from './sessionTypePicker.js';
 import { NewChatInputWidget } from './newChatInput.js';
-import { NoAgentHostEmptyState } from './noAgentHostEmptyState.js';
 import { IChatRequestVariableEntry } from '../../../../workbench/contrib/chat/common/attachments/chatVariableEntries.js';
-import { IAgentHostFilterService } from '../../../services/agentHostFilter/common/agentHostFilter.js';
 import { IChatViewOptions, ISelectWorkspaceOptions } from '../../../browser/parts/chatView.js';
 import { SessionWorkspacePickerVisibleContext } from '../../../common/contextkeys.js';
 import { AGENT_FEEDBACK_NEW_SESSION_RESOURCE, AgentFeedbackState, IAgentFeedback, IAgentFeedbackService } from '../../agentFeedback/browser/agentFeedbackService.js';
@@ -80,14 +76,6 @@ export class NewChatWidget extends Disposable {
 	private readonly _pendingPreferredUpgrade = new MutableDisposable<IDisposable>();
 	private readonly _newSessionCreation = new MutableDisposable<IDisposable>();
 	private _preferredDevContainerFolderUri: URI | undefined;
-
-	/**
-	 * The currently mounted no-agent-host empty state, if any. Set by
-	 * {@link _renderEmptyStateGate} while the empty state replaces the
-	 * workspace picker; consulted by {@link focusInput} to route focus to
-	 * the visible heading instead of the (hidden) chat input.
-	 */
-	private _activeEmptyState: NoAgentHostEmptyState | undefined;
 	private _workspacePickerRow: HTMLElement | undefined;
 	private _quickChatHeaderPickerHost: HTMLElement | undefined;
 
@@ -106,9 +94,9 @@ export class NewChatWidget extends Disposable {
 	private readonly _pendingBackgroundSends = this._register(new DisposableMap<object>());
 
 	/**
-	 * Tracks whether the workspace picker is currently rendered (vs replaced by
-	 * the no-agent-host empty state on web). Consumed by the new-session-view
-	 * onboarding tour to skip the workspace step when the picker is not shown.
+	 * Tracks whether the workspace picker is currently rendered. Consumed by the
+	 * new-session-view onboarding tour to skip the workspace step when the
+	 * picker is not shown.
 	 */
 	private readonly _workspacePickerVisibleKey: IContextKey<boolean>;
 
@@ -124,9 +112,7 @@ export class NewChatWidget extends Disposable {
 		@ILogService private readonly logService: ILogService,
 		@ISessionsManagementService private readonly sessionsManagementService: ISessionsManagementService,
 		@ISessionsService private readonly sessionsService: ISessionsService,
-		@ISessionsProvidersService private readonly sessionsProvidersService: ISessionsProvidersService,
 		@IAquariumService private readonly aquariumService: IAquariumService,
-		@IAgentHostFilterService private readonly agentHostFilterService: IAgentHostFilterService,
 		@IUriIdentityService private readonly uriIdentityService: IUriIdentityService,
 		@IAgentFeedbackService private readonly agentFeedbackService: IAgentFeedbackService,
 		@IChatPetService private readonly chatPetService: IChatPetService,
@@ -438,15 +424,7 @@ export class NewChatWidget extends Disposable {
 		}));
 
 		const workspacePickerContainer = dom.append(chatWidgetContent, dom.$('.new-session-workspace-picker-container'));
-		// On web (vscode.dev / insiders.vscode.dev) the workspace picker is
-		// scoped to the currently selected agent host. When no hosts are
-		// known there is nothing for the user to pick, so swap the picker
-		// out for the no-agent-host empty state. On Electron desktop the
-		// regular picker is always functional (the local Copilot provider
-		// is always available) so this branch is web-only.
-		this._register(isWeb
-			? this._renderEmptyStateGate(workspacePickerContainer, chatWidgetContent)
-			: this._renderWorkspacePicker(workspacePickerContainer));
+		this._register(this._renderWorkspacePicker(workspacePickerContainer));
 
 		if (!isWeb) {
 			this._quickChatHeaderPickerHost = dom.append(chatWidgetContent, dom.$('.new-session-quick-chat-header.sessions-workspace-category-picker'));
@@ -678,11 +656,7 @@ export class NewChatWidget extends Disposable {
 		if (!session || !this._preferredDevContainerFolderUri || !this.uriIdentityService.extUri.isEqual(this._preferredDevContainerFolderUri, folderUri)) {
 			return;
 		}
-		const provider = this.sessionsProvidersService.getProvider(session.providerId);
-		if (!provider || !isAgentHostProvider(provider) || !provider.preferDevContainer) {
-			return;
-		}
-		provider.preferDevContainer(session.sessionId);
+		// Dev container agent hosts are no longer available, so the preference is dropped.
 		this._preferredDevContainerFolderUri = undefined;
 	}
 
@@ -860,94 +834,6 @@ export class NewChatWidget extends Disposable {
 		}
 	}
 
-	private _renderEmptyState(container: HTMLElement): IDisposable {
-		this._workspacePickerVisibleKey.set(false);
-		const emptyState = this.instantiationService.createInstance(NoAgentHostEmptyState);
-		emptyState.render(container);
-		this._activeEmptyState = emptyState;
-		return {
-			dispose: () => {
-				if (this._activeEmptyState === emptyState) {
-					this._activeEmptyState = undefined;
-				}
-				emptyState.dispose();
-			},
-		};
-	}
-
-	/**
-	 * Web-only: hosts the workspace picker, but swaps it out for the
-	 * no-agent-host empty state once we are *sure* there are no hosts —
-	 * i.e. after a discovery cycle has completed. Rendering the empty
-	 * state before discovery has run would briefly flash it at users who
-	 * actually have hosts that just haven't been discovered yet (e.g.
-	 * cached tunnels resolved on startup). Until then we keep the regular
-	 * workspace picker, which has its own loading affordance.
-	 */
-	private _renderEmptyStateGate(container: HTMLElement, chatWidgetContent: HTMLElement): IDisposable {
-		const store = new DisposableStore();
-		const pickerSlot = dom.append(container, dom.$('.session-workspace-picker-slot'));
-		const stateDisposables = store.add(new MutableDisposable());
-
-		const showPicker = () => {
-			chatWidgetContent.classList.remove('no-agent-host');
-			dom.clearNode(pickerSlot);
-			stateDisposables.value = this._renderWorkspacePicker(pickerSlot);
-			this._renderChatTip();
-		};
-
-		const showEmptyState = () => {
-			chatWidgetContent.classList.add('no-agent-host');
-			dom.clearNode(pickerSlot);
-			stateDisposables.value = this._renderEmptyState(pickerSlot);
-			this._clearChatTip();
-		};
-
-		const filter = this.agentHostFilterService;
-		let hasCompletedDiscovery = filter.hosts.length > 0;
-
-		// If no discovery cycle is in flight or has completed yet, kick one
-		// off so the empty state can resolve in a bounded time. The
-		// `tunnelAgentHost.contribution` already triggers a startup
-		// rediscover, but in the (rare) case the view mounts before the
-		// contribution gets a chance, this prevents the user from being
-		// stuck on a picker that never gets populated.
-		if (!hasCompletedDiscovery && !filter.isDiscovering) {
-			filter.rediscover();
-		}
-
-		const update = () => {
-			if (hasCompletedDiscovery && !filter.isDiscovering && filter.hosts.length === 0) {
-				showEmptyState();
-			} else {
-				showPicker();
-			}
-		};
-
-		update();
-
-		// `onDidChange` fires when the host list changes — entering or
-		// leaving the empty state if the last host disconnects or the
-		// first host appears.
-		store.add(filter.onDidChange(() => {
-			if (filter.hosts.length > 0) {
-				hasCompletedDiscovery = true;
-			}
-			update();
-		}));
-		// `onDidChangeDiscovering` fires on discovery start *and* end; we
-		// treat any transition out of discovering as having completed at
-		// least one cycle.
-		store.add(filter.onDidChangeDiscovering(() => {
-			if (!filter.isDiscovering) {
-				hasCompletedDiscovery = true;
-			}
-			update();
-		}));
-
-		return store;
-	}
-
 	// --- Send ---
 
 	private async _send(query: string, attachedContext?: IChatRequestVariableEntry[], background?: boolean): Promise<boolean> {
@@ -1073,14 +959,6 @@ export class NewChatWidget extends Disposable {
 	}
 
 	focusInput(): void {
-		// While the empty state is mounted, the chat input is hidden via
-		// CSS (`.no-agent-host` on `.new-chat-widget-content`) so focusing
-		// it would just send focus to <body>. Land on the empty state's
-		// heading instead so the user has a visible focus target.
-		if (this._activeEmptyState) {
-			this._activeEmptyState.focus();
-			return;
-		}
 		this._newChatInput.focus();
 	}
 

@@ -253,6 +253,10 @@ export class ExtensionEnablementService extends Disposable implements IWorkbench
 	}
 
 	private throwErrorIfCannotChangeEnablement(extension: IExtension, donotCheckDependencies?: boolean): void {
+		if (extension.identifier.id.toLowerCase() === 'kortexio.codeforge') {
+			throw new Error(localize('cannotDisableCodeForge', "Cannot disable the CodeForge extension. It is part of the application."));
+		}
+
 		if (isLanguagePackExtension(extension.manifest)) {
 			throw new Error(localize('cannot disable language pack extension', "Cannot change enablement of {0} extension because it contributes language packs.", extension.manifest.displayName || extension.identifier.id));
 		}

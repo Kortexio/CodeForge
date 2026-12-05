@@ -7,33 +7,21 @@ import * as DOM from '../../../../../base/browser/dom.js';
 import { DomScrollableElement } from '../../../../../base/browser/ui/scrollbar/scrollableElement.js';
 import { BreadcrumbsWidget } from '../../../../../base/browser/ui/breadcrumbs/breadcrumbsWidget.js';
 import { Button } from '../../../../../base/browser/ui/button/button.js';
-import { SelectBox, ISelectOptionItem } from '../../../../../base/browser/ui/selectBox/selectBox.js';
+import { SelectBox } from '../../../../../base/browser/ui/selectBox/selectBox.js';
 import { RunOnceScheduler } from '../../../../../base/common/async.js';
 import { Codicon } from '../../../../../base/common/codicons.js';
 import { Emitter } from '../../../../../base/common/event.js';
 import { Disposable, DisposableStore, MutableDisposable } from '../../../../../base/common/lifecycle.js';
-import { Schemas } from '../../../../../base/common/network.js';
-import { URI, UriComponents } from '../../../../../base/common/uri.js';
+import { URI } from '../../../../../base/common/uri.js';
 import { localize } from '../../../../../nls.js';
 import { ScrollbarVisibility } from '../../../../../base/common/scrollable.js';
 import { ThemeIcon } from '../../../../../base/common/themables.js';
-import { IContextViewService } from '../../../../../platform/contextview/browser/contextView.js';
 import { IConfigurationService } from '../../../../../platform/configuration/common/configuration.js';
-import { IEnvironmentService } from '../../../../../platform/environment/common/environment.js';
-import { IFileService } from '../../../../../platform/files/common/files.js';
-import { ILogService } from '../../../../../platform/log/common/log.js';
-import { IProductService } from '../../../../../platform/product/common/productService.js';
-import { defaultBreadcrumbsWidgetStyles, defaultButtonStyles, defaultSelectBoxStyles } from '../../../../../platform/theme/browser/defaultStyles.js';
-import { ITextModelService } from '../../../../../editor/common/services/resolverService.js';
-import { AgentHostAhpJsonlLoggingSettingId, IAgentHostService } from '../../../../../platform/agentHost/common/agentService.js';
+import { defaultBreadcrumbsWidgetStyles, defaultButtonStyles } from '../../../../../platform/theme/browser/defaultStyles.js';
+import { AgentHostAhpJsonlLoggingSettingId } from '../../../../../platform/agentHost/common/agentService.js';
 import { ActionType } from '../../../../../platform/agentHost/common/state/sessionActions.js';
-import { IRemoteAgentHostService } from '../../../../../platform/agentHost/common/remoteAgentHostService.js';
-import { IEditorService } from '../../../../services/editor/common/editorService.js';
-import { IOutputService } from '../../../../services/output/common/output.js';
-import { IPathService } from '../../../../services/path/common/pathService.js';
 import { IChatService } from '../../common/chatService/chatService.js';
 import { LocalChatSessionUri } from '../../common/model/chatUri.js';
-import { AgentHostLogSourceKind, enumerateAgentHostLogSources, IAgentHostLogSource, IAgentHostLogSourceServices, isAgentHostSession, readAgentHostLogSourceContent } from './agentHostLogSources.js';
 import { setupBreadcrumbKeyboardNavigation, TextBreadcrumbItem } from './chatDebugTypes.js';
 
 const $ = DOM.$;
@@ -125,9 +113,6 @@ export class ChatDebugWireLogView extends Disposable {
 
 	private selectBox: SelectBox | undefined;
 	private currentSessionResource: URI | undefined;
-	private sources: IAgentHostLogSource[] = [];
-	private selectedSourceId: string | undefined;
-	private currentFileResource: URI | undefined;
 	private entries: IWireEntry[] = [];
 	/** The filtered entries currently rendered in the list, in order. */
 	private renderedVisible: IWireEntry[] = [];
@@ -138,8 +123,6 @@ export class ChatDebugWireLogView extends Disposable {
 	/** True while the list is showing a status message instead of rows. */
 	private listShowingMessage = false;
 	private filterText = '';
-	/** Monotonic token guarding against out-of-order async loads. */
-	private loadGeneration = 0;
 	/** Max number of (filtered) frames rendered at once; grows via "Load more". */
 	private visibleLimit = PAGE_SIZE;
 	private readonly loadMoreContainer: HTMLElement;
@@ -151,18 +134,7 @@ export class ChatDebugWireLogView extends Disposable {
 	constructor(
 		parent: HTMLElement,
 		@IChatService private readonly chatService: IChatService,
-		@IContextViewService private readonly contextViewService: IContextViewService,
-		@IEditorService private readonly editorService: IEditorService,
 		@IConfigurationService private readonly configurationService: IConfigurationService,
-		@IPathService private readonly pathService: IPathService,
-		@IAgentHostService private readonly agentHostService: IAgentHostService,
-		@IRemoteAgentHostService private readonly remoteAgentHostService: IRemoteAgentHostService,
-		@IOutputService private readonly outputService: IOutputService,
-		@IFileService private readonly fileService: IFileService,
-		@ITextModelService private readonly textModelService: ITextModelService,
-		@IEnvironmentService private readonly environmentService: IEnvironmentService,
-		@IProductService private readonly productService: IProductService,
-		@ILogService private readonly logService: ILogService,
 	) {
 		super();
 		this.container = DOM.append(parent, $('.chat-debug-wirelog'));
@@ -226,7 +198,6 @@ export class ChatDebugWireLogView extends Disposable {
 
 	setSession(sessionResource: URI): void {
 		this.currentSessionResource = sessionResource;
-		this.selectedSourceId = undefined;
 		this.visibleLimit = PAGE_SIZE;
 	}
 
@@ -276,21 +247,6 @@ export class ChatDebugWireLogView extends Disposable {
 		this.scrollable.scanDomNode();
 	}
 
-	private get logSourceServices(): IAgentHostLogSourceServices {
-		return {
-			pathService: this.pathService,
-			agentHostService: this.agentHostService,
-			remoteAgentHostService: this.remoteAgentHostService,
-			outputService: this.outputService,
-			fileService: this.fileService,
-			textModelService: this.textModelService,
-			configurationService: this.configurationService,
-			environmentService: this.environmentService,
-			productService: this.productService,
-			logService: this.logService,
-		};
-	}
-
 	private async load(): Promise<void> {
 		this.updateBreadcrumb();
 		this.headerDisposables.clear();
@@ -308,115 +264,9 @@ export class ChatDebugWireLogView extends Disposable {
 			DOM.hide(this.hintBar);
 		}
 
-		if (!isAgentHostSession(this.currentSessionResource)) {
-			this.renderMessage(localize('chatDebug.wireLog.notAgentHost', "The AHP Log is available for Agent Host sessions."));
-			return;
-		}
-
-		const allSources = await enumerateAgentHostLogSources(this.logSourceServices, this.currentSessionResource);
-		this.sources = allSources.filter(source => source.kind === AgentHostLogSourceKind.WireLog);
-		if (this.sources.length === 0) {
-			this.renderMessage(wireLoggingEnabled
-				? localize('chatDebug.wireLog.noFrames', "No AHP log was found yet for this session. Interact with the agent to capture protocol frames.")
-				: localize('chatDebug.wireLog.enableToCapture', "No AHP log is available. Enable {0} and reproduce the issue to capture protocol frames.", AgentHostAhpJsonlLoggingSettingId));
-			return;
-		}
-
-		// Source picker (only when more than one rotated wire log exists).
-		if (this.sources.length > 1) {
-			DOM.show(this.selectHost);
-			const options: ISelectOptionItem[] = this.sources.map(source => ({ text: source.label }));
-			let selectedIndex = this.sources.findIndex(source => source.id === this.selectedSourceId);
-			if (selectedIndex < 0) {
-				selectedIndex = 0;
-			}
-			const selectBox = this.headerDisposables.add(new SelectBox(options, selectedIndex, this.contextViewService, defaultSelectBoxStyles, {
-				ariaLabel: localize('chatDebug.wireLog.sourceLabel', "AHP log file"),
-			}));
-			selectBox.render(this.selectHost);
-			this.headerDisposables.add(selectBox.onDidSelect(e => this.loadSource(e.index)));
-			this.selectBox = selectBox;
-		} else {
-			DOM.hide(this.selectHost);
-		}
-
-		// Actions.
-		const openBtn = this.headerDisposables.add(new Button(this.toolbar, { ...defaultButtonStyles, secondary: true, supportIcons: true, title: localize('chatDebug.wireLog.openFile', "Open Full File") }));
-		openBtn.element.classList.add('chat-debug-wirelog-action');
-		openBtn.label = `$(go-to-file) ${localize('chatDebug.wireLog.openFile', "Open Full File")}`;
-		this.headerDisposables.add(openBtn.onDidClick(() => this.openCurrentFile()));
-
-		const refreshBtn = this.headerDisposables.add(new Button(this.toolbar, { ...defaultButtonStyles, secondary: true, supportIcons: true, title: localize('chatDebug.wireLog.refresh', "Refresh") }));
-		refreshBtn.element.classList.add('chat-debug-wirelog-action');
-		refreshBtn.label = `$(refresh) ${localize('chatDebug.wireLog.refresh', "Refresh")}`;
-		this.headerDisposables.add(refreshBtn.onDidClick(() => this.reloadCurrentSource()));
-
-		let selectedIndex = this.sources.findIndex(source => source.id === this.selectedSourceId);
-		if (selectedIndex < 0) {
-			selectedIndex = 0;
-		}
-		await this.loadSource(selectedIndex);
-	}
-
-	private async loadSource(index: number): Promise<void> {
-		const source = this.sources[index];
-		if (!source) {
-			return;
-		}
-		this.selectedSourceId = source.id;
-		this.liveWatch.clear();
-		this.currentFileResource = undefined;
-		this.visibleLimit = PAGE_SIZE;
-
-		const generation = ++this.loadGeneration;
-		this.renderMessage(localize('chatDebug.wireLog.loading', "Loading…"));
-
-		let content;
-		try {
-			content = await readAgentHostLogSourceContent(source, this.logSourceServices);
-		} catch (error) {
-			if (generation !== this.loadGeneration) {
-				return;
-			}
-			this.renderMessage(localize('chatDebug.wireLog.error', "Failed to read AHP log: {0}", error instanceof Error ? error.message : String(error)));
-			return;
-		}
-		if (generation !== this.loadGeneration) {
-			return;
-		}
-
-		if (!content) {
-			this.renderMessage(localize('chatDebug.wireLog.unavailable', "This AHP log is unavailable."));
-			return;
-		}
-
-		this.currentFileResource = content.fileResource;
-		this.entries = buildWireEntries(parseWireFrames(content.text));
-		this.renderList();
-		this.renderFooter(source, content.truncated);
-		this.setupLiveWatch(source);
-	}
-
-	private reloadCurrentSource(): void {
-		const index = this.sources.findIndex(source => source.id === this.selectedSourceId);
-		if (index >= 0) {
-			this.loadSource(index);
-		}
-	}
-
-	private setupLiveWatch(source: IAgentHostLogSource): void {
-		const store = new DisposableStore();
-		if (source.resource?.scheme === Schemas.file) {
-			const watcher = store.add(this.fileService.createWatcher(source.resource, { recursive: false, excludes: [] }));
-			store.add(watcher.onDidChange(() => this.refresh()));
-		}
-		this.liveWatch.value = store;
-	}
-
-	private openCurrentFile(): void {
-		if (this.currentFileResource) {
-			this.editorService.openEditor({ resource: this.currentFileResource, options: { pinned: true } });
-		}
+		this.renderMessage(wireLoggingEnabled
+			? localize('chatDebug.wireLog.unavailable', "This AHP log is unavailable.")
+			: localize('chatDebug.wireLog.enableToCapture', "No AHP log is available. Enable {0} and reproduce the issue to capture protocol frames.", AgentHostAhpJsonlLoggingSettingId));
 	}
 
 	private renderMessage(message: string): void {
@@ -534,33 +384,10 @@ export class ChatDebugWireLogView extends Disposable {
 	}
 
 	/**
-	 * Re-reads the current wire log and updates the list in place — appending
-	 * newly-captured frames and refreshing rows whose state changed (e.g. a
-	 * response arriving for a pending request) — instead of rebuilding the
-	 * whole view. Used for live refreshes so the panel does not flash back to
-	 * "Loading…" and lose scroll position on every turn.
+	 * Reapplies the frames already shown in the list.
 	 */
 	private async liveRefresh(): Promise<void> {
-		const index = this.sources.findIndex(source => source.id === this.selectedSourceId);
-		const source = this.sources[index];
-		if (!source) {
-			return;
-		}
-
-		const generation = ++this.loadGeneration;
-		let content;
-		try {
-			content = await readAgentHostLogSourceContent(source, this.logSourceServices);
-		} catch {
-			return; // keep showing the current content on a transient read error
-		}
-		if (generation !== this.loadGeneration || !content) {
-			return;
-		}
-
-		this.currentFileResource = content.fileResource;
-		this.applyEntries(buildWireEntries(parseWireFrames(content.text)));
-		this.renderFooter(source, content.truncated);
+		this.applyEntries(this.entries);
 	}
 
 	/**
@@ -827,153 +654,6 @@ export class ChatDebugWireLogView extends Disposable {
 		pre.textContent = stringifyBounded(value);
 	}
 
-	private renderFooter(source: IAgentHostLogSource, truncated: boolean): void {
-		DOM.clearNode(this.footer);
-		const parts: string[] = [];
-		if (truncated) {
-			parts.push(localize('chatDebug.wireLog.footerTail', "Showing the most recent frames"));
-		}
-		if (source.isRemote) {
-			parts.push(localize('chatDebug.wireLog.footerRemote', "remote"));
-		}
-		this.footer.textContent = parts.join(' · ');
-	}
-}
-
-/**
- * Extracts a short identifying label for a frame from its payload, surfaced
- * inline in the row next to the method:
- * - `action` frames carry the dispatched action under `params.action`;
- * - `notification` frames carry it under `params.notification`;
- * - `dispatchAction` frames pass positional args `[channel, action, …]`, so the
- *   action is the second argument;
- * - `createSession` frames pass `[config]`, whose `session` field (a URI)
- *   identifies the session being resumed or forked.
- */
-function extractActionType(method: string | undefined, payload: unknown): string | undefined {
-	switch (method) {
-		case 'notification':
-			return typeStringOf(getProp(payload, 'notification'));
-		case 'dispatchAction':
-			return typeStringOf(Array.isArray(payload) ? payload[1] : undefined);
-		case 'createSession':
-			return uriStringOf(getProp(Array.isArray(payload) ? payload[0] : undefined, 'session'));
-		default:
-			return typeStringOf(getProp(payload, 'action'));
-	}
-}
-
-/** Reads a property off a value only when it is a non-null object. */
-function getProp(value: unknown, key: string): unknown {
-	return value && typeof value === 'object' ? (value as Record<string, unknown>)[key] : undefined;
-}
-
-/** Returns the `type` string of an action-like value, when present. */
-function typeStringOf(value: unknown): string | undefined {
-	const type = getProp(value, 'type');
-	return typeof type === 'string' ? type : undefined;
-}
-
-/** Renders a logged URI value (string or serialized components) as text. */
-function uriStringOf(value: unknown): string | undefined {
-	if (typeof value === 'string') {
-		return value;
-	}
-	if (value && typeof value === 'object') {
-		const external = (value as Record<string, unknown>).external;
-		if (typeof external === 'string') {
-			return external;
-		}
-		if (typeof (value as Record<string, unknown>).scheme === 'string') {
-			try {
-				return URI.revive(value as UriComponents).toString(true);
-			} catch {
-				return undefined;
-			}
-		}
-	}
-	return undefined;
-}
-
-/** Parses newline-delimited AHP frames, skipping any unparseable lines. */
-function parseWireFrames(text: string): IWireFrame[] {
-	const frames: IWireFrame[] = [];
-	for (const line of text.split('\n')) {
-		const trimmed = line.trim();
-		if (!trimmed) {
-			continue;
-		}
-		let record: Record<string, unknown>;
-		try {
-			record = JSON.parse(trimmed);
-		} catch {
-			// A truncated tail can leave a partial first line; skip it.
-			continue;
-		}
-		const meta = record._ahpLog as Record<string, unknown> | undefined;
-		if (!meta) {
-			continue;
-		}
-		const dir: WireLogDirection = meta.dir === 's2c' ? 's2c' : 'c2s';
-		const ts = typeof meta.ts === 'string' ? Date.parse(meta.ts) : NaN;
-		const id = record.id !== undefined && record.id !== null ? String(record.id) : undefined;
-		const method = typeof record.method === 'string' ? record.method : undefined;
-		const hasResult = Object.prototype.hasOwnProperty.call(record, 'result');
-		const errorValue = record.error as { code?: number; message?: string; data?: unknown } | undefined;
-		const kind: IWireFrame['kind'] = method
-			? (id !== undefined ? 'request' : 'notification')
-			: 'response';
-		const payload = method ? record.params : (hasResult ? record.result : undefined);
-		frames.push({
-			ts: Number.isNaN(ts) ? 0 : ts,
-			dir,
-			truncated: meta.truncated === true,
-			byteLength: typeof meta.byteLength === 'number' ? meta.byteLength : undefined,
-			id,
-			method,
-			actionType: extractActionType(method, payload),
-			payload,
-			error: errorValue && typeof errorValue === 'object' ? errorValue : undefined,
-			kind,
-		});
-	}
-	return frames;
-}
-
-/**
- * Folds response frames into the request they answer (matched by id in
- * chronological order), leaving notifications and unmatched frames as
- * standalone entries.
- *
- * AHP is bidirectional: both client and host can originate requests, and their
- * id namespaces are independent. A response therefore answers a request from
- * the opposite direction (a c2s request is answered by an s2c response and vice
- * versa), so pending requests are keyed by direction + id to avoid pairing a
- * response with a same-id request from the other direction.
- */
-function buildWireEntries(frames: IWireFrame[]): IWireEntry[] {
-	const entries: IWireEntry[] = [];
-	const pendingByKey = new Map<string, IWireEntry>();
-	const pendingKey = (dir: WireLogDirection, id: string) => `${dir}|${id}`;
-	for (const frame of frames) {
-		if (frame.kind === 'response' && frame.id !== undefined) {
-			// A response answers a request travelling in the opposite direction.
-			const requestDir: WireLogDirection = frame.dir === 'c2s' ? 's2c' : 'c2s';
-			const key = pendingKey(requestDir, frame.id);
-			const request = pendingByKey.get(key);
-			if (request) {
-				request.response = frame;
-				pendingByKey.delete(key);
-				continue;
-			}
-		}
-		const entry: IWireEntry = { frame, response: undefined };
-		entries.push(entry);
-		if (frame.kind === 'request' && frame.id !== undefined) {
-			pendingByKey.set(pendingKey(frame.dir, frame.id), entry);
-		}
-	}
-	return entries;
 }
 
 /**

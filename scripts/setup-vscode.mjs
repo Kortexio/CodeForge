@@ -1,15 +1,11 @@
 /**
- * Setup Code-OSS for CodeForge development
+ * Setup the frozen Code-OSS tree that is versioned in this repository.
  *
- * - Clones microsoft/vscode into ./vscode (if missing)
- * - Applies CodeForge branding
+ * - Refuses to continue when vscode/ is missing (it is not cloned)
+ * - Applies CodeForge branding and patches
  * - Installs vscode dependencies (npm)
  *
  * Usage: node scripts/setup-vscode.mjs [--skip-install]
- *
- * Env:
- *   VSCODE_REF  Branch, tag, or full commit SHA (default: pinned npm-era SHA).
- *               Upstream `main` is pnpm-only; CodeForge packaging still uses npm.
  */
 
 import { spawnSync } from 'child_process';
@@ -21,10 +17,6 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const root = path.resolve(__dirname, '..');
 const vscodeDir = path.join(root, 'vscode');
 const skipInstall = process.argv.includes('--skip-install');
-/** Last known microsoft/vscode tip that still installs with npm (pre pnpm-lock migration). */
-const DEFAULT_VSCODE_REF = '3d7cfab6d77dce362755ac573a7a350e8f64528f';
-const vscodeRef = (process.env.VSCODE_REF || DEFAULT_VSCODE_REF).trim() || DEFAULT_VSCODE_REF;
-const vscodeRepo = 'https://github.com/microsoft/vscode.git';
 
 function run(cmd, args, cwd) {
 	console.log(`\n> ${cmd} ${args.join(' ')}`);
@@ -38,14 +30,9 @@ function run(cmd, args, cwd) {
 	}
 }
 
-function isCommitSha(ref) {
-	return /^[0-9a-f]{7,40}$/i.test(ref);
-}
-
 /**
  * Upstream `main` no longer ships vscode/.npmrc. Without legacy-peer-deps, npm 10+
- * can still fail peer resolution on unrelated packages. CodeForge also strips
- * Copilot/Anthropic/Codex deps in apply-vscode-patches before install.
+ * can still fail peer resolution on unrelated packages.
  */
 function ensureLegacyPeerDeps() {
 	const npmrcPath = path.join(vscodeDir, '.npmrc');
@@ -64,24 +51,11 @@ function ensureLegacyPeerDeps() {
 	console.log('Appended legacy-peer-deps=true to vscode/.npmrc');
 }
 
-function cloneVscode() {
-	console.log(`Cloning Code-OSS (microsoft/vscode @ ${vscodeRef}, shallow)...`);
-	if (isCommitSha(vscodeRef)) {
-		fs.mkdirSync(vscodeDir, { recursive: true });
-		run('git', ['init'], vscodeDir);
-		run('git', ['remote', 'add', 'origin', vscodeRepo], vscodeDir);
-		run('git', ['fetch', '--depth', '1', 'origin', vscodeRef], vscodeDir);
-		run('git', ['checkout', '--force', 'FETCH_HEAD'], vscodeDir);
-		return;
-	}
-	run('git', ['clone', '--depth', '1', '--branch', vscodeRef, vscodeRepo, 'vscode'], root);
-}
-
 if (!fs.existsSync(vscodeDir)) {
-	cloneVscode();
-} else {
-	console.log('vscode/ already exists — skipping clone');
+	console.error('vscode/ is missing. The frozen Code-OSS tree is versioned in this repository and is not cloned.');
+	process.exit(1);
 }
+console.log('Using the versioned vscode/ tree');
 
 ensureLegacyPeerDeps();
 

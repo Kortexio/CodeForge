@@ -86,6 +86,10 @@ if (trusted && !Array.isArray(trusted)) {
 	}
 }
 
+// The Agents window runs every turn through the CodeForge extension: it must load
+// there, and it needs the default-participant and request-session proposals.
+const CODEFORGE_EXTENSION_ID = 'kortexio.codeforge';
+
 if (product.defaultChatAgent) {
 	// SCM "Generate Commit Message" / "Resolve Conflicts with AI" call these,
 	// which starts Copilot Chat setup. CodeForge has its own agent.
@@ -93,11 +97,17 @@ if (product.defaultChatAgent) {
 	// fields without optional chaining and will fail to load the UI.
 	delete product.defaultChatAgent.generateCommitMessageCommand;
 	delete product.defaultChatAgent.resolveMergeConflictsCommand;
+	const agent = product.defaultChatAgent;
+	for (const key of Object.keys(agent)) {
+		const value = agent[key];
+		if (typeof value === 'string' && /aka\.ms|api\.github\.com|github\.copilot|GitHub\.copilot/i.test(value)) {
+			agent[key] = '';
+		}
+	}
+	agent.extensionId = CODEFORGE_EXTENSION_ID;
+	agent.chatExtensionId = CODEFORGE_EXTENSION_ID;
 }
 
-// The Agents window runs every turn through the CodeForge extension: it must load
-// there, and it needs the default-participant and request-session proposals.
-const CODEFORGE_EXTENSION_ID = 'kortexio.codeforge';
 const allowedInAgents = new Set(product.sessionsWindowAllowedExtensions || []);
 allowedInAgents.add(CODEFORGE_EXTENSION_ID);
 product.sessionsWindowAllowedExtensions = [...allowedInAgents];

@@ -5,13 +5,11 @@
 
 import * as dom from '../../../../base/browser/dom.js';
 import * as touch from '../../../../base/browser/touch.js';
-import { status } from '../../../../base/browser/ui/aria/aria.js';
 import { CountBadge } from '../../../../base/browser/ui/countBadge/countBadge.js';
 import { IAction, SubmenuAction, toAction } from '../../../../base/common/actions.js';
 import { Codicon } from '../../../../base/common/codicons.js';
 import { onUnexpectedError } from '../../../../base/common/errors.js';
 import { Emitter, Event } from '../../../../base/common/event.js';
-import { disposableTimeout } from '../../../../base/common/async.js';
 import { Disposable, DisposableStore, IDisposable, MutableDisposable } from '../../../../base/common/lifecycle.js';
 import { URI } from '../../../../base/common/uri.js';
 import { autorun, IObservable } from '../../../../base/common/observable.js';
@@ -20,24 +18,19 @@ import { IActionWidgetService } from '../../../../platform/actionWidget/browser/
 import { ActionListItemKind, IActionListDelegate, IActionListItem, IActionListOptions } from '../../../../platform/actionWidget/browser/actionList.js';
 import { ITabDescriptor, TabbedActionListWidget } from '../../../../platform/actionWidget/browser/tabbedActionListWidget.js';
 import { IMenuService, MenuItemAction } from '../../../../platform/actions/common/actions.js';
-import { IRemoteAgentHostService, RemoteAgentHostConnectionStatus, RemoteAgentHostsEnabledSettingId } from '../../../../platform/agentHost/common/remoteAgentHostService.js';
-import { TUNNEL_ADDRESS_PREFIX } from '../../../../platform/agentHost/common/tunnelAgentHost.js';
 import { ICommandService } from '../../../../platform/commands/common/commands.js';
 import { IConfigurationService } from '../../../../platform/configuration/common/configuration.js';
 import { IContextKeyService, IContextKey } from '../../../../platform/contextkey/common/contextkey.js';
 import { IFileDialogService } from '../../../../platform/dialogs/common/dialogs.js';
 import { IHoverService } from '../../../../platform/hover/browser/hover.js';
 import { IUriIdentityService } from '../../../../platform/uriIdentity/common/uriIdentity.js';
-import { INotificationService, Severity } from '../../../../platform/notification/common/notification.js';
 import { renderIcon } from '../../../../base/browser/ui/iconLabel/iconLabels.js';
 import { ThemeIcon } from '../../../../base/common/themables.js';
-import { IGitHubInfo, isActiveSessionStatus, ISessionWorkspace, ISessionWorkspaceBrowseAction, SESSION_WORKSPACE_GROUP_GITHUB, SESSION_WORKSPACE_GROUP_LOCAL, SESSION_WORKSPACE_GROUP_REMOTE } from '../../../services/sessions/common/session.js';
+import { IGitHubInfo, ISessionWorkspace, ISessionWorkspaceBrowseAction, SESSION_WORKSPACE_GROUP_GITHUB, SESSION_WORKSPACE_GROUP_LOCAL, SESSION_WORKSPACE_GROUP_REMOTE } from '../../../services/sessions/common/session.js';
 import { ISessionsProvidersService } from '../../../services/sessions/browser/sessionsProvidersService.js';
 import { ISessionsRecentWorkspacesService, isWorktreeWorkspaceUri } from '../../../services/sessions/browser/sessionsRecentWorkspacesService.js';
-import { IAgentHostSessionsProvider, isAgentHostProvider } from '../../../common/agentHostSessionsProvider.js';
 import { SessionWorkspacePickerGroupContext } from '../../../common/contextkeys.js';
 // eslint-disable-next-line local/code-import-patterns -- TODO: move remote host options out of providers
-import { getStatusHover, getStatusLabel, removeRemoteHost, showRemoteHostOptions } from '../../providers/remoteAgentHost/browser/remoteHostOptions.js';
 import { IInstantiationService } from '../../../../platform/instantiation/common/instantiation.js';
 import { ITelemetryService } from '../../../../platform/telemetry/common/telemetry.js';
 import { defaultCountBadgeStyles } from '../../../../platform/theme/browser/defaultStyles.js';
@@ -60,14 +53,6 @@ const FILTER_THRESHOLD = 10;
  * tabs.
  */
 const TABBED_PICKER_WIDTH = 360;
-
-/**
- * Grace period for a restored remote workspace's provider to reach Connected
- * before we fall back to no selection. SSH tunnels typically connect within
- * a couple seconds; if it hasn't connected by then, we'd rather show no
- * selection than leave the user staring at an unreachable workspace.
- */
-const RESTORE_CONNECT_GRACE_MS = 5000;
 
 /**
  * Item type used in the action list.
@@ -160,20 +145,6 @@ type IWorkspacePickerAction = IAction & { ariaLabel?: string; icon?: ThemeIcon; 
 
 function getWorkspacePickerItemAriaLabel(item: IActionListItem<IWorkspacePickerItem>): string {
 	return item.item?.ariaLabel ?? item.label ?? '';
-}
-
-function getRemoteHostStatusDescription(provider: IAgentHostSessionsProvider, status: RemoteAgentHostConnectionStatus): string {
-	const statusLabel = getStatusLabel(status);
-	const activeSessionCount = provider.getSessions()
-		.filter(session => !session.isArchived.get() && isActiveSessionStatus(session.status.get()))
-		.length;
-	if (activeSessionCount === 0) {
-		return statusLabel;
-	}
-
-	return activeSessionCount === 1
-		? localize('workspacePicker.statusWithActiveSession', "{0} · {1} active session", statusLabel, activeSessionCount)
-		: localize('workspacePicker.statusWithActiveSessions', "{0} · {1} active sessions", statusLabel, activeSessionCount);
 }
 
 /**
@@ -366,7 +337,6 @@ export class WorkspacePicker extends Disposable {
 		@IUriIdentityService private readonly uriIdentityService: IUriIdentityService,
 		@ISessionsProvidersService protected readonly sessionsProvidersService: ISessionsProvidersService,
 		@ISessionsRecentWorkspacesService private readonly recentWorkspacesService: ISessionsRecentWorkspacesService,
-		@IRemoteAgentHostService private readonly remoteAgentHostService: IRemoteAgentHostService,
 		@IConfigurationService private readonly configurationService: IConfigurationService,
 		@ICommandService private readonly commandService: ICommandService,
 		@IMenuService private readonly menuService: IMenuService,
@@ -374,7 +344,6 @@ export class WorkspacePicker extends Disposable {
 		@IInstantiationService private readonly instantiationService: IInstantiationService,
 		@IFileDialogService private readonly fileDialogService: IFileDialogService,
 		@ITelemetryService private readonly telemetryService: ITelemetryService,
-		@INotificationService private readonly notificationService: INotificationService,
 		@IHoverService private readonly hoverService: IHoverService,
 	) {
 		super();
@@ -673,20 +642,12 @@ export class WorkspacePicker extends Disposable {
 
 	protected _getAvailableTabs(): ITabDescriptor[] {
 		const byLabel = new Map<string, ITabDescriptor>();
-		const remoteAgentHostsEnabled = this.configurationService.getValue<boolean>(RemoteAgentHostsEnabledSettingId);
-		if (remoteAgentHostsEnabled) {
-			byLabel.set(SESSION_WORKSPACE_GROUP_REMOTE, {
-				id: SESSION_WORKSPACE_GROUP_REMOTE,
-				icon: Codicon.beaker,
-				tooltip: `${SESSION_WORKSPACE_GROUP_REMOTE} (${localize('workspacePicker.experimental', "Experimental")})`,
-			});
-		}
 		for (const provider of this.sessionsProvidersService.getProviders()) {
 			if (provider.supportsLocalWorkspaces && !byLabel.has(SESSION_WORKSPACE_GROUP_LOCAL)) {
 				byLabel.set(SESSION_WORKSPACE_GROUP_LOCAL, { id: SESSION_WORKSPACE_GROUP_LOCAL });
 			}
 			for (const action of provider.browseActions) {
-				if (action.group === SESSION_WORKSPACE_GROUP_REMOTE && !remoteAgentHostsEnabled) {
+				if (action.group === SESSION_WORKSPACE_GROUP_REMOTE) {
 					continue;
 				}
 				const group = this._getTabGroup(action.group);
@@ -1402,16 +1363,10 @@ export class WorkspacePicker extends Disposable {
 		}
 
 		// Browse actions from all providers (filtered to the active tab)
-		const remoteAgentHostsEnabled = this.configurationService.getValue<boolean>(RemoteAgentHostsEnabledSettingId);
 		const allBrowseActions = this._getAllBrowseActions()
 			.map((action, index) => ({ action, index }))
-			.filter(({ action }) => remoteAgentHostsEnabled || action.group !== SESSION_WORKSPACE_GROUP_REMOTE)
+			.filter(({ action }) => action.group !== SESSION_WORKSPACE_GROUP_REMOTE)
 			.filter(({ action }) => !workspaceGroupAction?.hideWorkspaceItems || action.group !== workspaceGroupActionGroup);
-		// Remote providers with connection status — shown as dynamic rows in
-		// the Remote tab or the unified picker.
-		const remoteProviders = allProviders.filter(isAgentHostProvider).filter(p => p.connectionStatus !== undefined);
-		const includeRemoteProviders = remoteAgentHostsEnabled
-			&& (activeGroup === undefined || activeGroup === SESSION_WORKSPACE_GROUP_REMOTE);
 		if (items.length > 0 && (workspaceGroupAction || allBrowseActions.length > 0)) {
 			items.push({ kind: ActionListItemKind.Separator, label: '' });
 		}
@@ -1491,55 +1446,8 @@ export class WorkspacePicker extends Disposable {
 			}
 		});
 
-		// Inline "Manage" entries: dynamic remote provider rows + menu-contributed
-		// actions filtered by the `sessionWorkspacePickerGroup` context key.
+		// Menu-contributed manage actions, filtered by the `sessionWorkspacePickerGroup` context key.
 		const manageActions: IAction[] = [];
-		if (includeRemoteProviders) {
-			for (const provider of remoteProviders) {
-				const status = provider.connectionStatus!.get();
-				const isTunnel = provider.remoteAddress?.startsWith(TUNNEL_ADDRESS_PREFIX) === true;
-				const statusDescription = getRemoteHostStatusDescription(provider, status);
-				const action = toAction({
-					id: `workspacePicker.remote.${provider.id}`,
-					label: provider.label,
-					tooltip: statusDescription,
-					enabled: true,
-					run: () => {
-						this._hidePicker();
-						this._showRemoteHostOptionsDelayed(provider);
-					},
-				});
-				const extended = action as IWorkspacePickerAction;
-				extended.ariaLabel = localize('workspacePicker.remoteAriaLabel', "{0}, {1}", provider.label, statusDescription);
-				extended.icon = RemoteAgentHostConnectionStatus.isIncompatible(status)
-					? Codicon.warning
-					: (isTunnel ? Codicon.cloud : Codicon.remote);
-				extended.hoverContent = getStatusHover(status, provider.remoteAddress);
-				if (provider.remoteAddress) {
-					extended.onRemove = async () => {
-						await removeRemoteHost(provider, this.remoteAgentHostService, this.configurationService);
-					};
-				}
-				if (useRemoteSubmenu) {
-					const submenuAction = toAction({
-						id: action.id,
-						label: action.label,
-						tooltip: action.tooltip,
-						enabled: action.enabled,
-						run: () => setRemotePickerItem({ run: () => action.run() }),
-					});
-					Object.assign(submenuAction, {
-						icon: extended.icon,
-						hoverContent: extended.hoverContent,
-						onRemove: extended.onRemove,
-					});
-					remoteSubmenuActions.push(submenuAction);
-				} else {
-					manageActions.push(action);
-				}
-			}
-		}
-
 		const menuContextKeyService = useRemoteSubmenu
 			? this.contextKeyService.createOverlay([[SessionWorkspacePickerGroupContext.key, SESSION_WORKSPACE_GROUP_REMOTE]])
 			: this.contextKeyService;
@@ -1637,15 +1545,6 @@ export class WorkspacePicker extends Disposable {
 		return this._useConsolidatedRemoteWorkspaces()
 			? localize('workspacePicker.startFromScratch', "Start from Scratch")
 			: localize('workspacePicker.noWorkspace', "No workspace");
-	}
-
-	private _showRemoteHostOptionsDelayed(provider: IAgentHostSessionsProvider): void {
-		// Defer one tick so the action widget fully tears down (focus/DOM cleanup)
-		// before the QuickPick opens and claims focus.
-		const timeout = setTimeout(() => {
-			this.instantiationService.invokeFunction(accessor => showRemoteHostOptions(accessor, provider));
-		}, 1);
-		this._renderDisposables.add({ dispose: () => clearTimeout(timeout) });
 	}
 
 	protected _updateTriggerLabel(): void {
@@ -1762,57 +1661,12 @@ export class WorkspacePicker extends Disposable {
 	 * (incompatible, or disconnected/still connecting without on-demand connect).
 	 * Returns false for providers without connection status (e.g. local providers).
 	 */
-	protected _isProviderUnavailable(providerId: string): boolean {
-		const provider = this.sessionsProvidersService.getProvider(providerId);
-		if (!provider || !isAgentHostProvider(provider) || !provider.connectionStatus) {
-			return false;
-		}
-		const connectionStatus = provider.connectionStatus.get();
-		return RemoteAgentHostConnectionStatus.isIncompatible(connectionStatus)
-			|| (!RemoteAgentHostConnectionStatus.isConnected(connectionStatus) && !provider.canConnectOnDemand);
+	protected _isProviderUnavailable(_providerId: string): boolean {
+		return false;
 	}
 
-	private async _connectProviderOnDemand(providerId: string): Promise<boolean> {
-		const provider = this.sessionsProvidersService.getProvider(providerId);
-		if (!provider || !isAgentHostProvider(provider) || !provider.connectionStatus) {
-			return true;
-		}
-		const connectionStatus = provider.connectionStatus.get();
-		if (RemoteAgentHostConnectionStatus.isConnected(connectionStatus)) {
-			return true;
-		}
-		if (RemoteAgentHostConnectionStatus.isIncompatible(connectionStatus) || !provider.canConnectOnDemand || !provider.connect) {
-			return false;
-		}
-		const initialMessage = localize('workspacePicker.connectingRemoteAgentHost', "Connecting to {0}...", provider.label);
-		const handle = this.notificationService.notify({
-			severity: Severity.Info,
-			message: initialMessage,
-			progress: { infinite: true },
-		});
-		status(initialMessage);
-		const progressListener = provider.onDidReportConnectProgress?.(progress => {
-			if (!provider.remoteAddress || progress.connectionKey === provider.remoteAddress) {
-				handle.updateMessage(progress.message);
-				status(progress.message);
-			}
-		});
-		let connected = false;
-		try {
-			await provider.connect();
-			connected = RemoteAgentHostConnectionStatus.isConnected(provider.connectionStatus.get());
-		} catch {
-		} finally {
-			progressListener?.dispose();
-			handle.close();
-		}
-		if (connected) {
-			return true;
-		}
-		const message = localize('workspacePicker.connectRemoteAgentHostFailed', "Failed to connect to {0}.", provider.label);
-		this.notificationService.error(message);
-		status(message);
-		return false;
+	private async _connectProviderOnDemand(_providerId: string): Promise<boolean> {
+		return true;
 	}
 
 	protected _isSelectedFolder(folderUri: URI | undefined): boolean {
@@ -1964,72 +1818,8 @@ export class WorkspacePicker extends Disposable {
 		}
 	}
 
-	/**
-	 * When restoring a workspace whose provider isn't currently Connected,
-	 * watch the connection status. Fires `onDidSelectWorkspace(undefined)`
-	 * (which the view pane converts to `unsetNewSession()`) if:
-	 *   - the status transitions to Disconnected after we start watching, or
-	 *   - the status is still not Connected after a short grace period.
-	 *
-	 * The grace period covers a race: provider state can transition synchronously
-	 * inside provider registration before our autorun's first read, so we may
-	 * never observe an explicit Disconnected transition. The timer ensures we
-	 * eventually fall back instead of leaving the picker showing an unreachable
-	 * remote with no session.
-	 *
-	 * Has no effect once the user makes an explicit pick (`_userHasPicked`).
-	 */
-	private _watchForConnectionFailure(resolved: IResolvedFolderWorkspace): void {
-		const provider = this.sessionsProvidersService.getProvider(resolved.providerId);
-		if (!provider || !isAgentHostProvider(provider) || !provider.connectionStatus) {
-			return;
-		}
-		const connStatus = provider.connectionStatus;
-		if (RemoteAgentHostConnectionStatus.isConnected(connStatus.get())) {
-			return;
-		}
-
-		const folderUri = resolved.workspace.folders[0]?.root;
-		if (!folderUri) {
-			return;
-		}
-
-		const store = new DisposableStore();
-		this._connectionStatusWatch.value = store;
-
-		const fallback = () => {
-			this._connectionStatusWatch.clear();
-			if (!this._userHasPicked && this._isSelectedFolder(folderUri)) {
-				this._selectedFolderUri = undefined;
-				this._selectedResolved = undefined;
-				this._preselectionSource = NewSessionWorkspacePreselectionSource.None;
-				this._updateTriggerLabel();
-				this._onDidChangeSelection.fire();
-				this._onDidSelectWorkspace.fire(undefined);
-			}
-		};
-
-		let isFirstRun = true;
-		store.add(autorun(reader => {
-			const status = connStatus.read(reader);
-			const isBusy = RemoteAgentHostConnectionStatus.isConnecting(status)
-				|| RemoteAgentHostConnectionStatus.isReconnecting(status);
-			if (RemoteAgentHostConnectionStatus.isConnected(status)) {
-				this._connectionStatusWatch.clear();
-			} else if (!isBusy && !isFirstRun) {
-				fallback();
-			}
-			isFirstRun = false;
-		}));
-
-		// Safety net: if the connection hasn't succeeded by the grace period,
-		// fall back. Catches the case where the provider's status flips before
-		// our autorun subscribes (so we never observe a transition).
-		disposableTimeout(() => {
-			if (!RemoteAgentHostConnectionStatus.isConnected(connStatus.get())) {
-				fallback();
-			}
-		}, RESTORE_CONNECT_GRACE_MS, store);
+	private _watchForConnectionFailure(_resolved: IResolvedFolderWorkspace): void {
+		// Remote agent hosts are gone. Restored local and GitHub workspaces need no connection watch.
 	}
 
 	// -- Recent workspaces (sessions' own history) --

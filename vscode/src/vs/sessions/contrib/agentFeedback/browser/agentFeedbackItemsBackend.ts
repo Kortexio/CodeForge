@@ -10,13 +10,11 @@ import { IRange } from '../../../../editor/common/core/range.js';
 import { IAgentConnection } from '../../../../platform/agentHost/common/agentService.js';
 import { IAgentSubscription } from '../../../../platform/agentHost/common/state/agentSubscription.js';
 import { ActionType } from '../../../../platform/agentHost/common/state/protocol/common/actions.js';
-import { Annotation, AnnotationEntry, AnnotationsState, StateComponents, StringOrMarkdown } from '../../../../platform/agentHost/common/state/sessionState.js';
+import { Annotation, AnnotationEntry, AnnotationsState, StringOrMarkdown } from '../../../../platform/agentHost/common/state/sessionState.js';
 import { TextRange } from '../../../../platform/agentHost/common/state/protocol/common/state.js';
 import { authorForFeedbackKind, feedbackAnnotationEntryMeta, FEEDBACK_ANNOTATION_META_KEY, readFeedbackAnnotationMeta, resolveFeedbackEntryAuthor, type AgentFeedbackKindValue, type AgentFeedbackStateValue, type IFeedbackAnnotationMeta, type IFeedbackPullRequest } from '../../../../platform/agentHost/common/meta/agentFeedbackAnnotations.js';
 import { ICodeReviewSuggestion } from '../../codeReview/browser/codeReviewService.js';
-import { IAgentHostSessionsProvider, isAgentHostProviderId } from '../../../common/agentHostSessionsProvider.js';
 import { ISessionsManagementService } from '../../../services/sessions/common/sessionsManagement.js';
-import { ISessionsProvidersService } from '../../../services/sessions/browser/sessionsProvidersService.js';
 import { AgentFeedbackKind, AgentFeedbackState, IAgentFeedback, IAgentFeedbackReply } from './agentFeedbackModel.js';
 
 // --- Backend interface --------------------------------------------------------
@@ -323,14 +321,12 @@ interface ITrackedChannel {
  * via the `annotations/set` upsert (and `annotations/removed`) actions, with
  * feedback semantics carried in {@link Annotation._meta}.
  *
- * A per-session subscription is acquired lazily and held for the backend's
- * lifetime so reads are synchronous and server-driven changes surface via
- * {@link onDidChangeItems}. A local cache backs reads before the first
- * snapshot arrives.
+ * Providers no longer expose an annotations channel, so this backend does not
+ * open one. Reads and writes use the local cache, and {@link onDidChangeItems}
+ * fires for those local mutations. A previously tracked channel, if any, is
+ * still released when its session is deleted.
  */
 export class AnnotationsAgentFeedbackItemsBackend extends Disposable implements IAgentFeedbackItemsBackend {
-
-	private static readonly OWNER = 'AnnotationsAgentFeedbackItemsBackend';
 
 	private readonly _onDidChangeItems = this._register(new Emitter<URI>());
 	readonly onDidChangeItems = this._onDidChangeItems.event;
@@ -357,14 +353,10 @@ export class AnnotationsAgentFeedbackItemsBackend extends Disposable implements 
 
 	constructor(
 		@ISessionsManagementService private readonly _sessionsManagementService: ISessionsManagementService,
-		@ISessionsProvidersService private readonly _sessionsProvidersService: ISessionsProvidersService,
 	) {
 		super();
 
-		// Release a session's annotations subscription when the session is
-		// permanently deleted. Otherwise the per-session wire subscription
-		// acquired lazily in `_ensureChannel` would be held for the lifetime of
-		// this (singleton-owned) backend.
+		// Drop any tracked channel and cache when the session is permanently deleted.
 		this._register(this._sessionsManagementService.onDidDeleteSession(session => this._releaseChannel(session.resource)));
 	}
 
@@ -471,61 +463,6 @@ export class AnnotationsAgentFeedbackItemsBackend extends Disposable implements 
 		return items;
 	}
 
-	/**
-	 * Fire {@link onDidChangeItems} only when the session's feedback set actually
-	 * changed. The annotations channel is generic and may carry annotations from
-	 * other features; without this guard their churn would bump feedback recency
-	 * ordering and navigation even though no feedback changed.
-	 */
-	private _onAnnotationsChange(sessionResource: URI): void {
-		const key = sessionResource.toString();
-		const channel = this._channelBySession.get(key);
-		if (!channel) {
-			return;
-		}
-		// Fire once when the snapshot first arrives so consumers learn that the
-		// feedback set is now authoritative, even if it is empty (and thus has
-		// the same — empty — signature as before loading).
-		if (this._hasSnapshot(channel.subscription) && !this._loadedBySession.has(key)) {
-			this._loadedBySession.add(key);
-			this._signatureBySession.set(key, this._feedbackSignature(channel.subscription));
-			this._onDidChangeItems.fire(sessionResource);
-			return;
-		}
-		const signature = this._feedbackSignature(channel.subscription);
-		if (this._signatureBySession.get(key) === signature) {
-			return;
-		}
-		this._signatureBySession.set(key, signature);
-		this._onDidChangeItems.fire(sessionResource);
-	}
-
-	/**
-	 * A stable signature of the feedback-bearing annotations in the
-	 * subscription's current snapshot (sorted by id). Excludes annotations
-	 * without feedback metadata so unrelated annotation activity on the shared
-	 * channel is ignored.
-	 */
-	private _feedbackSignature(subscription: IAgentSubscription<AnnotationsState>): string {
-		const value = subscription.value;
-		if (!value || value instanceof Error) {
-			return '';
-		}
-		const feedback = value.annotations
-			.map(annotation => ({ annotation, meta: readFeedbackMeta(annotation) }))
-			.filter(({ annotation, meta }) => meta !== undefined && (annotation.entries?.length ?? 0) > 0)
-			.map(({ annotation, meta }) => ({
-				id: annotation.id,
-				resource: annotation.resource,
-				range: annotation.range,
-				resolved: annotation.resolved,
-				entries: annotation.entries,
-				meta,
-			}))
-			.sort((a, b) => a.id.localeCompare(b.id));
-		return JSON.stringify(feedback);
-	}
-
 	private _cacheUpsert(feedback: IAgentFeedback): void {
 		const key = feedback.sessionResource.toString();
 		let items = this._cacheBySession.get(key);
@@ -564,41 +501,7 @@ export class AnnotationsAgentFeedbackItemsBackend extends Disposable implements 
 	}
 
 	private _ensureChannel(sessionResource: URI): ITrackedChannel | undefined {
-		const key = sessionResource.toString();
-		const existing = this._channelBySession.get(key);
-		if (existing) {
-			return existing;
-		}
-
-		const session = this._sessionsManagementService.getSession(sessionResource);
-		if (!session || !isAgentHostProviderId(session.providerId)) {
-			return undefined;
-		}
-		const provider = this._sessionsProvidersService.getProvider<IAgentHostSessionsProvider>(session.providerId);
-		if (!provider?.getFeedbackAnnotationsChannel) {
-			return undefined;
-		}
-		const resolved = provider.getFeedbackAnnotationsChannel(session.sessionId);
-		if (!resolved) {
-			return undefined;
-		}
-
-		const store = new DisposableStore();
-		const ref = store.add(resolved.connection.getSubscription(StateComponents.Annotations, resolved.annotationsUri, AnnotationsAgentFeedbackItemsBackend.OWNER));
-		const channel: ITrackedChannel = {
-			connection: resolved.connection,
-			annotationsUri: resolved.annotationsUri,
-			subscription: ref.object,
-		};
-		this._signatureBySession.set(key, this._feedbackSignature(ref.object));
-		if (this._hasSnapshot(ref.object)) {
-			this._loadedBySession.add(key);
-		}
-		store.add(ref.object.onDidChange(() => this._onAnnotationsChange(sessionResource)));
-
-		this._channels.set(key, store);
-		this._channelBySession.set(key, channel);
-		this._sessionResourceByKey.set(key, sessionResource);
-		return channel;
+		// Agent host providers no longer expose an annotations channel.
+		return this._channelBySession.get(sessionResource.toString());
 	}
 }

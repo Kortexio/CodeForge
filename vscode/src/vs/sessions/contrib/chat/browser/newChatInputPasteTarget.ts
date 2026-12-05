@@ -6,25 +6,21 @@
 import { ICodeEditor } from '../../../../editor/browser/editorBrowser.js';
 import { URI } from '../../../../base/common/uri.js';
 import { IRange, Range } from '../../../../editor/common/core/range.js';
-import { OffsetRange } from '../../../../editor/common/core/ranges/offsetRange.js';
 import { IChatPasteTarget } from '../../../../workbench/contrib/chat/browser/chat.js';
 import { isTerminalCommandPaste } from '../../../../workbench/contrib/chat/browser/chatTerminalCommandPaste.js';
 import { IChatRequestVariableEntry } from '../../../../workbench/contrib/chat/common/attachments/chatVariableEntries.js';
 import { IDynamicVariable } from '../../../../workbench/contrib/chat/common/attachments/chatVariables.js';
-import { AgentHostInputCompletionHandler } from './agentHostInputCompletions.js';
 import { INewChatAttachments } from './newChatContextAttachments.js';
 
 /**
  * Exposes the Agents window composer to the shared chat paste pipeline. Inline
- * references are tracked by the completion handler, which owns their decorations
- * and outbound ranges.
+ * references are stored as context attachments.
  */
 export class NewChatInputPasteTarget implements IChatPasteTarget {
 
 	constructor(
 		private readonly editor: ICodeEditor,
 		private readonly contextAttachments: INewChatAttachments,
-		private readonly completionHandler: AgentHostInputCompletionHandler,
 		private readonly getTerminalCommandPrefix: () => string | undefined,
 		private readonly getSessionResource: () => URI | undefined,
 		private readonly inputUri: URI,
@@ -49,14 +45,12 @@ export class NewChatInputPasteTarget implements IChatPasteTarget {
 
 	removeAttachments(ids: readonly string[]): void {
 		for (const id of ids) {
-			this.completionHandler.forgetReference(id);
 			this.contextAttachments.removeAttachment(id);
 		}
 	}
 
-	addInlineAttachment(entry: IChatRequestVariableEntry, text: string, range: IRange): void {
-		const offsetRange = this.toOffsetRange(range, text.length);
-		this.completionHandler.acceptCompletion({ ...entry, range: offsetRange }, text, offsetRange);
+	addInlineAttachment(entry: IChatRequestVariableEntry, _text: string, _range: IRange): void {
+		this.contextAttachments.addAttachments(entry);
 	}
 
 	addInlineReference(_reference: IDynamicVariable): void {
@@ -79,9 +73,4 @@ export class NewChatInputPasteTarget implements IChatPasteTarget {
 		});
 	}
 
-	private toOffsetRange(range: IRange, length: number): OffsetRange {
-		const model = this.editor.getModel();
-		const start = model ? model.getOffsetAt(Range.getStartPosition(range)) : 0;
-		return new OffsetRange(start, start + length);
-	}
 }
