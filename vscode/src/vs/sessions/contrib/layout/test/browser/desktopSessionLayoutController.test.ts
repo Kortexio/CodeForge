@@ -400,6 +400,23 @@ suite('LayoutController (desktop)', () => {
 			'issue editors should hide the detail panel'
 		);
 
+		harness.partVisibility.set(Parts.AUXILIARYBAR_PART, true);
+		harness.setPartHiddenCalls = [];
+		const codeForgeSettingsEditor = Object.create(WebviewInput.prototype) as WebviewInput;
+		Object.defineProperties(codeForgeSettingsEditor, {
+			viewType: { value: 'mainThreadWebview-codeforge.settings' },
+			providerId: { value: 'codeforge.settings' },
+		});
+		harness.activeEditorInput = codeForgeSettingsEditor;
+		harness.onDidActiveEditorChange.fire();
+		assert.strictEqual(hasDockedDetails(), false, 'CodeForge Settings should clear the editor chevron context');
+		await timeout(0);
+
+		assert.ok(
+			harness.setPartHiddenCalls.some(c => c.part === Parts.AUXILIARYBAR_PART && c.hidden === true),
+			'CodeForge Settings should hide the detail panel'
+		);
+
 		harness.activeEditorInput = pullRequestEditor;
 		harness.onDidActiveEditorChange.fire();
 		await timeout(0);

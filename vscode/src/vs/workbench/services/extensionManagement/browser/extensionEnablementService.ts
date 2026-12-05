@@ -665,6 +665,12 @@ export class ExtensionEnablementService extends Disposable implements IWorkbench
 	}
 
 	private _isDisabledByUnification(identifier: IExtensionIdentifier): boolean {
+		// Unification hides the legacy completions extension once the chat
+		// extension replaces it. CodeForge is both ids, so disabling it would
+		// remove the only agent.
+		if (!this._completionsExtensionId || this._completionsExtensionId === this._chatExtensionId) {
+			return false;
+		}
 		return this._extensionUnificationEnabled && identifier.id.toLowerCase() === this._completionsExtensionId;
 	}
 

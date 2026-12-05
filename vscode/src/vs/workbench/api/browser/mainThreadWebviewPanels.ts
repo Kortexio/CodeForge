@@ -17,7 +17,7 @@ import { WebviewIconPath, WebviewInput } from '../../contrib/webviewPanel/browse
 import { IWebViewShowOptions, IWebviewWorkbenchService } from '../../contrib/webviewPanel/browser/webviewWorkbenchService.js';
 import { editorGroupToColumn } from '../../services/editor/common/editorGroupColumn.js';
 import { GroupLocation, GroupsOrder, IEditorGroup, IEditorGroupsService, preferredSideBySideGroupDirection } from '../../services/editor/common/editorGroupsService.js';
-import { ACTIVE_GROUP, IEditorService, PreferredGroup, SIDE_GROUP } from '../../services/editor/common/editorService.js';
+import { ACTIVE_GROUP, IEditorService, MODAL_GROUP, PreferredGroup, SIDE_GROUP } from '../../services/editor/common/editorService.js';
 import { IExtensionService } from '../../services/extensions/common/extensions.js';
 import { IExtHostContext } from '../../services/extensions/common/extHostCustomers.js';
 import * as extHostProtocol from '../common/extHost.protocol.js';
@@ -155,11 +155,11 @@ export class MainThreadWebviewPanels extends Disposable implements extHostProtoc
 		initData: extHostProtocol.IWebviewInitData,
 		showOptions: extHostProtocol.WebviewPanelShowOptions,
 	): void {
-		const targetGroup = this.getTargetGroupFromShowOptions(showOptions);
-		const mainThreadShowOptions: IWebViewShowOptions = showOptions ? {
-			preserveFocus: !!showOptions.preserveFocus,
+		const targetGroup = this.modalGroupForCodeForgeSettings(viewType) ?? this.getTargetGroupFromShowOptions(showOptions);
+		const mainThreadShowOptions: IWebViewShowOptions = {
+			preserveFocus: !!showOptions?.preserveFocus,
 			group: targetGroup
-		} : {};
+		};
 
 		const extension = reviveWebviewExtension(extensionData);
 		const origin = this.webviewOriginStore.getOrigin(viewType, extension.id);
@@ -201,8 +201,16 @@ export class MainThreadWebviewPanels extends Disposable implements extHostProtoc
 			return;
 		}
 
-		const targetGroup = this.getTargetGroupFromShowOptions(showOptions);
+		const targetGroup = this.modalGroupForCodeForgeSettings(webview.providerId) ?? this.getTargetGroupFromShowOptions(showOptions);
 		this._webviewWorkbenchService.revealWebview(webview, targetGroup, !!showOptions.preserveFocus);
+	}
+
+	/**
+	 * CodeForge Settings is the product settings page. It opens in the same
+	 * centered modal editor VS Code uses for Settings, not as a side-pane tab.
+	 */
+	private modalGroupForCodeForgeSettings(viewType: string | undefined): typeof MODAL_GROUP | undefined {
+		return viewType === 'codeforge.settings' ? MODAL_GROUP : undefined;
 	}
 
 	private getTargetGroupFromShowOptions(showOptions: extHostProtocol.WebviewPanelShowOptions): PreferredGroup {

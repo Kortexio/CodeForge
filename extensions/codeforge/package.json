@@ -572,7 +572,8 @@
       "chat.commandCenter.enabled": false,
       "chat.agentsControl.enabled": "hidden",
       "chat.unifiedAgentsBar.enabled": false,
-      "chat.disableAIFeatures": true
+      "chat.disableAIFeatures": false,
+      "chat.extensionUnification.enabled": false
     },
     "menus": {
       "view/title": [

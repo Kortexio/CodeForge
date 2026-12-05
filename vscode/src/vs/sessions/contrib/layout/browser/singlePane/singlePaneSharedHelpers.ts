@@ -20,6 +20,7 @@ const MARKDOWN_EDITOR_VIEW_TYPES = new Set([
 ]);
 const PULL_REQUEST_OVERVIEW_VIEW_TYPE = 'PullRequestOverview';
 const ISSUE_OVERVIEW_VIEW_TYPE = 'IssueOverview';
+const CODEFORGE_SETTINGS_VIEW_TYPE = 'codeforge.settings';
 
 /** Whether every group in the main editor part is empty (used by both the detail-panel and side-pane-visibility logic to detect an empty side pane). */
 export function isMainPartEmpty(editorGroupsService: IEditorGroupsService): boolean {
@@ -48,12 +49,17 @@ export function isFileEditorInput(editor: EditorInput): boolean {
 	return editor instanceof EmptyFileEditorInput || editor instanceof FileEditorInput;
 }
 
+function isFullPageWebview(editor: WebviewInput, viewType: string): boolean {
+	return editor.viewType === viewType
+		|| editor.providerId === viewType
+		|| editor.viewType === `mainThreadWebview-${viewType}`;
+}
+
 /** Whether `editor` owns its full presentation and must hide the docked Details panel. */
 export function isEditorWithoutDockedDetails(editor: EditorInput): boolean {
 	return editor instanceof BrowserEditorInput
 		|| (editor instanceof WebviewInput
-			&& (editor.viewType === PULL_REQUEST_OVERVIEW_VIEW_TYPE
-				|| editor.providerId === PULL_REQUEST_OVERVIEW_VIEW_TYPE
-				|| editor.viewType === ISSUE_OVERVIEW_VIEW_TYPE
-				|| editor.providerId === ISSUE_OVERVIEW_VIEW_TYPE));
+			&& (isFullPageWebview(editor, PULL_REQUEST_OVERVIEW_VIEW_TYPE)
+				|| isFullPageWebview(editor, ISSUE_OVERVIEW_VIEW_TYPE)
+				|| isFullPageWebview(editor, CODEFORGE_SETTINGS_VIEW_TYPE)));
 }

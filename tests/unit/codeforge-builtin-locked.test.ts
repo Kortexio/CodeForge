@@ -16,6 +16,14 @@ describe('CodeForge built-in lock', () => {
 		expect(src).toContain('Cannot disable the CodeForge extension. It is part of the application.');
 	});
 
+	it('opens CodeForge Settings in the centered modal editor', () => {
+		const src = fs.readFileSync(
+			path.join(root, 'vscode/src/vs/workbench/api/browser/mainThreadWebviewPanels.ts'),
+			'utf8'
+		);
+		expect(src).toContain("viewType === 'codeforge.settings' ? MODAL_GROUP : undefined");
+	});
+
 	it('hides kortexio.codeforge from the extension list and refuses uninstall', () => {
 		const src = fs.readFileSync(
 			path.join(root, 'vscode/src/vs/workbench/contrib/extensions/browser/extensionsWorkbenchService.ts'),

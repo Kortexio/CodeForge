@@ -532,17 +532,19 @@
 	color: currentColor;
 }
 
-.onboarding-a-provider-mark.google {
-	background-image: url('../../../chat/browser/chatSetup/media/google.svg');
-}
-
-.monaco-workbench.hc-light .onboarding-a-provider-mark.apple,
-.monaco-workbench.vs .onboarding-a-provider-mark.apple {
-	background-image: url('../../../chat/browser/chatSetup/media/apple-light.svg');
-}
-
+.onboarding-a-provider-mark.google,
 .onboarding-a-provider-mark.apple {
-	background-image: url('../../../chat/browser/chatSetup/media/apple-dark.svg');
+	background-image: none;
+	font-size: 13px;
+	font-weight: 600;
+}
+
+.onboarding-a-provider-mark.google::before {
+	content: "G";
+}
+
+.onboarding-a-provider-mark.apple::before {
+	content: "A";
 }
 
 /* Personalize step */

@@ -4,9 +4,10 @@
  *--------------------------------------------------------------------------------------------*/
 
 import { Event } from '../../../base/common/event.js';
-import type { IDisposable } from '../../../base/common/lifecycle.js';
+import { Disposable, type IDisposable } from '../../../base/common/lifecycle.js';
 import type { URI } from '../../../base/common/uri.js';
 import { createDecorator } from '../../instantiation/common/instantiation.js';
+import { InstantiationType, registerSingleton } from '../../instantiation/common/extensions.js';
 import type { IAgentConnection } from './agentService.js';
 import type { DefaultChangesetKind } from './changesetUri.js';
 
@@ -150,3 +151,38 @@ export interface IAgentHostConnectionsService {
 	 */
 	resolveSessionResource(sessionResource: URI): IAgentHostSessionResolution | undefined;
 }
+
+/**
+ * The Agent Host runtime is gone, so there is no ambient or remote connection
+ * to resolve. Lookups return nothing. Reading {@link ambientConnection} fails
+ * instead of pretending a host is connected.
+ */
+export class NullAgentHostConnectionsService implements IAgentHostConnectionsService {
+	declare readonly _serviceBrand: undefined;
+
+	readonly onDidChangeConnections = Event.None;
+	readonly onDidChangeSessionResolution = Event.None;
+	readonly connections: readonly IAgentHostConnectionInfo[] = [];
+
+	get ambientConnection(): IAgentConnection {
+		throw new Error('Agent Host connections are not available.');
+	}
+
+	getConnectionByAuthority(_authority: string): IAgentConnection | undefined {
+		return undefined;
+	}
+
+	getConnectionByAddress(_address: string): IAgentConnection | undefined {
+		return undefined;
+	}
+
+	registerSessionResolutionPolicy(_authority: string, _policy: IAgentHostSessionResolutionPolicy): IDisposable {
+		return Disposable.None;
+	}
+
+	resolveSessionResource(_sessionResource: URI): IAgentHostSessionResolution | undefined {
+		return undefined;
+	}
+}
+
+registerSingleton(IAgentHostConnectionsService, NullAgentHostConnectionsService, InstantiationType.Delayed);

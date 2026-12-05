@@ -57,8 +57,11 @@ product.configurationDefaults = {
 	'chat.commandCenter.enabled': false,
 	'chat.agentsControl.enabled': 'hidden',
 	'chat.unifiedAgentsBar.enabled': false,
-	// Hide built-in Copilot/Chat chrome; CodeForge ships its own Agent webview.
-	'chat.disableAIFeatures': true,
+	// Copilot is gone. Leaving this true hides the CodeForge chat agent.
+	'chat.disableAIFeatures': false,
+	// Unification disables defaultChatAgent.extensionId. That id is CodeForge,
+	// the same extension as chatExtensionId, so the default would hide the agent.
+	'chat.extensionUnification.enabled': false,
 	// Code-OSS lacks Microsoft's extension signing infrastructure.
 	'extensions.verifySignature': false,
 	// CodeForge is a local agent IDE. Do not put every folder in Restricted Mode.
