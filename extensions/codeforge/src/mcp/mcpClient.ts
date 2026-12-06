@@ -13,6 +13,7 @@ import { McpServerConfig } from '../settings/aiSettingsStore';
 import { parseEnvFile } from './mcpJsonFile';
 import { formatMcpResult } from './mcpResultFormat';
 import { formatMcpFailureEntry } from './mcpFailureKind';
+import { publishMcpDescriptors } from '../agent/mcpDescriptors';
 
 const MCP_HTTP_TIMEOUT_MS = 12_000;
 
@@ -237,6 +238,12 @@ export class McpClientManager {
 			}
 
 			killMap(snap.processes);
+			void publishMcpDescriptors(this.tools.map(tool => ({
+				server: tool.serverName,
+				name: tool.name,
+				description: tool.description,
+				inputSchema: tool.inputSchema,
+			}))).catch(() => undefined);
 			this.lastRefreshSummary =
 				failures.length === 0
 					? `Loaded ${this.tools.length} tool(s) from ${enabled.length} server(s).`

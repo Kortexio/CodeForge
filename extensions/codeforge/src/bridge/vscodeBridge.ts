@@ -7,23 +7,26 @@
 
 import * as vscode from 'vscode';
 import * as path from 'path';
-import * as fs from 'fs';
 import { resolveSandboxLevel, runSandboxed } from '../sandbox/runtime';
 import { decodeConsoleBuffer } from '../sandbox/consoleDecode';
 import { killProcessTree } from '../sandbox/processKill';
 import { prepareWindowsCommand } from './shellPrep';
 import { assertWorkspaceWriteAllowed } from './workspaceWriteGate';
 import { clipBuildOutput, clipData, looksLikeBuildTestOutput } from '../agent/clip';
-import { applyEdit, excerptAround } from '../agent/editTool';
+import { applyEdit, excerptAround, similarEditNote } from '../agent/editTool';
 import { applyPatchHunk, parsePatch } from '../agent/applyPatch';
 import { documentSymbolRanges, formatOutlineBlock } from '../intelligence/lspBridge';
 import { getEditJournal, type EditJournal } from '../agent/editJournal';
+import { isHarnessPrivatePath, WORKSPACE_SEARCH_EXCLUDE } from '../agent/harnessPaths';
+import { writeTerminalSnapshot } from '../agent/terminalSnapshots';
 
 export interface BridgeToolCall {
     id: string;
     name: string;
     arguments: Record<string, unknown>;
     abortSignal?: AbortSignal;
+    /** Profile knob. Undefined keeps the edit tool default (similar match on). */
+    similarEdit?: boolean;
 }
 
 export interface BridgeToolResult {
@@ -129,7 +132,8 @@ export class VSCodeAIBridge {
                     String(args.path),
                     String(args.old_string ?? ''),
                     String(args.new_string ?? ''),
-                    args.replace_all === true || args.replace_all === 'true'
+                    args.replace_all === true || args.replace_all === 'true',
+                    toolCall.similarEdit
                 );
             case 'apply_patch':
                 return this.applyPatchFile(
@@ -317,6 +321,7 @@ export class VSCodeAIBridge {
         }
         const beforeFp = this.diagnosticsFingerprint(uri);
         await vscode.workspace.fs.writeFile(uri, Buffer.from(content, 'utf8'));
+        this.journal().rememberWritten(filePath, content);
         try {
             const doc = await vscode.workspace.openTextDocument(uri);
             await vscode.window.showTextDocument(doc, { preview: false, preserveFocus: true });
@@ -341,7 +346,8 @@ export class VSCodeAIBridge {
         filePath: string,
         oldString: string,
         newString: string,
-        replaceAll: boolean
+        replaceAll: boolean,
+        similarEdit?: boolean
     ): Promise<string> {
         await assertWorkspaceWriteAllowed('edit', [filePath], this.getWorkspaceRoot());
         try {
@@ -353,7 +359,9 @@ export class VSCodeAIBridge {
         if (current === undefined) {
             throw new Error(`FILE_NOT_FOUND: ${filePath} — use write to create a new file.`);
         }
-        const result = applyEdit(current, oldString, newString, replaceAll);
+        const result = applyEdit(current, oldString, newString, replaceAll, {
+            similar: similarEdit !== false,
+        });
         if (!result.ok) {
             throw new Error(`edit ${filePath}: ${result.error}`);
         }
@@ -368,9 +376,11 @@ export class VSCodeAIBridge {
         const uri = this.resolveUri(filePath);
         const beforeFp = this.diagnosticsFingerprint(uri);
         await vscode.workspace.fs.writeFile(uri, Buffer.from(result.text, 'utf8'));
+        this.journal().rememberWritten(filePath, result.text);
         const excerpt = clipData(excerptAround(result.text, result.firstLine, newString), 4000);
         const total = result.text.split(/\r?\n/).length;
-        const base = `Edited ${filePath} (${result.count} replacement${result.count > 1 ? 's' : ''}; file now ${total} lines)\n${excerpt}`;
+        const similarNote = similarEditNote(result);
+        const base = `Edited ${filePath} (${result.count} replacement${result.count > 1 ? 's' : ''}; file now ${total} lines)${similarNote}\n${excerpt}`;
         return `${base}\n${await this.pollDiagnosticsAfterEdit(uri, filePath, beforeFp)}`;
     }
 
@@ -401,6 +411,7 @@ export class VSCodeAIBridge {
 				const uri = this.resolveUri(hunk.path);
 				const beforeFp = this.diagnosticsFingerprint(uri);
 				await vscode.workspace.fs.writeFile(uri, Buffer.from(hunk.contents, 'utf8'));
+				this.journal().rememberWritten(hunk.path, hunk.contents);
 				applied.push(`A ${hunk.path}`);
 				diagPaths.push(
 					await this.pollDiagnosticsAfterEdit(uri, hunk.path, beforeFp)
@@ -425,6 +436,7 @@ export class VSCodeAIBridge {
 			const uri = this.resolveUri(dest);
 			const beforeFp = this.diagnosticsFingerprint(uri);
 			await vscode.workspace.fs.writeFile(uri, Buffer.from(updated.text, 'utf8'));
+			this.journal().rememberWritten(dest, updated.text);
 			if (hunk.movePath && hunk.movePath !== hunk.path) {
 				await vscode.workspace.fs.delete(this.resolveUri(hunk.path));
 			}
@@ -539,7 +551,7 @@ export class VSCodeAIBridge {
         const include = searchPath
             ? new vscode.RelativePattern(this.resolveUri(searchPath), '**/*')
             : '**/*';
-        const exclude = '**/{node_modules,.git,bin,obj,dist,out,.vs}/**';
+        const exclude = WORKSPACE_SEARCH_EXCLUDE;
 
         const ws = vscode.workspace as typeof vscode.workspace & {
             findTextInFiles?: (
@@ -569,6 +581,7 @@ export class VSCodeAIBridge {
                         exclude,
                     },
                     result => {
+                        if (isHarnessPrivatePath(result.uri.fsPath)) return;
                         const line = (result.ranges?.[0]?.[0]?.start.line ?? 0) + 1;
                         const preview = result.preview?.text?.trim() ?? '';
                         matches.push(`${result.uri.fsPath}:${line}: ${preview}`);
@@ -596,6 +609,7 @@ export class VSCodeAIBridge {
             }
             for (const uri of results) {
                 if (matches.length >= 60) break;
+                if (isHarnessPrivatePath(uri.fsPath)) continue;
                 try {
                     const bytes = await vscode.workspace.fs.readFile(uri);
                     const text = Buffer.from(bytes).toString('utf8');
@@ -893,6 +907,16 @@ export class VSCodeAIBridge {
             if (result.aborted) out += '\n\n[Aborted by user — Stop]';
             if (result.timedOut) out += '\n\n[Timeout]';
             this.output.appendLine(out.slice(0, 2500));
+            writeTerminalSnapshot({
+                workspaceRoot: cwd,
+                id: `fg-${Date.now().toString(36)}`,
+                cwd: prepared.cwd,
+                command: prepared.display,
+                started: new Date().toISOString(),
+                exitCode: exit,
+                running: false,
+                output: raw,
+            });
             return out;
         }
 

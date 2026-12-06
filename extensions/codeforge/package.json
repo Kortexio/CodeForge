@@ -111,6 +111,11 @@
         "icon": "$(history)"
       },
       {
+        "command": "codeforge.aiAttributionReport",
+        "title": "AI Attribution Report",
+        "category": "CodeForge AI"
+      },
+      {
         "command": "codeforge.runTask",
         "title": "Run AI Task",
         "category": "CodeForge AI"

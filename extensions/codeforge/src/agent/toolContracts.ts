@@ -183,6 +183,8 @@ export const TOOL_DESCRIPTIONS = {
 	list: 'List one directory (non-recursive by default). path required. Set recursive true only for shallow trees; prefer a subfolder over the workspace root.',
 	search:
 		'Regex/text search across workspace files. pattern required; optional path to scope. Prefer after retrieve when you already have a concrete pattern from a tool result; do not serial-grep the repo.',
+	search_history:
+		'Search earlier chats in this workspace. query required; optional limit. Returns the session, title, date, a snippet, and the transcript file. Use search on that file for a keyword before reading a small window. Do not read the whole transcript.',
 	retrieve:
 		'Semantic/lexical top-k code snippets for a natural-language query. Prefer for “where is X?” and for locating code from a tool-error symptom before search/list. query required; optional k (default 6).',
 	delete: 'Delete a file at path. Irreversible in the workspace — use only when the task requires removal.',

@@ -216,6 +216,8 @@ describe('edit tool', () => {
 		expect(r.ok).toBe(false);
 		if (!r.ok) {
 			expect(r.error).toContain('not found');
+			expect(r.error).not.toContain('must match exactly');
+			expect(r.error).toContain('Closest window:');
 			expect(r.error).toMatch(/\d+\|\s+int [XY]/);
 		}
 	});

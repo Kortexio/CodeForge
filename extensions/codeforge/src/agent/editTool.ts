@@ -7,11 +7,35 @@
  * 2. Unicode-normalized (smart quotes, dashes, NBSP)
  * 3. Line-wise ignoring trailing whitespace
  * 4. Indent-tolerant (tabs vs spaces / indent depth) when exactly one match
+ * 5. Similar window (unique, not replace_all): context lines keep the file's bytes
  */
 
+export type EditStrategy = 'exact' | 'similar';
+
 export type EditResult =
-	| { ok: true; text: string; count: number; firstLine: number; alreadyApplied?: boolean }
+	| {
+			ok: true;
+			text: string;
+			count: number;
+			firstLine: number;
+			lastLine?: number;
+			alreadyApplied?: boolean;
+			strategy?: EditStrategy;
+			score?: number;
+	  }
 	| { ok: false; error: string };
+
+/** Starting thresholds for the similar window. Tuned against edit-miss fixtures. */
+export const SIMILAR_MIN_AVG = 0.85;
+export const SIMILAR_MIN_LINE = 0.6;
+export const SIMILAR_MARGIN = 0.1;
+export const SIMILAR_SINGLE_MIN = 0.9;
+export const SIMILAR_SINGLE_MIN_CHARS = 15;
+
+export type ApplyEditOptions = {
+	/** Profile knob `mutations.similarEditMatch`. Default true. */
+	similar?: boolean;
+};
 
 interface Match {
 	start: number;
@@ -20,13 +44,21 @@ interface Match {
 
 const CRLF = '\r\n';
 
-/** `  12|code` prefixes copied from read output. */
+const READ_LINE_PREFIX = /^\s*\d+\|/;
+
+/** `  12|code` prefixes copied from read output. Strips per line when most non-empty lines carry the prefix. */
 export function stripReadLineNumbers(s: string): string {
 	const lines = s.split('\n');
 	const nonempty = lines.filter(l => l.trim());
 	if (!nonempty.length) return s;
-	const numbered = nonempty.every(l => /^\s*\d+\|/.test(l));
-	return numbered ? lines.map(l => l.replace(/^\s*\d+\|/, '')).join('\n') : s;
+	const numbered = nonempty.filter(l => READ_LINE_PREFIX.test(l));
+	if (numbered.length * 2 <= nonempty.length) return s;
+	return lines.map(l => (READ_LINE_PREFIX.test(l) ? l.replace(READ_LINE_PREFIX, '') : l)).join('\n');
+}
+
+/** True when stripReadLineNumbers would change the text. */
+export function readLinePrefixStripped(raw: string): boolean {
+	return stripReadLineNumbers(raw) !== raw;
 }
 
 /** Typographic quote / dash / space variants → ASCII. */
@@ -49,6 +81,7 @@ function bigrams(s: string): Map<string, number> {
 }
 
 function similarity(a: string, b: string): number {
+	if (a === b) return 1;
 	const A = bigrams(a);
 	const B = bigrams(b);
 	let inter = 0;
@@ -105,6 +138,120 @@ export function closestWindow(fileText: string, oldString: string, radius = 15):
 		out.push(`${String(i + 1).padStart(4, ' ')}|${lines[i].replace(/\r$/, '')}`);
 	}
 	return out.join('\n');
+}
+
+function lineEqualForContext(a: string, b: string): boolean {
+	return normalizeForMatch(a.trim()) === normalizeForMatch(b.trim());
+}
+
+/** LCS pairs of old/new lines that are the same text (indent ignored). Those stay as the file's bytes. */
+function contextPairs(oldLines: string[], newLines: string[]): Array<[number, number]> {
+	const n = oldLines.length;
+	const m = newLines.length;
+	const dp: number[][] = Array.from({ length: n + 1 }, () => new Array<number>(m + 1).fill(0));
+	for (let i = n - 1; i >= 0; i--) {
+		for (let j = m - 1; j >= 0; j--) {
+			dp[i][j] = lineEqualForContext(oldLines[i], newLines[j])
+				? dp[i + 1][j + 1] + 1
+				: Math.max(dp[i + 1][j], dp[i][j + 1]);
+		}
+	}
+	const pairs: Array<[number, number]> = [];
+	let i = 0;
+	let j = 0;
+	while (i < n && j < m) {
+		if (lineEqualForContext(oldLines[i], newLines[j])) {
+			pairs.push([i, j]);
+			i += 1;
+			j += 1;
+		} else if (dp[i + 1][j] >= dp[i][j + 1]) i += 1;
+		else j += 1;
+	}
+	return pairs;
+}
+
+/**
+ * Build the replacement for a similar-window hit.
+ * Lines unchanged between old_string and new_string keep the file's text.
+ * Changed lines are reindented onto the file's indent.
+ */
+export function mergeContextLines(fileLines: string[], oldLines: string[], newLines: string[]): string {
+	const pairs = contextPairs(oldLines, newLines);
+	const newContext = new Map(pairs.map(([oi, nj]) => [nj, oi]));
+	const out: string[] = [];
+	let oldCursor = 0;
+	for (let j = 0; j < newLines.length; j++) {
+		const oi = newContext.get(j);
+		if (oi !== undefined) {
+			out.push(fileLines[oi] ?? newLines[j]);
+			oldCursor = oi + 1;
+			continue;
+		}
+		const anchorOld = oldLines[Math.min(oldCursor, Math.max(0, oldLines.length - 1))] ?? '';
+		const anchorFile = fileLines[Math.min(oldCursor, Math.max(0, fileLines.length - 1))] ?? '';
+		const line = newLines[j];
+		out.push(line.trim() ? reindentToFile(anchorFile, anchorOld || line, line) : '');
+	}
+	return out.join('\n');
+}
+
+type SimilarHit = { start: number; end: number; score: number; lineStart: number; lineCount: number };
+
+function windowScore(actual: string[], expected: string[]): { avg: number; min: number } {
+	const scores = expected.map((line, i) => similarity(normalizeForMatch(line.trim()), normalizeForMatch((actual[i] ?? '').trim())));
+	const avg = scores.reduce((s, n) => s + n, 0) / scores.length;
+	return { avg, min: Math.min(...scores) };
+}
+
+/** Best same-length window average, even when it is below the accept threshold. 0 when there is nothing to score. */
+export function bestSimilarScore(fileText: string, oldString: string): number {
+	const view = fileText.replaceAll(CRLF, '\n');
+	const search = oldString.replaceAll(CRLF, '\n').replace(/\n$/, '');
+	const expected = search.split('\n');
+	if (!expected.some(l => l.trim())) return 0;
+	const records = lineRecords(view);
+	if (records.length < expected.length) return 0;
+	let best = 0;
+	for (let i = 0; i <= records.length - expected.length; i++) {
+		const actual = records.slice(i, i + expected.length).map(r => r.text);
+		const { avg } = windowScore(actual, expected);
+		if (avg > best) best = avg;
+	}
+	return best;
+}
+
+function findSimilarWindow(view: string, search: string): SimilarHit | null {
+	const expected = search.replace(/\n$/, '').split('\n');
+	if (!expected.some(l => l.trim())) return null;
+	const single = expected.length === 1;
+	if (single && expected[0].trim().length < SIMILAR_SINGLE_MIN_CHARS) return null;
+	const records = lineRecords(view);
+	const n = expected.length;
+	if (records.length < n) return null;
+	const minAvg = single ? SIMILAR_SINGLE_MIN : SIMILAR_MIN_AVG;
+	const minLine = single ? SIMILAR_SINGLE_MIN : SIMILAR_MIN_LINE;
+	const hits: SimilarHit[] = [];
+	for (let i = 0; i <= records.length - n; i++) {
+		const slice = records.slice(i, i + n);
+		const { avg, min } = windowScore(slice.map(r => r.text), expected);
+		if (avg < minAvg || min < minLine) continue;
+		const last = slice[slice.length - 1];
+		hits.push({
+			start: slice[0].start,
+			end: last.end,
+			score: avg,
+			lineStart: i,
+			lineCount: n,
+		});
+	}
+	if (!hits.length) return null;
+	hits.sort((a, b) => b.score - a.score || a.lineStart - b.lineStart);
+	const best = hits[0];
+	const overlaps = (a: SimilarHit, b: SimilarHit) =>
+		a.lineStart <= b.lineStart + b.lineCount - 1 && b.lineStart <= a.lineStart + a.lineCount - 1;
+	const second = hits.slice(1).find(h => !overlaps(h, best));
+	if (second && best.score - second.score < SIMILAR_MARGIN) return null;
+	return best;
 }
 
 /** First `limit` lines of a file in read-tool numbered format. */
@@ -289,8 +436,15 @@ function lineEnding(text: string, fallback: string): string {
  * Match against the LF view (what Read shows), then map offsets back to source
  * so CRLF / mixed endings neither block matches nor leak into untouched regions.
  */
-function matchView(source: string, oldString: string, newString: string): {
+function matchView(
+	source: string,
+	oldString: string,
+	newString: string,
+	opts: { similar: boolean; replaceAll: boolean }
+): {
 	matches: Match[];
+	similar: boolean;
+	score?: number;
 	replace: (match: Match) => string;
 } {
 	const view = source.replaceAll(CRLF, '\n');
@@ -314,7 +468,10 @@ function matchView(source: string, oldString: string, newString: string): {
 	const indent = indentRaw.length === 1 ? indentRaw : [];
 	const useIndent = indent.length === 1;
 
-	const viewMatches = exact.length > 0 ? exact : unicode.length > 0 ? unicode : trailing.length > 0 ? trailing : indent;
+	const strict = exact.length > 0 ? exact : unicode.length > 0 ? unicode : trailing.length > 0 ? trailing : indent;
+	const similarHit =
+		strict.length === 0 && opts.similar && !opts.replaceAll ? findSimilarWindow(view, search) : null;
+	const viewMatches = strict.length > 0 ? strict : similarHit ? [similarHit] : [];
 
 	const matches = viewMatches.map(match => ({
 		start: match.start + countBefore(removed, match.start),
@@ -323,11 +480,18 @@ function matchView(source: string, oldString: string, newString: string): {
 
 	return {
 		matches,
+		similar: similarHit !== null,
+		score: similarHit?.score,
 		replace: (match: Match) => {
 			const region = source.slice(match.start, match.end);
 			const ending = lineEnding(region, fileEnding);
 			let repl = replacement;
-			if (useIndent) {
+			if (similarHit) {
+				const fileLines = region.replaceAll(CRLF, '\n').replace(/\n$/, '').split('\n');
+				const oldLines = search.replace(/\n$/, '').split('\n');
+				const newLines = replacement.replace(/\n$/, '').split('\n');
+				repl = mergeContextLines(fileLines, oldLines, newLines);
+			} else if (useIndent) {
 				const regionView = region.replaceAll(CRLF, '\n');
 				repl = reindentToFile(regionView, search, replacement);
 			}
@@ -343,7 +507,8 @@ export function applyEdit(
 	fileText: string,
 	oldStringRaw: string,
 	newStringRaw: string,
-	replaceAll = false
+	replaceAll = false,
+	opts?: ApplyEditOptions
 ): EditResult {
 	const oldString = stripReadLineNumbers(String(oldStringRaw ?? ''));
 	const newString = stripReadLineNumbers(String(newStringRaw ?? ''));
@@ -358,7 +523,10 @@ export function applyEdit(
 		return { ok: false, error: 'old_string and new_string are identical — nothing to change.' };
 	}
 
-	const { matches, replace } = matchView(fileText, oldString, newString);
+	const { matches, replace, similar, score } = matchView(fileText, oldString, newString, {
+		similar: opts?.similar !== false,
+		replaceAll,
+	});
 	const count = matches.length;
 
 	if (count === 0) {
@@ -398,8 +566,8 @@ export function applyEdit(
 		return {
 			ok: false,
 			error: [
-				'old_string was not found in the file. It must match exactly (including whitespace and indentation), or match after Unicode/trailing-whitespace/indent-tolerant normalization.',
-				near ? 'Closest window (copy the exact text from here or read the file again):' : '',
+				'old_string was not found in the file. Copy old_string from the numbered lines below (drop the "N|" prefix) and call edit again.',
+				near ? 'Closest window:' : '',
 				near,
 			]
 				.filter(Boolean)
@@ -424,7 +592,25 @@ export function applyEdit(
 	if (text === fileText) {
 		return { ok: false, error: 'No changes to apply: the edit leaves the file unchanged.' };
 	}
-	return { ok: true, text, count: chosen.length, firstLine };
+	const replaced = replace(first);
+	const span = Math.max(1, replaced.split('\n').length);
+	return {
+		ok: true,
+		text,
+		count: chosen.length,
+		firstLine,
+		lastLine: firstLine + span - 1,
+		strategy: similar ? 'similar' : 'exact',
+		score: similar ? score : undefined,
+	};
+}
+
+/** Sentence appended to a successful edit when the similar window was the match. */
+export function similarEditNote(result: EditResult): string {
+	if (!result.ok || result.strategy !== 'similar') return '';
+	const last = result.lastLine ?? result.firstLine;
+	const score = (result.score ?? 0).toFixed(2);
+	return ` (matched by similarity ${score}, not exactly: file lines ${result.firstLine}-${last} were replaced). Check the excerpt below.`;
 }
 
 /** Numbered excerpt around the edit so the model sees the result without another read. */

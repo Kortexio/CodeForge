@@ -46,8 +46,6 @@ export const MAX_STEPS_PROMPT = [
 export const IDENTICAL_STALL_RECOVERY = [
 	'The repeated calls have stopped. Those results are already in this conversation.',
 	'Do not repeat those exact calls.',
-	'Keep verifying with a different file, search, or command if you still need to check something.',
-	'Edit only when that check shows a change to make.',
 ].join('\n');
 
 /** Tool result when an explore call repeats. The previous body is not sent again. */

@@ -40,6 +40,7 @@ export type RunLoopOptions = {
 	apiKey?: string;
 	forceJson?: boolean;
 	sessionId?: string | null;
+	sessionStore?: import('../../../../extensions/codeforge/src/sessions/sessionStore').SessionStore;
 	history?: Array<{ role: 'user' | 'assistant'; content: string }>;
 	config?: Record<string, unknown>;
 	/** Optional LSP diagnostics map (path → diags) for __setDiagnostics. */
@@ -261,6 +262,7 @@ export async function runLoop(opts: RunLoopOptions): Promise<RunLoopResult> {
 			exploreOnly: opts.exploreOnly,
 			isolated: opts.isolated ?? true,
 			sessionId: opts.sessionId ?? null,
+			sessionStore: opts.sessionStore,
 		};
 		const orchestrated = opts.orchestrated
 			? await runOrchestrated(agentOpts, { forced: false })

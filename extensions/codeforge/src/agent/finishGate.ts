@@ -89,6 +89,11 @@ export type DiagFinishGateInput = {
 	 * either — there is no question to answer, only work to do.
 	 */
 	requireEffect?: boolean;
+	/**
+	 * A person reads the reply and can send the next turn (IDE chat). Headless runs
+	 * (bench, CI) have nobody to say "go on", so only they keep the diagnose-only refusal.
+	 */
+	humanInLoop?: boolean;
 };
 
 /**
@@ -96,6 +101,7 @@ export type DiagFinishGateInput = {
  * (or blocked:) instead of accepting a diagnosis-only wrap-up.
  */
 export function shouldRefuseDiagFinish(input: DiagFinishGateInput): boolean {
+	if (input.humanInLoop && !input.requireEffect) return false;
 	if (
 		input.planMode ||
 		input.askMode ||

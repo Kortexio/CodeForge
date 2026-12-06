@@ -90,6 +90,16 @@ export function parsePatch(patchText: string): { ok: true; hunks: PatchHunk[] } 
 	return { ok: true, hunks };
 }
 
+/** Update and delete hunks must have been read this turn. New files (add) do not. */
+export function pathsRequiringRead(hunks: PatchHunk[]): string[] {
+	const out: string[] = [];
+	for (const hunk of hunks) {
+		if (hunk.type === 'add') continue;
+		if (hunk.path) out.push(hunk.path);
+	}
+	return out;
+}
+
 function applyChunkToText(fileText: string, chunk: PatchChunk): { ok: true; text: string } | { ok: false; error: string } {
 	const crlf = fileText.includes('\r\n');
 	const src = fileText.replace(/\r\n/g, '\n');

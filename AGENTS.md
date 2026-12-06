@@ -13,7 +13,7 @@ CodeForge is an open-source AI coding IDE built on Code-OSS (VS Code fork). It p
 
 | Layer | Technology |
 |-------|-----------|
-| Language | TypeScript (strict mode), Node.js ≥ 20 |
+| Language | TypeScript (strict mode), Node.js ≥ 22.5 (`node:sqlite`) |
 | Editor base | Code-OSS (VS Code fork) in `vscode/` |
 | Extension | VS Code Extension API (`extensions/codeforge/`) |
 | Build | `tsc` (tsconfig in `extensions/codeforge/`), custom Node scripts |
@@ -80,7 +80,7 @@ npm run vscode:package:win
 | `scripts/` | Build, packaging, branding, setup scripts (`.mjs`) |
 | `docs/` | Documentation |
 | `resources/` | Static assets, icons, branding |
-| `.CodeForge/` | Local config / learned harness data |
+| `.CodeForge/` | Workspace skills, rules, hooks, plans (`plans/<id>.plan.md`), memory records and tool output. Home store is `~/.CodeForge/` (`ai/state.db`, `ai/mcps/`, `projects/<hash>/transcripts`, `projects/<hash>/terminals`). |
 | `dist/` | Build output (gitignored) |
 | `coverage/` | Test coverage output (gitignored) |
 

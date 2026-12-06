@@ -10,6 +10,7 @@ import {
 	getIndexedCount,
 	indexEmbeddings,
 } from './workspaceIndex';
+import { shouldIndexFileEvent } from '../agent/harnessPaths';
 
 const DEBOUNCE_MS = 5000;
 /** First background embedding pass: after the lexical index has settled, once the process is idle. */
@@ -92,9 +93,12 @@ export function startWorkspaceIndexWatcher(
 		'**/*.{ts,tsx,js,jsx,cs,py,go,rs,md}'
 	);
 	disposables.push(watcher);
-	disposables.push(watcher.onDidChange(() => scheduleRefresh()));
-	disposables.push(watcher.onDidCreate(() => scheduleRefresh()));
-	disposables.push(watcher.onDidDelete(() => scheduleRefresh()));
+	const onFile = (uri: vscode.Uri) => {
+		if (shouldIndexFileEvent(uri.fsPath)) scheduleRefresh();
+	};
+	disposables.push(watcher.onDidChange(onFile));
+	disposables.push(watcher.onDidCreate(onFile));
+	disposables.push(watcher.onDidDelete(onFile));
 	disposables.push(
 		vscode.workspace.onDidChangeConfiguration(e => {
 			if (e.affectsConfiguration('codeforge.ai.semanticIndex')) {

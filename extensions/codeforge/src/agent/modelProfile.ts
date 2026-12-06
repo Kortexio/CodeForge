@@ -227,6 +227,8 @@ export type ModelProfile = {
 		writeMaxContentLines: number;
 		largeFileExistingLines: number;
 		enforceMassRewriteGate: boolean;
+		/** Similar-window edit match when old_string is close but not exact. Default on. */
+		similarEditMatch: boolean;
 	};
 	loop: {
 		/**
@@ -235,6 +237,12 @@ export type ModelProfile = {
 		 * model re-read a file a couple more times before the turn is forced to stop.
 		 */
 		stallThreshold: number;
+		/**
+		 * Cap consecutive explore-only tools (escalate at 8, refuse after 12) outside the weak
+		 * harness too. The weak harness always caps. Set by calibrate when the capped arm ties on
+		 * score and spends fewer tool calls.
+		 */
+		exploreCap: boolean;
 	};
 	finish: {
 		maxDiagFinishNudges: number;
@@ -302,9 +310,11 @@ export function defaultModelProfile(serverId = '', model = ''): ModelProfile {
 			writeMaxContentLines: 180,
 			largeFileExistingLines: 60,
 			enforceMassRewriteGate: true,
+			similarEditMatch: true,
 		},
 		loop: {
 			stallThreshold: 3,
+			exploreCap: false,
 		},
 		finish: {
 			maxDiagFinishNudges: 2,
@@ -348,6 +358,18 @@ export function mergeModelProfile(base: ModelProfile, over: Partial<ModelProfile
 
 export function profileFilePath(serverId: string, model: string): string {
 	return path.join(modelProfileDir(serverId, model), 'profile.json');
+}
+
+/**
+ * The server returned reasoning while `thinking.supported` was still unmeasured.
+ * Persist it so later rounds honor the profile's thinking cap.
+ * Returns true when the profile changed.
+ */
+export function markThinkingSupported(profile: ModelProfile, filePath?: string): boolean {
+	if (profile.thinking.supported !== undefined) return false;
+	profile.thinking.supported = true;
+	saveModelProfile(profile, filePath);
+	return true;
 }
 
 export function saveModelProfile(profile: ModelProfile, filePath?: string): void {

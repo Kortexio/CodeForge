@@ -123,7 +123,13 @@ export async function activate(context: vscode.ExtensionContext): Promise<CodeFo
 
     outputChannel.appendLine('CodeForge AI extension activated (Code-OSS bridge ready)');
     outputChannel.appendLine(`Workspace: ${bridge.getWorkspaceRoot() ?? '(none)'}`);
-    outputChannel.appendLine(`Sessions loaded: ${sessionStore.list().length}`);
+    void sessionStore.whenReady().then(() => {
+        outputChannel.appendLine(`Sessions loaded: ${sessionStore.list().length}`);
+    }).catch(err => {
+        outputChannel.appendLine(
+            `Sessions failed to load: ${err instanceof Error ? err.message : String(err)}`
+        );
+    });
 
     startWorkspaceIndexWatcher(context);
     try {
@@ -287,8 +293,35 @@ export async function activate(context: vscode.ExtensionContext): Promise<CodeFo
     );
 
     context.subscriptions.push(
-        vscode.commands.registerCommand('codeforge.chatHistory', async () => {
-            await chatViewProvider.pickSessionHistory();
+        vscode.commands.registerCommand('codeforge.chatHistory', () => {
+            chatViewProvider.pickSessionHistory();
+        })
+    );
+
+    context.subscriptions.push(
+        vscode.commands.registerCommand('codeforge.aiAttributionReport', async () => {
+            const root = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
+            if (!root) {
+                outputChannel.appendLine('AI attribution: no workspace folder.');
+                outputChannel.show();
+                return;
+            }
+            try {
+                const { scoreRecentCommits } = await import('./agent/attribution');
+                const rows = await scoreRecentCommits(root, 20);
+                outputChannel.appendLine(`AI attribution for ${root}`);
+                if (!rows.length) outputChannel.appendLine('No commits to score.');
+                for (const row of rows) {
+                    outputChannel.appendLine(
+                        `${row.sha.slice(0, 10)}  ${row.pct}% AI  (${row.aiLines} AI / ${row.humanLines} human / ${row.linesAdded} added)`
+                    );
+                }
+            } catch (err) {
+                outputChannel.appendLine(
+                    `AI attribution failed: ${err instanceof Error ? err.message : String(err)}`
+                );
+            }
+            outputChannel.show();
         })
     );
 

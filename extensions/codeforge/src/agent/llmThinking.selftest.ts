@@ -178,6 +178,22 @@ assert(
 	) === 12288,
 	'thinking rounds use thinking.maxTokens, not the write cap'
 );
+assert(
+	toolAwareMaxTokens(
+		8192,
+		{ ...measuredOn, toolRoundThinking: true, tools: [{ function: { name: 'edit' } }] },
+		{ mutatingMaxTokens: 6144, readOnlyMaxTokens: 3072, thinkingMaxTokens: 2048 }
+	) === 6144,
+	'a thinking cap below the write cap does not cut a mutating tool round'
+);
+assert(
+	toolAwareMaxTokens(
+		8192,
+		{ ...measuredOn, toolRoundThinking: true, tools: [{ function: { name: 'read' } }] },
+		{ mutatingMaxTokens: 6144, readOnlyMaxTokens: 3072, thinkingMaxTokens: 2048 }
+	) === 2048,
+	'a read-only thinking round keeps the thinking cap'
+);
 
 const probeBody = thinkingProbeRequest('qwen3.6-35b');
 assert(probeBody.enable_thinking === true, 'probe asks for thinking');

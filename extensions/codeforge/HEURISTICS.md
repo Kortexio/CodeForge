@@ -112,6 +112,8 @@ Classes:
 | Fast Agent turns looked frozen: prosa deleted `liveStatus`, tool ok reset to Thinking, phases never became rows, pending opacity faded the stream | replace | done — Now line survives streaming; tool ok keeps the concrete label; phase/prefetch rows upsert by id; pending turn lists one row per tool (no Explored collapse); running row is the sole current-step indicator; stall suffix only after 4s with no step change; UI-only (`target`/`path`/timeline never enter the model prompt) |
 | Thinking hard-off on every Agent tool round (`enable_thinking: false` + `/no_think`); model takes the first plausible action instead of the most relevant one | replace | done — hybrid escalate: default tool rounds stay `/no_think`; after a structural stumble (`guardrail_refusal`, `edit_miss`, `oracle_red`, `loop_note`, `finish_refused`) the next round enables thinking (cap `maxEscalationsPerTurn`); optional `think` tool (no side effects). Calibrate compares **off** vs **hybrid** with `decideCandidate`; hybrid arm counts only when `escalatedRounds` or `thinkToolCalls` > 0. Always-on `toolRounds` remains available but is not the calibrate default |
 | Calibrate switched `toolTransport` from one leaky cell at reps=1 | replace | done — transport candidate needs reps ≥ 3 and the same `decideCandidate` gate (stratified unpaired bootstrap + no-task regression + run ledger); `candidateArmWins` kept only as deprecated alias |
+| Calibrate always ran the weak harness (`weak: 'on'`) while the chat defaults to off, so calibrate scores did not predict chat behavior | replace | done — calibrate/revise take `--weak on\|off` (default off); the UI passes the resolved `codeforge.ai.weakModelMode`; the report header shows the harness |
+| Explore cap only existed in the weak harness; strong-path chat runs explored for 100+ calls without a nudge | replace | done — profile `loop.exploreCap` (default off) enables the same cap (escalate 8, refuse 12) outside the weak harness; calibrate measures a capped arm (weak off, reps ≥ 3) and keeps it only when the cap fired, the ledger is complete, and `decideCostCandidate` keeps it (score gain, or tied scores with ≥ 10% fewer tool calls per run) |
 | Learned harness text naming bench fixtures / grader verdicts ("cola") | remove | done — quarantine contaminated `harness.json`; `fixtureIdentifiers` screen on load; proposer blind to scores/hidden names with tripwire + evidence citations; one retry |
 | Online hysteresis lowered temperature using bench runs and repaired leaks | replace | done — chat-only window per `configHash`; unrepaired `leaked_param_conflict` only; active slice (`toolReasoning` when `toolRounds`, else `toolThinking`); revert + freeze when the new config does not improve |
 | Calibration/harness without a contract stamp reused after prompt/knob changes | replace | done — `contractFingerprint` + `profileConfigHash` stamped on runs; divergent harness contract yields no prompt; stale calibration marked in reports |
@@ -122,6 +124,16 @@ Classes:
 | Headless compaction crashed on `vscode.window.tabGroups` (bench mock has no tab API) → `loopExit: error`, the run's score silently dropped from the revise/calibrate ledger | replace | done — `gatherIdeState` guards `tabGroups?.all` and `workspace.textDocuments` with safe defaults; `vscodeFsMock.js` now also stubs both |
 | Revise wrote candidate and probe harnesses without a `screen` stamp; `loadHarnessArtifact` quarantines unscreened content, so every candidate was scored as the empty harness (the first F8 PPC revert compared the parent with itself) | replace | done — `screenForScoring` stamps a candidate after a fixture-token check (or refuses it) before any scored run; a selftest reloads the written file and requires the section text in the prompt |
 | One PPC step might be too small a budget; a harness learned on one task set might still help the other | replace | measured, not kept — sequential k=3 on qwen3.6-35b (T2+T4 and CS2+CS3, 3 reps, empty parent) kept no step. Candidates were worse or tied. The only higher candidate mean (CS suite step 3, 100 vs 95) was one empty-harness CS3 score of 70 against 100s; stratified bootstrap 90% lower bound was 0. Both transfers are NotRun: the artifact stayed empty |
+| Reconstructed `old_string` misses the file and the next edit guesses again | replace | done — similar window after the four strict tiers; lines unchanged between old and new keep the file bytes; changed lines are reindented; unique match only; `replace_all` skips it; `mutations.similarEditMatch` turns it off |
+| Step-1 prompt cut by model name | keep | measured first — `promptParts` records system, tools, task, prior transcript, and session history; a cut waits until those numbers show the largest part |
+| `thinking.supported` left unset, so a model the name heuristic misses reasons with no cap | replace | done — a reasoning round with `supported` unset persists `supported: true`; a mutating thinking round's cap is at least `mutatingMaxTokens` |
+| Approval dialog before Ask / Explore / Plan / read-this-turn | replace | done — those blocks run first; a refused call does not open the dialog |
+| Identical-stall text told the model to keep verifying | replace | done — the restart stays; the note only says the repeated calls stopped |
+| `N|` prefix stripped only when every line had it | replace | done — strip per line when most non-empty lines carry the prefix |
+| Write read-gate told the model to copy `old_string` | replace | done — the write message says to copy the parts to keep |
+| `apply_patch` read gate looked only at optional `args.path` | replace | done — `pathsRequiringRead` takes update and delete paths from the patch body; add hunks stay exempt |
+| Explore-cap pre-check used a hardcoded `>= 12` | replace | done — the cap refuses through `shouldRefuse()` at `limit + refuseAfter` |
+| Hard compact clipped the latest `edit_not_found` window to 900 chars | replace | done — `recentToolsForCompaction` keeps that result up to 4000 chars |
 
 ## Modules
 
@@ -132,7 +144,8 @@ Classes:
 | `readMemory.ts` | path canonicalization, read ledger helpers, invalidate on write |
 | `nudges.ts` | claims (green / blocked) and every text the loop injects |
 | `loopDetector.ts` | identical call+result streak and related stop causes |
-| `editTool.ts` | tolerant `edit` with useful errors |
+| `editTool.ts` | tolerant `edit` (exact, unicode, trailing space, indent, similar window) with useful errors |
+| `promptParts.ts` | step-1 prompt sizes (system, tools, task, prior transcript, session history) |
 | `applyPatch.ts` | `apply_patch` parser/applier (gpt-* only) |
 | `internalPlans.ts` | model-only scaffold slices under `.CodeForge/plans/` |
 | `structuredCompaction.ts` | Objective / Work State / Next Move checkpoint template |

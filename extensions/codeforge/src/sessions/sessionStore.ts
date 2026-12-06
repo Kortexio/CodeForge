@@ -10,6 +10,16 @@ import { StableFacts, normalizeFacts } from '../agent/stableFacts';
 import { ensureDir, ensureHomeLayout, sessionDir, sessionsDir, workspaceHash } from '../storage/paths';
 import { getSessionWikiStore } from '../memory/sessionWiki';
 import { salvageSessionProgress } from '../agent/projectStatus';
+import { appendTranscript, removeTranscript, transcriptPath } from '../agent/transcriptLog';
+import {
+	dataVersion,
+	deleteSessionRows,
+	importJsonSessions,
+	insertMessage,
+	insertToolTrace,
+	loadAllSessions,
+	replaceSession,
+} from '../storage/stateDb';
 
 export type SessionState = 'running' | 'completed' | 'failed' | 'paused' | 'cancelled';
 
@@ -28,6 +38,8 @@ export interface SessionMessage {
 	reasoning?: string;
 	/** Aggregated LLM timings for this reply (assistant only). */
 	timings?: MessageTimings;
+	/** Structured checkpoint hidden in the chat, still sent to the model. */
+	checkpoint?: string;
 }
 
 export interface ToolTraceEntry {
@@ -71,6 +83,8 @@ export interface ChatSession {
 	updatedAt: string;
 	model?: string;
 	serverName?: string;
+	/** Objective and next move from the latest structured summary. */
+	tldr?: string;
 }
 
 const STORAGE_KEY = 'codeforge.ai.sessions.v2';
@@ -86,6 +100,8 @@ export class SessionStore {
 	private cache: ChatSession[] | null = null;
 	private ready: Promise<void>;
 	private writeQueue: Promise<void> = Promise.resolve();
+	private seenDataVersion = -1;
+	private writing = false;
 
 	constructor(private readonly context: vscode.ExtensionContext) {
 		this.ready = this.bootstrap();
@@ -101,7 +117,13 @@ export class SessionStore {
 		await this.ready;
 	}
 
+	/** Resolves after the SQLite import so views can render the loaded sessions. */
+	whenReady(): Promise<void> {
+		return this.ready;
+	}
+
 	list(opts?: { workspaceOnly?: boolean }): ChatSession[] {
+		this.reloadIfDbChanged();
 		const workspace = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
 		let sessions = [...(this.cache ?? [])].map(normalizeSession);
 		if (opts?.workspaceOnly && workspace) {
@@ -186,7 +208,7 @@ export class SessionStore {
 		id: string,
 		role: 'user' | 'assistant',
 		content: string,
-		extra?: { reasoning?: string; timings?: MessageTimings }
+		extra?: { reasoning?: string; timings?: MessageTimings; checkpoint?: string }
 	): Promise<ChatSession | undefined> {
 		await this.ensureReady();
 		const all = this.list();
@@ -200,6 +222,7 @@ export class SessionStore {
 		};
 		if (extra?.reasoning) message.reasoning = extra.reasoning;
 		if (extra?.timings) message.timings = extra.timings;
+		if (extra?.checkpoint) message.checkpoint = extra.checkpoint;
 		session.messages.push(message);
 		session.updatedAt = new Date().toISOString();
 		if (role === 'user' && session.messages.filter(m => m.role === 'user').length === 1) {
@@ -209,7 +232,7 @@ export class SessionStore {
 		all.splice(idx, 1);
 		all.unshift(session);
 		this.cache = all;
-		await this.persistChanged(session.id, { rewriteIndex: true });
+		await this.persistChanged(session.id, { rewriteIndex: true, incremental: 'message' });
 		return session;
 	}
 
@@ -262,6 +285,13 @@ export class SessionStore {
 		await this.persistChanged(session.id, { rewriteIndex: true });
 		await this.setActiveId(session.id);
 		await getSessionWikiStore().ensure(session.id, session.task);
+		if (session.workspaceFolder) {
+			await appendTranscript(session.workspaceFolder, session.id, {
+				type: 'forked_from',
+				path: transcriptPath(session.workspaceFolder, sourceId),
+				at: now,
+			});
+		}
 		return session;
 	}
 
@@ -280,7 +310,7 @@ export class SessionStore {
 		});
 		session.updatedAt = new Date().toISOString();
 		this.cache = all;
-		await this.persistChanged(id);
+		await this.persistChanged(id, { incremental: 'trace' });
 	}
 
 	async createCheckpoint(
@@ -370,6 +400,11 @@ export class SessionStore {
 		all.unshift(session);
 		this.cache = all;
 		await this.persistChanged(session.id, { rewriteIndex: true });
+		await appendTranscript(session.workspaceFolder, session.id, {
+			type: 'rewind',
+			toMessageIndex: messageIndex,
+			at: session.updatedAt,
+		});
 		return session;
 	}
 
@@ -377,6 +412,8 @@ export class SessionStore {
 		await this.ensureReady();
 		const session = this.list().find(s => s.id === id);
 		await this.keepProjectProgress(session);
+		await removeTranscript(session?.workspaceFolder, id);
+		deleteSessionRows(id);
 		this.cache = this.list().filter(s => s.id !== id);
 		await this.persistChanged(undefined, { rewriteIndex: true });
 		try {
@@ -394,6 +431,8 @@ export class SessionStore {
 		const sessions = this.list();
 		for (const session of sessions) {
 			await this.keepProjectProgress(session);
+			await removeTranscript(session.workspaceFolder, session.id);
+			deleteSessionRows(session.id);
 		}
 		this.cache = [];
 		await this.persistChanged(undefined, { rewriteIndex: true });
@@ -483,20 +522,31 @@ export class SessionStore {
 
 	private async loadFromDisk(): Promise<void> {
 		try {
-			const raw = await fs.readFile(path.join(sessionsDir(), INDEX_FILE), 'utf8');
-			const ids = JSON.parse(raw) as string[];
-			const sessions: ChatSession[] = [];
-			for (const id of ids.slice(0, MAX_SESSIONS)) {
-				try {
-					const body = await fs.readFile(path.join(sessionDir(id), 'session.json'), 'utf8');
-					sessions.push(normalizeSession(JSON.parse(body) as ChatSession));
-				} catch {
-					/* skip missing */
-				}
-			}
-			this.cache = sessions;
-		} catch {
+			await importJsonSessions();
+			this.cache = loadAllSessions().map(normalizeSession);
+			this.seenDataVersion = dataVersion();
+			this._onDidChange.fire();
+		} catch (err) {
 			this.cache = this.cache ?? [];
+			throw err;
+		}
+	}
+
+	/** Another window wrote the database. Skip while this process is mid-write. */
+	private reloadIfDbChanged(): void {
+		if (this.writing || !this.cache) return;
+		let version = this.seenDataVersion;
+		try {
+			version = dataVersion();
+		} catch {
+			return;
+		}
+		if (version === this.seenDataVersion) return;
+		try {
+			this.cache = loadAllSessions().map(normalizeSession);
+			this.seenDataVersion = version;
+		} catch {
+			/* keep the cache we already have */
 		}
 	}
 
@@ -528,20 +578,34 @@ export class SessionStore {
 	/** Write one session (and optionally refresh index.json). */
 	private async persistChanged(
 		sessionId: string | undefined,
-		opts?: { rewriteIndex?: boolean }
+		opts?: { rewriteIndex?: boolean; incremental?: 'message' | 'trace' }
 	): Promise<void> {
 		await this.enqueueWrite(async () => {
 			await ensureDir(sessionsDir());
-			if (sessionId) {
-				const session = (this.cache ?? []).find(s => s.id === sessionId);
-				if (session) {
-					await this.writeSessionToDisk(session);
+			this.writing = true;
+			try {
+				if (sessionId) {
+					const session = (this.cache ?? []).find(s => s.id === sessionId);
+					if (session) {
+						if (opts?.incremental === 'message') {
+							const message = session.messages[session.messages.length - 1];
+							if (message) insertMessage(session, message);
+						} else if (opts?.incremental === 'trace') {
+							const trace = session.toolTraces[session.toolTraces.length - 1];
+							if (trace) insertToolTrace(session, trace);
+						} else {
+							replaceSession(session);
+						}
+					}
 				}
+				if (opts?.rewriteIndex) {
+					await this.writeIndexToDisk();
+				}
+				this.seenDataVersion = dataVersion();
+				this._onDidChange.fire();
+			} finally {
+				this.writing = false;
 			}
-			if (opts?.rewriteIndex) {
-				await this.writeIndexToDisk();
-			}
-			this._onDidChange.fire();
 		});
 	}
 
@@ -550,11 +614,17 @@ export class SessionStore {
 		this.cache = sessions;
 		await this.enqueueWrite(async () => {
 			await ensureDir(sessionsDir());
-			for (const session of sessions.slice(0, MAX_SESSIONS)) {
-				await this.writeSessionToDisk(session);
+			this.writing = true;
+			try {
+				for (const session of sessions.slice(0, MAX_SESSIONS)) {
+					replaceSession(session);
+				}
+				await this.writeIndexToDisk();
+				this.seenDataVersion = dataVersion();
+				this._onDidChange.fire();
+			} finally {
+				this.writing = false;
 			}
-			await this.writeIndexToDisk();
-			this._onDidChange.fire();
 		});
 	}
 }

@@ -75,6 +75,7 @@ export type ProtocolAggregator = {
 		protocol: ProtocolCounters;
 		samples: ProtocolSample[];
 		sampleCount: number;
+		promptParts?: Record<string, unknown>;
 		contract?: string;
 		configHash?: string;
 		harnessRevision?: number;
@@ -88,6 +89,7 @@ export function createProtocolAggregator(opts?: { sampleCap?: number }): Protoco
 	let contract: string | undefined;
 	let configHash: string | undefined;
 	let harnessRevision: number | undefined;
+	let promptParts: Record<string, unknown> | undefined;
 
 	return {
 		observe(ev: ProtocolActivity): void {
@@ -118,6 +120,14 @@ export function createProtocolAggregator(opts?: { sampleCap?: number }): Protoco
 				}
 				return;
 			}
+			if (label === 'promptParts') {
+				try {
+					promptParts = JSON.parse(String(ev.detail || '{}')) as Record<string, unknown>;
+				} catch {
+					promptParts = undefined;
+				}
+				return;
+			}
 			if (label === 'systemChars' || label === 'toolsChars') {
 				protocol[label] = Number(ev.detail || 0) || 0;
 				return;
@@ -132,6 +142,7 @@ export function createProtocolAggregator(opts?: { sampleCap?: number }): Protoco
 				protocol: { ...protocol },
 				samples: samples.slice(),
 				sampleCount: samples.length,
+				...(promptParts ? { promptParts } : {}),
 				...(contract ? { contract } : {}),
 				...(configHash ? { configHash } : {}),
 				...(typeof harnessRevision === 'number' ? { harnessRevision } : {}),
@@ -166,6 +177,7 @@ export type RunTelemetryRecord = {
 	protocol: ProtocolCounters;
 	sampleCount: number;
 	sampleReasons: string[];
+	promptParts?: Record<string, unknown>;
 	contract?: string;
 	configHash?: string;
 	harnessRevision?: number;
@@ -217,6 +229,7 @@ export function flushRunTelemetry(input: FlushRunTelemetryInput): RunTelemetryRe
 			.map(s => String(s.reason || ''))
 			.filter(Boolean)
 			.slice(0, SAMPLE_CAP),
+		...(snap.promptParts ? { promptParts: snap.promptParts } : {}),
 		...(contract ? { contract } : {}),
 		...(configHash ? { configHash } : {}),
 		...(typeof harnessRevision === 'number' ? { harnessRevision } : {}),

@@ -84,9 +84,49 @@ export function looksLikeStructuredSummary(text: string): boolean {
 	return REQUIRED_HEADINGS.every(h => t.includes(h));
 }
 
-export function formatCheckpointUserMessage(summary: string, readLedger?: string): string {
+/** First content line under one of our own template headings. */
+export function sectionFirstLine(text: string, heading: string): string {
+	const match = new RegExp(`^## ${heading}\\s*$`, 'm').exec(text);
+	if (!match) return '';
+	const rest = text.slice(match.index + match[0].length);
+	const next = rest.search(/^## /m);
+	const body = (next < 0 ? rest : rest.slice(0, next)).trim();
+	const line = body.split(/\r?\n/).map(l => l.trim()).find(Boolean) || '';
+	return line.replace(/^[-*\d.)]+\s*/, '').trim();
+}
+
+/** Objective + Next Move, stored on the session for history search. */
+export function tldrFromSummary(text: string): string {
+	if (!looksLikeStructuredSummary(text)) return '';
+	return [
+		`Objective: ${sectionFirstLine(text, 'Objective') || '(none)'}`,
+		`Next Move: ${sectionFirstLine(text, 'Next Move') || '(none)'}`,
+	].join('\n');
+}
+
+/**
+ * Split our summary template from the visible reply.
+ * Rendering and storage only — the agent loop does not branch on this.
+ */
+export function splitStructuredSummary(text: string): { prose: string; checkpoint?: string } {
+	if (!looksLikeStructuredSummary(text)) return { prose: text };
+	const start = text.indexOf('## Objective');
+	const before = text.slice(0, start).trim();
+	const checkpoint = text.slice(start).trim();
+	const prose = before || sectionFirstLine(checkpoint, 'Next Move') || checkpoint;
+	return { prose, checkpoint };
+}
+
+export function formatCheckpointUserMessage(
+	summary: string,
+	readLedger?: string,
+	transcriptFile?: string
+): string {
 	const ledger = readLedger?.trim()
 		? `\n\n### FILES ALREADY READ\n${readLedger.trim()}`
 		: '';
-	return `### Checkpoint (compacted context)\n${summary.trim()}${ledger}`;
+	const transcript = transcriptFile
+		? `\n\n### Transcript\nFull transcript: ${transcriptFile}\nSearch it when compaction dropped a detail: the exact user wording, file paths, errors, and decisions.\nUse search on that file with a keyword first, then read a small window around the hit. Do not read the whole file.\nA line with "type":"rewind" means every event before it, from that message index onward, was undone.`
+		: '';
+	return `### Checkpoint (compacted context)\n${summary.trim()}${ledger}${transcript}`;
 }

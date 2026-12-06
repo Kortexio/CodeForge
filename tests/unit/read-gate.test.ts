@@ -53,6 +53,8 @@ describe('readGate', () => {
 		const overwrite = decideWriteReadGate(state, 'src/A.ts', FILE);
 		expect(overwrite.allow).toBe(false);
 		if (overwrite.allow) return;
+		expect(overwrite.message).not.toMatch(/old_string/);
+		expect(overwrite.message).toContain('call write again');
 		expect(overwrite.excerpt).toMatch(/export function greet/);
 		applyReadGateRemedy(state, overwrite);
 		expect(decideWriteReadGate(state, 'src/A.ts', FILE).allow).toBe(true);

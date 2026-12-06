@@ -63,6 +63,21 @@ assert(
 );
 
 assert(
+	!shouldRefuseDiagFinish({ effectfulCount: 0, anyToolCount: 5, diagFinishNudges: 0, humanInLoop: true }),
+	'IDE chat: a read-only answer after tools finishes without a refusal'
+);
+assert(
+	shouldRefuseDiagFinish({
+		effectfulCount: 0,
+		anyToolCount: 0,
+		diagFinishNudges: 0,
+		requireEffect: true,
+		humanInLoop: true,
+	}),
+	'IDE chat: an orchestrator implementation item still needs an effectful tool'
+);
+
+assert(
 	!shouldRefuseDiagFinish({
 		effectfulCount: 1,
 		anyToolCount: 5,

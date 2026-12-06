@@ -1,6 +1,7 @@
 /**
- * Weak-profile only: consecutive explore-only tools without an effectful step.
- * Strong models keep unlimited reads (HEURISTICS removed global exploreBudget).
+ * Consecutive explore-only tools without an effectful step.
+ * On for the weak harness; otherwise only when the model profile sets `loop.exploreCap`
+ * (measured by calibrate). There is no global explore budget.
  */
 import { isExploreToolName } from './loopDetector';
 
@@ -10,8 +11,14 @@ export type ExploreCap = {
 	/** Record one completed tool; returns what the loop should do next. */
 	onTool(name: string, effectful: boolean): ExploreCapDecision;
 	streak(): number;
+	/** True once the streak has reached limit + refuseAfter. The loop refuses the next explore call. */
+	shouldRefuse(): boolean;
 	reset(): void;
 };
+
+export function exploreCapEnabled(weakHarness: boolean, profile: { loop?: { exploreCap?: boolean } }): boolean {
+	return weakHarness || profile.loop?.exploreCap === true;
+}
 
 export function createExploreCap(opts: {
 	enabled: boolean;
@@ -45,6 +52,9 @@ export function createExploreCap(opts: {
 		},
 		streak(): number {
 			return streak;
+		},
+		shouldRefuse(): boolean {
+			return opts.enabled && streak >= limit + refuseAfter;
 		},
 		reset(): void {
 			streak = 0;

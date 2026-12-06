@@ -75,6 +75,7 @@ const expected = [
 	'set_verify_command',
 	'list',
 	'search',
+	'search_history',
 	'retrieve',
 	'delete',
 	'rename',

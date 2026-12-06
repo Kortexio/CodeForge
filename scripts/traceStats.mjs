@@ -52,6 +52,11 @@ function mean(arr) {
 	return arr.reduce((s, n) => s + n, 0) / arr.length;
 }
 
+function bandAvg(b) {
+	if (!b.n) return null;
+	return { n: b.n, avgMs: Math.round(b.ms / b.n) };
+}
+
 function main() {
 	const args = parseArgs(process.argv.slice(2));
 	const dir =
@@ -88,6 +93,22 @@ function main() {
 	const perStep = {};
 	const exploreBeforeWrite = [];
 	const stepsBeforeWrite = [];
+	const exploreBeforeEdit = [];
+	const secondsToFirstEdit = [];
+	const step1TokensIn = [];
+	const outBands = {
+		under300: { n: 0, ms: 0 },
+		mid: { n: 0, ms: 0 },
+		over1500: { n: 0, ms: 0 },
+	};
+	let llmCalls = 0;
+	let compacts = 0;
+	let editMisses = 0;
+	let editMissRecovered = 0;
+	let edits = 0;
+	const gateLabels = {};
+	let editMissSamples = 0;
+	let latestPromptParts = null;
 
 	for (const f of files) {
 		const ev = fs
@@ -102,7 +123,66 @@ function main() {
 				}
 			})
 			.filter(Boolean);
-		const st = ev.filter(e => e.type === 'llm').length;
+		const llmEvents = ev.filter(e => e.type === 'llm');
+		const st = llmEvents.length;
+		compacts += ev.filter(e => e.type === 'compact').length;
+		for (const e of llmEvents) {
+			llmCalls += 1;
+			const out = Number(e.tokensOut) || 0;
+			const ms = Number(e.durationMs) || 0;
+			const band = out < 300 ? 'under300' : out < 1500 ? 'mid' : 'over1500';
+			if (out > 0) {
+				outBands[band].n += 1;
+				outBands[band].ms += ms;
+			}
+		}
+		if (llmEvents[0]?.tokensIn) step1TokensIn.push(Number(llmEvents[0].tokensIn));
+		const startedAt = ev[0]?.timestamp ? Date.parse(ev[0].timestamp) : NaN;
+
+		const toolEvents = ev.filter(e => e.type === 'tool');
+		let exploreSoFar = 0;
+		let firstEditAt = null;
+		for (let i = 0; i < toolEvents.length; i++) {
+			const t = toolEvents[i];
+			if (EXPLORE.has(t.label) && !firstEditAt) exploreSoFar += 1;
+			if ((t.label === 'edit' || t.label === 'apply_patch') && !firstEditAt) {
+				firstEditAt = t;
+				exploreBeforeEdit.push(exploreSoFar);
+				const at = Date.parse(t.timestamp || '');
+				if (!Number.isNaN(startedAt) && !Number.isNaN(at)) {
+					secondsToFirstEdit.push((at - startedAt) / 1000);
+				}
+			}
+			if (t.label === 'edit') {
+				edits += 1;
+				if (/old_string was not found/i.test(String(t.detail || ''))) {
+					editMisses += 1;
+					const ahead = toolEvents.slice(i + 1, i + 6);
+					if (ahead.some(n => n.label === 'edit' && !String(n.detail || '').startsWith('FAILED'))) {
+						editMissRecovered += 1;
+					}
+				}
+			}
+			const blocked = /^(.+) blocked \((.+)\)$/.exec(String(t.label || ''));
+			if (blocked) gateLabels[blocked[2]] = (gateLabels[blocked[2]] || 0) + 1;
+		}
+		for (const e of ev) {
+			if (e.type !== 'info') continue;
+			if (e.label === 'gate') {
+				const blocked = /^(.+) blocked \((.+)\)$/.exec(String(e.detail || ''));
+				if (blocked) gateLabels[blocked[2]] = (gateLabels[blocked[2]] || 0) + 1;
+			}
+			if (e.label === 'sample') {
+				try {
+					const parsed = JSON.parse(String(e.detail || '{}'));
+					if (parsed.reason === 'edit_not_found') editMissSamples += 1;
+				} catch {
+					/* ignore */
+				}
+			}
+			if (e.label === 'promptParts' && e.detail) latestPromptParts = e.detail;
+		}
+
 		if (st < 3) continue;
 		runs += 1;
 		steps += st;
@@ -164,6 +244,32 @@ function main() {
 		meanStepsBeforeFirstWrite: mean(stepsBeforeWrite)
 			? +mean(stepsBeforeWrite).toFixed(2)
 			: null,
+		edits,
+		editMisses,
+		editMissRecoveredWithin5: editMissRecovered,
+		medExploreBeforeFirstEdit: median(exploreBeforeEdit),
+		medSecondsToFirstEdit: median(secondsToFirstEdit)
+			? +median(secondsToFirstEdit).toFixed(1)
+			: null,
+		medStep1TokensIn: median(step1TokensIn),
+		llmCalls,
+		compacts,
+		compactsPerLlm: llmCalls ? +(compacts / llmCalls).toFixed(3) : null,
+		latencyByOutputTokens: {
+			under300: bandAvg(outBands.under300),
+			from300to1500: bandAvg(outBands.mid),
+			from1500: bandAvg(outBands.over1500),
+		},
+		gateBlocks: gateLabels,
+		editMissSamples,
+		latestPromptParts: (() => {
+			if (!latestPromptParts) return null;
+			try {
+				return JSON.parse(latestPromptParts);
+			} catch {
+				return null;
+			}
+		})(),
 	};
 
 	console.log(JSON.stringify(summary, null, 2));

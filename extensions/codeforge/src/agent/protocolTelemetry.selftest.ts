@@ -17,6 +17,13 @@ agg.observe({ kind: 'protocol', label: 'exploreQueryRepeats' });
 const snap = agg.snapshot();
 assert.equal(snap.protocol.exploreCalls, 2);
 assert.equal(snap.protocol.exploreQueryRepeats, 1);
+agg.observe({
+	kind: 'protocol',
+	label: 'promptParts',
+	detail: JSON.stringify({ system: 1, tools: 2, task: 3, priorTranscript: 4, sessionHistory: 5, other: 0, total: 15 }),
+});
+const withParts = agg.snapshot();
+assert.equal(withParts.promptParts?.total, 15, 'step-1 prompt parts are kept');
 
 const mk = (exploreCalls: number, exploreQueryRepeats: number): RunTelemetryRecord => ({
 	at: new Date().toISOString(),

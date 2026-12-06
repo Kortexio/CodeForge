@@ -1268,9 +1268,9 @@ function runCalibrateArm(model, serverId, suite, reps, flags, labelBase, overrid
 					skipBuild: true,
 					disableHysteresis: true,
 					softFail: true,
-					// Session weak harness on during calibrate so the suite matches product weak path;
-					// profile knobs after classify decide long-term cost.
-					weak: 'on',
+					// Same weak/strong harness the chat runs (codeforge.ai.weakModelMode), so the
+					// classification is measured on the path it is applied to.
+					weak: calibrateWeakMode(flags),
 					profileOverride: JSON.stringify(override),
 				});
 				results.push({ ...r, task: r.task || task, calibrateLabel: `${labelBase}-${task}-r${rep}` });
@@ -1291,6 +1291,11 @@ function runCalibrateArm(model, serverId, suite, reps, flags, labelBase, overrid
 	return results;
 }
 
+/** Weak harness for calibrate arms: `--weak on|off`, default off (the chat default). */
+function calibrateWeakMode(flags) {
+	return flags.weak === true || String(flags.weak ?? 'off') === 'on' ? 'on' : 'off';
+}
+
 function calibrateArmStats(results) {
 	const runs = results.length || 1;
 	const stats = {
@@ -1308,6 +1313,9 @@ function calibrateArmStats(results) {
 		unscored: results.filter(r => r.notRun || r.infrastructureError).map(r => r.calibrateLabel || r.task),
 		labels: results.map(r => r.calibrateLabel).filter(Boolean),
 		byTask: {},
+		/** Tool calls per scored run (cost for the explore-cap gate). */
+		toolCalls: [],
+		exploreCapHits: 0,
 	};
 	for (const r of results) {
 		const p = r.protocol || {};
@@ -1318,11 +1326,13 @@ function calibrateArmStats(results) {
 		stats.reasoningRounds += Number(p.reasoningRounds) || 0;
 		stats.escalatedRounds += Number(p.escalatedRounds) || 0;
 		stats.thinkToolCalls += Number(p.thinkToolCalls) || 0;
+		stats.exploreCapHits += Number(p.exploreCapHits) || 0;
 		stats.elapsedMs += Number(r.elapsedMs) || 0;
 		const task = String(r.task || '').split('-')[0] || 'task';
 		if (!stats.byTask[task]) stats.byTask[task] = [];
 		if (!(r.notRun || r.infrastructureError)) {
 			stats.byTask[task].push(Number(r.score) || 0);
+			if (typeof r.toolCallCount === 'number') stats.toolCalls.push(r.toolCallCount);
 		}
 	}
 	stats.badArgsRate = stats.badArgs / Math.max(1, stats.native);
@@ -1405,11 +1415,12 @@ async function cmdCalibrate(flags) {
 		classifyCalibration,
 		MIN_REPS_FOR_TRANSPORT_CHANGE,
 	} = require(path.join(LAYOUT.extOut, 'agent', 'modelProfile.js'));
-	const { decideCandidate, assertLedger } = require(path.join(
+	const { decideCandidate, decideCostCandidate, assertLedger } = require(path.join(
 		LAYOUT.extOut,
 		'agent',
 		'candidateGate.js'
 	));
+	const weakMode = calibrateWeakMode(flags);
 	const thinking = require(path.join(LAYOUT.extOut, 'agent', 'llmThinking.js'));
 	const { contractFingerprint } = require(path.join(
 		LAYOUT.extOut,
@@ -1422,7 +1433,7 @@ async function cmdCalibrate(flags) {
 	const lines = [
 		`# Calibration — ${date}`,
 		'',
-		`Models: ${models.map(m => `\`${m}\``).join(', ')} · reps=${reps} · suite=${suite.join(',')}`,
+		`Models: ${models.map(m => `\`${m}\``).join(', ')} · reps=${reps} · suite=${suite.join(',')} · weak harness=${weakMode}`,
 		'',
 		'| Model | Class | Pass | Mean score | badArgs/native | lengthExits | Knobs |',
 		'|---|---|---:|---:|---:|---:|---|',
@@ -1441,9 +1452,17 @@ async function cmdCalibrate(flags) {
 		'| Model | Arm | Pass | Mean score | badArgs/native | Refusals/native | Mean min/run |',
 		'|---|---|---:|---:|---:|---:|---:|',
 	];
+	const capLines = [
+		'',
+		'## Explore cap (loop.exploreCap)',
+		'',
+		'| Model | Arm | Pass | Mean score | badArgs/native | exploreCapHits | Tool calls/run | Mean min/run |',
+		'|---|---|---:|---:|---:|---:|---:|---:|',
+	];
 	const armRow = s =>
 		`${s.passes}/${s.runs} | ${s.meanScore.toFixed(1)} | ${s.badArgsRate.toFixed(3)}`;
 	const minPerRun = s => (s.elapsedMs / s.runs / 60000).toFixed(1);
+	const meanOf = xs => (xs.length ? (xs.reduce((a, b) => a + b, 0) / xs.length).toFixed(1) : '—');
 
 	for (const model of models) {
 		const labelBase = `calibrate-${modelSafe(model)}`;
@@ -1454,7 +1473,7 @@ async function cmdCalibrate(flags) {
 			`\nThinking probe ${model}: ${probe.notRun ? `NotRun (${probe.notRun})` : `supported=${probe.supported} (${probe.detail})`}`
 		);
 		const measured = typeof probe.supported === 'boolean' ? { supported: probe.supported } : {};
-		const armOverride = ({ escalate, toolRounds = false, toolTransport }) => ({
+		const armOverride = ({ escalate, toolRounds = false, toolTransport, exploreCap = false }) => ({
 			thinking: {
 				...startProfile.thinking,
 				...measured,
@@ -1462,6 +1481,7 @@ async function cmdCalibrate(flags) {
 				escalate,
 			},
 			toolTransport,
+			loop: { ...startProfile.loop, exploreCap },
 		});
 		const offResults = runCalibrateArm(
 			model,
@@ -1606,6 +1626,55 @@ async function cmdCalibrate(flags) {
 			);
 		}
 
+		let exploreCapOn = false;
+		if (weakMode === 'on') {
+			capLines.push(`| ${model} | — | weak harness caps explore on every run; not measured | | | | | |`);
+		} else if (reps < MIN_REPS_FOR_TRANSPORT_CHANGE) {
+			capLines.push(
+				`| ${model} | off (kept; no cap arm below reps ${MIN_REPS_FOR_TRANSPORT_CHANGE}) | ${armRow(chosen)} | ${chosen.exploreCapHits} | ${meanOf(chosen.toolCalls)} | ${minPerRun(chosen)} |`
+			);
+		} else {
+			const capLabel = `${transportSwitch ? transportLabel : `${labelBase}${escalateOn ? '-hybrid' : ''}`}-cap`;
+			const capResults = runCalibrateArm(
+				model,
+				serverId,
+				suite,
+				reps,
+				flags,
+				capLabel,
+				armOverride({ escalate: escalateOn, toolTransport, exploreCap: true })
+			);
+			const capStats = calibrateArmStats(capResults);
+			const capLedger = assertLedger({
+				expected: expectedArmLabels(capLabel, suite, reps),
+				recorded: capStats.labels,
+				unscored: capStats.unscored,
+			});
+			let capReason;
+			if (!capLedger.ok) {
+				capReason = `cap arm NotRun: ${capLedger.reason}`;
+			} else if (capStats.exploreCapHits === 0) {
+				capReason = 'cap never fired on this suite; kept off';
+			} else {
+				const cGate = decideCostCandidate({
+					byTask: byTaskSides(chosen, capStats),
+					cost: { baseline: chosen.toolCalls, candidate: capStats.toolCalls },
+					minRepsPerTask: reps,
+				});
+				exploreCapOn = cGate.decision === 'keep';
+				capReason = cGate.reason;
+			}
+			for (const [arm, s, kept] of [
+				['off', chosen, !exploreCapOn],
+				['on', capStats, exploreCapOn],
+			]) {
+				capLines.push(
+					`| ${model} | ${arm}${kept ? ' (kept)' : ''} | ${armRow(s)} | ${s.exploreCapHits} | ${meanOf(s.toolCalls)} | ${minPerRun(s)} |`
+				);
+			}
+			capLines.push('', `\`${model}\` explore-cap gate: ${capReason.replace(/\|/g, '/')}`);
+		}
+
 		const passRate = chosen.passes / chosen.runs;
 		let profile = startProfile;
 		profile.calibration = {
@@ -1638,20 +1707,23 @@ async function cmdCalibrate(flags) {
 		};
 		if (toolTransport === 'text') profile.toolTransport = 'text';
 		else delete profile.toolTransport;
+		profile.loop = { ...profile.loop, exploreCap: exploreCapOn };
 		saveModelProfile(profile);
+		const capKnob = `exploreCap=${weakMode === 'on' ? 'weak harness' : exploreCapOn ? 'on' : 'off'}`;
 		const knobs =
 			classification === 'strong'
-				? `strong: writeMax=${profile.mutations.writeMaxContentLines}, massRewrite=${profile.mutations.enforceMassRewriteGate}, weakSkill=${profile.prompt.forcedWeakSkill}, transport=${toolTransport}, thinking=${escalateOn ? 'hybrid' : 'off'}`
-				: `weak: defaults, transport=${toolTransport}, thinking=${escalateOn ? 'hybrid' : 'off'}`;
+				? `strong: writeMax=${profile.mutations.writeMaxContentLines}, massRewrite=${profile.mutations.enforceMassRewriteGate}, weakSkill=${profile.prompt.forcedWeakSkill}, transport=${toolTransport}, thinking=${escalateOn ? 'hybrid' : 'off'}, ${capKnob}`
+				: `weak: defaults, transport=${toolTransport}, thinking=${escalateOn ? 'hybrid' : 'off'}, ${capKnob}`;
 		lines.push(
 			`| ${model} | ${classification} | ${chosen.passes}/${chosen.runs} | ${chosen.meanScore.toFixed(1)} | ${chosen.badArgsRate.toFixed(3)} | ${chosen.lengthExits} | ${knobs.replace(/\|/g, '/')} |`
 		);
 	}
 
-	lines.push(...thinkingLines, ...transportLines);
+	lines.push(...thinkingLines, ...transportLines, ...capLines);
 	lines.push(
 		'',
-		'A hybrid thinking arm is kept only when it escalated or called `think`, the run ledger is complete, and `decideCandidate` (stratified bootstrap, no task regression) keeps it. Transport uses the same gate.'
+		'A hybrid thinking arm is kept only when it escalated or called `think`, the run ledger is complete, and `decideCandidate` (stratified bootstrap, no task regression) keeps it. Transport uses the same gate.',
+		`The explore-cap arm runs only with the weak harness off and reps ≥ ${MIN_REPS_FOR_TRANSPORT_CHANGE}. It is kept when the cap fired, the ledger is complete, and \`decideCostCandidate\` keeps it: a score gain, or tied scores with ≥ 10% fewer tool calls per run.`
 	);
 	lines.push('');
 	lines.push(
@@ -2313,6 +2385,6 @@ switch (pos[0]) {
 		break;
 	default:
 		console.log(
-			'Usage: node benchmarks/bench.mjs <list | setup <task> --label <name> [--open] | check [run|latest] | report | selftest [CS] | run <task> --label <name> | run-external <task> --agent aider|openhands [--timeoutMin 60] | suite [--agent codeforge|aider|openhands] [--tasks CS4,CS5,CS6] [--reps 5] [--timeoutMin 60] | calibrate [--model m | --weak-model m --strong-model m] [--reps n] | revise [--model m] [--reps n] [--tasks T2,T4] [--holdout CS2,CS3] [--steps k] [--harnessFile path] | transfer --harnessFile path [--tasks CS2,CS3] [--reps n] [--from tag]>'
+			'Usage: node benchmarks/bench.mjs <list | setup <task> --label <name> [--open] | check [run|latest] | report | selftest [CS] | run <task> --label <name> | run-external <task> --agent aider|openhands [--timeoutMin 60] | suite [--agent codeforge|aider|openhands] [--tasks CS4,CS5,CS6] [--reps 5] [--timeoutMin 60] | calibrate [--model m | --weak-model m --strong-model m] [--reps n] [--weak on|off] | revise [--model m] [--reps n] [--weak on|off] [--tasks T2,T4] [--holdout CS2,CS3] [--steps k] [--harnessFile path] | transfer --harnessFile path [--tasks CS2,CS3] [--reps n] [--from tag]>'
 		);
 }

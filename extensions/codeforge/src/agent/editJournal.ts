@@ -3,9 +3,19 @@
  * Shell-side edits are not recorded.
  */
 
+import { createHash } from 'crypto';
 import { EventEmitter } from 'events';
 import * as path from 'path';
 import type * as vscode from 'vscode';
+import {
+	deleteFileCheckpointsFromTurn,
+	listFileCheckpoints,
+	markFileCheckpointsAccepted,
+	putBlob,
+	readBlob,
+	upsertFileCheckpoint,
+} from '../storage/stateDb';
+import { recordAddedLines } from './attribution';
 
 export interface JournalFileEntry {
 	/** Workspace-relative path (forward slashes). */
@@ -35,6 +45,7 @@ type DeleteRaw = (filePath: string) => Promise<void>;
 export class EditJournal {
 	private entries: JournalFileEntry[] = [];
 	private sessionId: string | null = null;
+	private model: string | undefined;
 	private turn = 0;
 	/** Turns whose pending bar has been accepted (implicit accept on next send). */
 	private acceptedTurns = new Set<number>();
@@ -53,6 +64,10 @@ export class EditJournal {
 	setContext(sessionId: string, turn: number): void {
 		this.sessionId = sessionId;
 		this.turn = turn;
+	}
+
+	setAttributionModel(model: string | undefined): void {
+		this.model = model;
 	}
 
 	getTurn(): number {
@@ -102,7 +117,87 @@ export class EditJournal {
 			sessionId: this.sessionId,
 			kind,
 		});
+		this.persistEntry(this.entries[this.entries.length - 1]);
 		this.fireChange();
+	}
+
+	/** Hash of the bytes the agent wrote, so a later restore can see user edits. */
+	rememberWritten(filePath: string, content: string): void {
+		if (!this.sessionId) return;
+		const rel = normalizeRel(filePath);
+		const entry = [...this.entries].reverse().find(e => e.sessionId === this.sessionId && e.path === rel && e.turn === this.turn);
+		if (!entry) return;
+		const afterHash = createHash('sha256').update(content).digest('hex');
+		this.persistEntry(entry, afterHash);
+		if (!diskCheckpointsEnabled()) return;
+		try {
+			recordAddedLines(entry.originalContent ?? '', content, rel, this.sessionId ?? undefined, this.model);
+		} catch {
+			/* attribution is a metric; the write already landed */
+		}
+	}
+
+	/**
+	 * Reload captures after the IDE restarts. In-memory entries for this session are replaced.
+	 */
+	hydrate(sessionId: string): void {
+		if (!diskCheckpointsEnabled()) return;
+		let rows: ReturnType<typeof listFileCheckpoints> = [];
+		try {
+			rows = listFileCheckpoints(sessionId);
+		} catch {
+			return;
+		}
+		this.sessionId = sessionId;
+		this.entries = this.entries.filter(e => e.sessionId !== sessionId);
+		const acceptedTurns = new Set<number>();
+		for (const row of rows) {
+			const original = readBlob(row.blobHash);
+			this.entries.push({
+				path: row.path,
+				seq: row.seq,
+				originalContent: row.kind === 'create' ? null : original ?? '',
+				turn: row.turn,
+				sessionId,
+				kind: row.kind,
+			});
+			if (row.accepted) acceptedTurns.add(row.turn);
+			if (row.seq > entrySeq) entrySeq = row.seq;
+		}
+		for (const turn of acceptedTurns) this.acceptedTurns.add(turn);
+		this.fireChange();
+	}
+
+	/** Paths whose current bytes are not the bytes the agent wrote. */
+	async divergedPaths(readRaw: ReadRaw): Promise<string[]> {
+		if (!this.sessionId || !diskCheckpointsEnabled()) return [];
+		const rows = listFileCheckpoints(this.sessionId).filter(r => r.afterHash && !r.accepted);
+		const diverged: string[] = [];
+		for (const row of rows) {
+			const current = await readRaw(row.path);
+			const hash = createHash('sha256').update(current ?? '').digest('hex');
+			if (current === undefined ? row.kind !== 'delete' : hash !== row.afterHash) diverged.push(row.path);
+		}
+		return diverged;
+	}
+
+	private persistEntry(entry: JournalFileEntry, afterHash?: string): void {
+		if (!diskCheckpointsEnabled() || !entry.sessionId) return;
+		try {
+			const blobHash = putBlob(entry.originalContent ?? '');
+			upsertFileCheckpoint({
+				sessionId: entry.sessionId,
+				turn: entry.turn,
+				seq: entry.seq,
+				path: entry.path,
+				kind: entry.kind,
+				blobHash,
+				afterHash,
+				accepted: this.acceptedTurns.has(entry.turn) || this.acceptedPaths.has(entry.path),
+			});
+		} catch {
+			/* the in-memory journal still reverts this process */
+		}
 	}
 
 	/** Paths this journal recorded (any state), in first-capture order. */
@@ -211,8 +306,14 @@ export class EditJournal {
 
 	/** Mark all current pending turns as accepted (hides the bar). */
 	accept(): void {
-		for (const e of this.listPending()) {
-			this.acceptedTurns.add(e.turn);
+		const turns = new Set(this.listPending().map(e => e.turn));
+		for (const turn of turns) this.acceptedTurns.add(turn);
+		if (this.sessionId && diskCheckpointsEnabled()) {
+			try {
+				for (const turn of turns) markFileCheckpointsAccepted(this.sessionId, turn);
+			} catch {
+				/* in-memory accept still hides the bar */
+			}
 		}
 		this.fireChange();
 	}
@@ -285,6 +386,9 @@ export class EditJournal {
 		}
 
 		this.entries = this.entries.filter(e => !(e.sessionId === sid && e.turn >= fromTurn));
+		if (diskCheckpointsEnabled()) {
+			try { deleteFileCheckpointsFromTurn(sid, fromTurn); } catch { /* in-memory revert already happened */ }
+		}
 		for (const t of [...this.acceptedTurns]) {
 			if (t >= fromTurn) this.acceptedTurns.delete(t);
 		}
@@ -300,10 +404,14 @@ export class EditJournal {
 	}
 }
 
+function diskCheckpointsEnabled(): boolean {
+	return !process.env.JEST_WORKER_ID || Boolean(process.env.CODEFORGE_HOME);
+}
+
 function workspaceRootFsPath(): string | undefined {
 	try {
 		// Lazy require so unit selftests can load EditJournal without vscode installed.
-		// eslint-disable-next-line @typescript-eslint/no-require-imports
+		// eslint-disable-next-line @typescript-eslint/no-require-imports, @typescript-eslint/no-var-requires
 		const vs = require('vscode') as typeof import('vscode');
 		return vs.workspace.workspaceFolders?.[0]?.uri.fsPath;
 	} catch {
@@ -352,7 +460,7 @@ export class OriginalContentProvider implements vscode.TextDocumentContentProvid
 	readonly onDidChange: vscode.Event<vscode.Uri>;
 
 	constructor(private readonly journal: EditJournal) {
-		// eslint-disable-next-line @typescript-eslint/no-require-imports
+		// eslint-disable-next-line @typescript-eslint/no-require-imports, @typescript-eslint/no-var-requires
 		const vs = require('vscode') as typeof import('vscode');
 		this._onDidChange = new vs.EventEmitter<vscode.Uri>();
 		this.onDidChange = this._onDidChange.event;
@@ -367,7 +475,7 @@ export class OriginalContentProvider implements vscode.TextDocumentContentProvid
 	}
 
 	static uriFor(relPath: string): vscode.Uri {
-		// eslint-disable-next-line @typescript-eslint/no-require-imports
+		// eslint-disable-next-line @typescript-eslint/no-require-imports, @typescript-eslint/no-var-requires
 		const vs = require('vscode') as typeof import('vscode');
 		return vs.Uri.from({
 			scheme: ORIGINAL_SCHEME,

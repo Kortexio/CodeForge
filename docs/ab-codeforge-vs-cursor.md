@@ -80,6 +80,50 @@ Same task, same model/stack where possible. Score each item: A better / B better
 - [x] New-model path = calibrate + Explore note (`docs/harness-models.md`)
 - [x] Score gate command-not-found + Explore/B/C tests named in this plan
 
+## G — Trace baseline (2026-12-06, `node scripts/traceStats.mjs`)
+
+376 trace files, 269 runs with 3+ LLM steps, model mix (qwen3.6 / qwen3.8 / qwen4). Re-run the script with `--since` after harness changes.
+
+| Metric | Baseline |
+|---|---|
+| `edit` calls / `old_string was not found` | 329 / 88 |
+| Miss recovered within the next 5 tools | 9 of 88 |
+| Explore calls before the first edit (median) | 10 |
+| Seconds to the first edit (median) | 84.8 |
+| Step-1 `tokensIn` (median, all files) | 6488 |
+| Compacts per LLM call | 0.022 |
+| Avg step ms, output &lt; 300 tokens | 6774 (n=5754) |
+| Avg step ms, 300–1500 tokens | 21227 (n=880) |
+| Avg step ms, ≥ 1500 tokens | 96915 (n=199) |
+
+Gate block counts stay empty until refusals record an `info` event with label `gate` and detail `tool blocked (name)`. `scripts/traceStats.mjs` counts those, plus `edit_not_found` samples.
+
+## H — Headless qwen4 on a Trap Gunner copy (2026-12-06)
+
+`node benchmarks/headlessAgent.mjs`, model `qwen4-35b-a3b-ud-q4_k_xl`, `weak off`, `thinking.toolRounds true`, `thinking.maxTokens 2048`, maxSteps 10. Task: fix the tsc errors. Copy of the game, not the user's checkout.
+
+| Metric | Result |
+|---|---|
+| Loop exit | budget |
+| Elapsed | 281 s |
+| Model calls | 12 |
+| Reasoning rounds | 12 |
+| Tool calls | list 2, search 3, shell 1, read 19, edit 0 |
+| `edit_not_found` samples | 0 |
+| First call / second call | 8628 ms / 2960 ms |
+| Step-1 system / tools chars | 5149 / 9443 |
+
+The model never called `edit`, so there is no live miss to retune the similar-window thresholds. The fixture under `tests/unit/fixtures/edit-misses/` is the reconstructed-neighbor case the tier is tested against. `qwen3.8-flash` is not loaded on the server, so the T1–T4 flash arm was not run. The Cursor half of an A3 tsc comparison was not run in this session.
+
+A second pair, same task, 4 steps, fresh profile homes:
+
+| Arm | Elapsed | Model calls | Reasoning rounds | Tool calls | Edits | First / second call |
+|---|---|---|---|---|---|---|
+| `toolRounds` on, cap 2048 | 77.0 s | 6 | 5 | 11 | 0 | 8638 / 2752 ms |
+| `toolRounds` off, cap 2048 | 76.8 s | 6 | 1 | 9 | 0 | 8644 / 7223 ms |
+
+Both arms persisted `thinking.supported: true` after a reasoning round, in the temp profile home only. Step-1 parts on the on arm: system 5149, tools 9443, task 24, prior transcript 0, session history 0, total 14616 characters. Tools are the largest static part. No prompt cut: an IDE turn's extra tokens are the context packet and history, which this isolated run does not carry.
+
 ## F — Out of scope for this A/B
 
 Tab cloud, Bugbot SaaS, remote index — only after A–E green.

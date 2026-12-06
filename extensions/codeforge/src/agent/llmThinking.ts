@@ -134,22 +134,26 @@ export function toolAwareMaxTokens(
 	input: ThinkingRoundInput & { tools?: Array<{ function?: { name?: string } }> },
 	limits?: { mutatingMaxTokens: number; readOnlyMaxTokens: number; thinkingMaxTokens?: number }
 ): number {
-	if (!isToolRound(input)) return completionCap;
-	if (input.planMode) return completionCap;
-	// Reasoning comes before the call, so the read/write caps would starve it.
-	if (shouldEnableThinking(input)) {
-		const cap = limits?.thinkingMaxTokens;
-		return typeof cap === 'number' && cap > 0 ? Math.min(completionCap, cap) : completionCap;
-	}
-	if (!shouldDisableThinking(input) && !supportsThinking(input)) {
-		return completionCap;
-	}
 	const mutating = limits?.mutatingMaxTokens ?? 6144;
 	const readOnly = limits?.readOnlyMaxTokens ?? 3072;
 	const names = (input.tools ?? []).map(t => t.function?.name ?? '');
 	const mutates = names.some(n =>
 		/^(write|edit|apply_patch|notebook_edit|search_replace)$/i.test(n)
 	);
+	if (!isToolRound(input)) return completionCap;
+	if (input.planMode) return completionCap;
+	// Reasoning comes before the call, so the read/write caps would starve it.
+	// A thinking cap below the write cap would cut edit/write arguments, so mutating
+	// rounds keep at least mutatingMaxTokens.
+	if (shouldEnableThinking(input)) {
+		const cap = limits?.thinkingMaxTokens;
+		let n = typeof cap === 'number' && cap > 0 ? Math.min(completionCap, cap) : completionCap;
+		if (mutates) n = Math.max(n, Math.min(completionCap, mutating));
+		return n;
+	}
+	if (!shouldDisableThinking(input) && !supportsThinking(input)) {
+		return completionCap;
+	}
 	if (mutates) return Math.min(completionCap, mutating);
 	// Parallel tool rounds need room for several argument payloads.
 	return Math.min(completionCap, readOnly);

@@ -360,7 +360,8 @@ function normalizePathArgs(
 		const after = normalizeWorkspacePath(before, workspaceRoot);
 		if (after !== before) {
 			out[key] = after;
-			notes.push(`(path ${key} normalized)`);
+			const separatorsOnly = String(before).replace(/\\/g, '/') === after;
+			if (!separatorsOnly) notes.push(`(path ${key} normalized)`);
 		} else {
 			out[key] = after;
 		}

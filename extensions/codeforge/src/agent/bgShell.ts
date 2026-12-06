@@ -5,6 +5,7 @@
 import { spawn } from 'child_process';
 import * as path from 'path';
 import { cmdExeSpawn } from '../sandbox/runtime';
+import { scheduleTerminalSnapshot, terminalSnapshotPath, writeTerminalSnapshot } from './terminalSnapshots';
 
 export interface BgShellJob {
 	id: string;
@@ -16,6 +17,8 @@ export interface BgShellJob {
 	stdout: string;
 	stderr: string;
 	error?: string;
+	pid?: number;
+	snapshotPath?: string;
 }
 
 const jobs = new Map<string, BgShellJob>();
@@ -48,6 +51,7 @@ export function startBgShell(command: string, cwd?: string): BgShellJob {
 		stderr: '',
 	};
 	jobs.set(id, job);
+	job.snapshotPath = terminalSnapshotPath(workDir, id);
 
 	const isWin = process.platform === 'win32';
 	const cmd = isWin ? cmdExeSpawn(command) : undefined;
@@ -61,20 +65,38 @@ export function startBgShell(command: string, cwd?: string): BgShellJob {
 			env: process.env,
 		}
 	);
+	job.pid = child.pid;
+	const snap = () => ({
+		workspaceRoot: workDir,
+		id,
+		pid: child.pid,
+		cwd: workDir,
+		command,
+		started: new Date(job.startedAt).toISOString(),
+		exitCode: job.exitCode,
+		running: !job.done,
+		output: job.stdout + (job.stderr ? `\n${job.stderr}` : ''),
+	});
 	child.stdout?.on('data', (b: Buffer) => {
 		job.stdout = clip(job.stdout + b.toString('utf8'));
+		scheduleTerminalSnapshot(snap());
 	});
 	child.stderr?.on('data', (b: Buffer) => {
 		job.stderr = clip(job.stderr + b.toString('utf8'));
+		scheduleTerminalSnapshot(snap());
 	});
 	child.on('error', err => {
 		job.error = err.message;
 		job.done = true;
 		job.exitCode = 1;
+		job.pid = child.pid;
+		writeTerminalSnapshot(snap());
 	});
 	child.on('close', code => {
 		job.exitCode = code ?? 0;
 		job.done = true;
+		job.pid = child.pid;
+		writeTerminalSnapshot(snap());
 	});
 	// A background job must not keep the process alive after the agent returns
 	// (headless runs otherwise sit until the bench timeout).
@@ -173,5 +195,6 @@ export function formatBgStart(job: BgShellJob): string {
 		`cwd: ${job.cwd}`,
 		`command: ${job.command}`,
 		`Use await_shell with id="${job.id}" to poll or wait for a pattern.`,
+		job.snapshotPath ? `Terminal snapshot: ${job.snapshotPath}` : '',
 	].join('\n');
 }

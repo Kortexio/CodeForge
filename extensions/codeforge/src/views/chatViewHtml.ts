@@ -893,12 +893,16 @@ export function getChatViewHtml(assets: ChatViewAssets): string {
       '<span class="plus">+' + (editSummary.added || 0) + '</span> ' +
       '<span class="minus">−' + (editSummary.removed || 0) + '</span>';
     var paths = Array.isArray(editSummary.paths) ? editSummary.paths : [];
+    var reviewPerFile = editSummary.reviewPerFile !== false;
     changesFileList.innerHTML = paths.map(function (p) {
       var safe = escapeHtml(String(p || ''));
       return '<div class="changes-file" data-path="' + safe + '">' +
         '<span class="path" title="' + safe + '">' + safe + '</span>' +
-        '<button type="button" class="accept" data-act="accept">Accept</button>' +
-        '<button type="button" class="reject" data-act="reject">Reject</button></div>';
+        (reviewPerFile
+          ? '<button type="button" class="accept" data-act="accept">Accept</button>' +
+            '<button type="button" class="reject" data-act="reject">Reject</button>'
+          : '') +
+        '</div>';
     }).join('');
     changesFileList.querySelectorAll('.changes-file button').forEach(function (btn) {
       btn.addEventListener('click', function () {
@@ -1697,6 +1701,30 @@ export function getChatViewHtml(assets: ChatViewAssets): string {
       '<div class="body md">' + renderMarkdown(reasoning) + '</div></details>';
   }
 
+  function nextMoveLine(text) {
+    var parts = String(text || '').split('## Next Move');
+    if (parts.length < 2) return '';
+    var line = parts[1].split('\\n').map(function (s) { return s.trim(); }).filter(Boolean)[0] || '';
+    return line.replace(/^[-*0-9.)]+ /, '').slice(0, 80);
+  }
+
+  function renderCheckpoint(text) {
+    if (!text) return '';
+    var move = nextMoveLine(text);
+    var label = move ? 'Checkpoint: ' + move : 'Checkpoint';
+    return '<details class="thinking"><summary>' + escapeHtml(label) + '</summary>' +
+      '<div class="body md">' + renderMarkdown(text) + '</div></details>';
+  }
+
+  function visibleBody(content, checkpoint) {
+    var body = String(content || '');
+    if (!checkpoint) return body;
+    var at = body.indexOf(checkpoint);
+    if (at < 0) return body;
+    var shown = (body.slice(0, at) + body.slice(at + checkpoint.length)).trim();
+    return shown || nextMoveLine(checkpoint);
+  }
+
   function renderGauge(timings) {
     if (!timings) return '';
     var has =
@@ -1743,7 +1771,7 @@ export function getChatViewHtml(assets: ChatViewAssets): string {
 
   function messageSignature(m) {
     return [m.role, m.status || '', m.liveStatus || '', String(m.content || '').length,
-      m.continueAvailable ? '1' : '0'].join('|');
+      m.continueAvailable ? '1' : '0', String(m.checkpoint || '').length].join('|');
   }
 
   function ensureThinkingLive(node, bodyEl, status, hideLive) {
@@ -1889,7 +1917,7 @@ export function getChatViewHtml(assets: ChatViewAssets): string {
       }
       var split = splitThink(m.content);
       var reasoning = m.reasoning || split.reasoning;
-      var body = split.content;
+      var body = visibleBody(split.content, m.checkpoint);
       var isPending = m.status === 'pending';
       var time = formatTime(m.timestamp);
       var hasBody = !!String(body || '').trim();
@@ -1907,6 +1935,7 @@ export function getChatViewHtml(assets: ChatViewAssets): string {
         )) +
         turnRows +
         renderThinking(reasoning, isPending, m.liveStatus, hasBody, hideLive) +
+        (isPending ? '' : renderCheckpoint(m.checkpoint)) +
         (hasBody
           ? '<div class="msg-body md' + (isPending ? ' streaming' : '') + '">' +
             renderMarkdown(normalizeAssistantContent(body)) + '</div>'

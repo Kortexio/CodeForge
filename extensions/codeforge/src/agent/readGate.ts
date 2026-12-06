@@ -97,8 +97,9 @@ export function decideWriteReadGate(
 		markPath: pk,
 		excerpt,
 		message: [
-			'Not run: you must copy old_string from the file. Current contents (now marked as read this turn):',
+			'Not run: this file was seen earlier but not read this turn. Current contents (now marked as read this turn):',
 			excerpt || '(file missing or unreadable)',
+			'Copy the parts you will keep, then call write again.',
 		].join('\n'),
 	};
 }

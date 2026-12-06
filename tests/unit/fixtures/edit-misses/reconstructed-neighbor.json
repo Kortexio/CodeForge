@@ -1,0 +1,9 @@
+{
+  "name": "reconstructed-neighbor",
+  "note": "Starting fixture for a reconstructed old_string whose neighbor line drifted. Live edit_not_found samples replace the thresholds when they exist.",
+  "file": "export function greet(name: string) {\n    if (!f.isAlive) return;\n    return \"hi \" + name;\n}\n",
+  "old_string": "export function greet(n: string) {\n    if (!f.alive) return;\n    return \"hi \" + name;\n",
+  "new_string": "export function greet(n: string) {\n    if (f.isAlive) return;\n    return \"hi \" + name;\n",
+  "fileLineKept": "export function greet(name: string) {",
+  "changedLine": "    if (f.isAlive) return;"
+}

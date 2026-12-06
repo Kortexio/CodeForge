@@ -17,6 +17,7 @@ import {
 	loadModelProfile,
 	mergeModelProfile,
 	resolveProfileForRun,
+	markThinkingSupported,
 	saveModelProfile,
 } from './modelProfile';
 
@@ -27,11 +28,18 @@ function assert(cond: boolean, msg: string): void {
 const d = defaultModelProfile('s', 'm');
 assert(d.sampling.toolThinking.presence_penalty === 0, 'pp 0');
 assert(d.mutations.writeMaxContentLines === 180, 'write cap 180');
+assert(d.mutations.similarEditMatch === true, 'similar edit match on');
+assert(d.loop.exploreCap === false, 'explore cap off until calibrate keeps it');
 assert(d.finish.specSelfCheckEnabled === true, 'spec check on');
 assert(d.orchestrator.itemMaxSteps === 25, 'orch steps');
 
 const merged = mergeModelProfile(d, {
-	mutations: { writeMaxContentLines: 0, largeFileExistingLines: 60, enforceMassRewriteGate: false },
+	mutations: {
+		writeMaxContentLines: 0,
+		largeFileExistingLines: 60,
+		enforceMassRewriteGate: false,
+		similarEditMatch: true,
+	},
 });
 assert(merged.mutations.writeMaxContentLines === 0, 'merge override');
 assert(merged.sampling.toolThinking.temperature === 0.7, 'merge keeps rest');
@@ -217,6 +225,14 @@ assert(
 	choices.some(c => c.serverId === 'srv-ui' && c.model === 'model-a' && c.exists === false),
 	'collect includes configured models without a file'
 );
+
+const unmarked = defaultModelProfile('s2', 'm2');
+const thinkPath = path.join(tmp, 'think.json');
+assert(markThinkingSupported(unmarked, thinkPath), 'unmeasured reasoning marks supported');
+assert(unmarked.thinking.supported === true, 'supported true');
+assert(markThinkingSupported(unmarked, thinkPath) === false, 'already measured is a no-op');
+const persisted = JSON.parse(fs.readFileSync(thinkPath, 'utf8')) as { thinking: { supported?: boolean } };
+assert(persisted.thinking.supported === true, 'supported persisted');
 
 fs.rmSync(tmp, { recursive: true, force: true });
 console.log('modelProfile.selftest: ok');

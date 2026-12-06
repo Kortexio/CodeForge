@@ -169,6 +169,51 @@ export function decideCandidate(input: {
 	};
 }
 
+/** Smallest relative drop in mean cost per run that counts as cheaper. */
+export const DEFAULT_MIN_COST_GAIN = 0.1;
+
+/**
+ * Score gate first (decideCandidate). When scores tie (no task regresses beyond the margin,
+ * including ceiling tasks), keep the candidate only if its mean cost per run is at least
+ * `minCostGain` lower. Cost is one number per scored run (e.g. tool calls); missing cost reverts.
+ */
+export function decideCostCandidate(input: {
+	byTask: TaskSideScores;
+	cost: { baseline: number[]; candidate: number[] };
+	minRepsPerTask?: number;
+	taskRegressionMargin?: number;
+	minCostGain?: number;
+	bootstrapSamples?: number;
+}): CandidateDecision & { baselineCost?: number; candidateCost?: number } {
+	const scoreGate = decideCandidate(input);
+	if (scoreGate.decision === 'keep') return scoreGate;
+	// Only the bootstrap branch sets lowerBound: missing reps and task regressions stay reverts.
+	if (scoreGate.lowerBound === undefined) return scoreGate;
+	const baseCost = input.cost.baseline.filter(n => Number.isFinite(n));
+	const candCost = input.cost.candidate.filter(n => Number.isFinite(n));
+	if (!baseCost.length || !candCost.length) {
+		return { ...scoreGate, reason: `${scoreGate.reason}; no cost samples` };
+	}
+	const baselineCost = meanScore(baseCost);
+	const candidateCost = meanScore(candCost);
+	const gain = input.minCostGain ?? DEFAULT_MIN_COST_GAIN;
+	if (baselineCost > 0 && candidateCost <= baselineCost * (1 - gain)) {
+		return {
+			...scoreGate,
+			decision: 'keep',
+			reason: `scores tie; mean cost ${candidateCost.toFixed(1)} vs ${baselineCost.toFixed(1)} per run (≥ ${Math.round(gain * 100)}% lower)`,
+			baselineCost,
+			candidateCost,
+		};
+	}
+	return {
+		...scoreGate,
+		reason: `scores tie; mean cost ${candidateCost.toFixed(1)} vs ${baselineCost.toFixed(1)} per run is not ≥ ${Math.round(gain * 100)}% lower`,
+		baselineCost,
+		candidateCost,
+	};
+}
+
 /** Ledger: expected labels must match recorded labels with no duplicates. */
 export function assertLedger(input: {
 	expected: string[];

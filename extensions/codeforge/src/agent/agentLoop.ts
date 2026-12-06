@@ -29,7 +29,8 @@ import {
 	updateTokenCalibration,
 } from './contextOverflow';
 import { buildToolSystemContract, toolDescription } from './toolContracts';
-import { resolveProfileForRun, type ModelProfile } from './modelProfile';
+import { markThinkingSupported, resolveProfileForRun, type ModelProfile } from './modelProfile';
+import { promptPartBreakdown } from './promptParts';
 import { applyHarnessKnobs, learnedHarnessBlock, loadHarnessArtifact } from './harnessRevision';
 import { stampForProfile } from './harnessFingerprint';
 import { createThinkingEscalation } from './thinkingEscalation';
@@ -41,6 +42,7 @@ import {
 	midCompactMessages,
 	normalizeToolProtocolHistory,
 	safeMidCompactTailStart,
+	recentToolsForCompaction,
 	softCompactToolResults,
 	toWireToolArguments,
 } from './toolHistory';
@@ -201,7 +203,13 @@ import {
 	COMPACTION_NUDGE,
 	formatCheckpointUserMessage,
 	looksLikeStructuredSummary,
+	tldrFromSummary,
 } from './structuredCompaction';
+import { formatWorkRecordsForPrompt, recordDigest, saveWorkRecord } from './workRecords';
+import { appendTranscript, transcriptPath, transcriptUsageBlock } from './transcriptLog';
+import { formatEditorTurnContext, formatEnvironmentForPrompt, mcpDescriptorsDir, type EditorTurnContext } from './environmentContext';
+import { searchSessions, sessionsInWorkspace, setSessionTldr, stateDbEnabled } from '../storage/stateDb';
+import { fitMemoryBlocks, memoryBlocksCharBudget } from './memoryBudget';
 import { cleanupToolOutputSpill, clipWithSpill } from './toolOutputSpill';
 import {
 	canonicalizePathKey,
@@ -228,7 +236,7 @@ import {
 	type OracleResult,
 } from './oracle';
 import { appendKindLine } from './toolFailureKind';
-import { createExploreCap, EXPLORE_CAP_REFUSAL } from './exploreCap';
+import { createExploreCap, EXPLORE_CAP_REFUSAL, exploreCapEnabled } from './exploreCap';
 import {
 	ASK_ALLOWED_TOOLS,
 	buildDotnetCommand,
@@ -237,7 +245,6 @@ import {
 	EXPLORE_ALLOWED_TOOLS,
 	isPartialRewrite,
 	isStatusQuestion,
-	LARGE_FILE_LINES,
 	PLAN_ALLOWED_TOOLS,
 	profileForTurn,
 	toolNamesFor,
@@ -273,7 +280,7 @@ import { EditJournal, createSubRunJournal, getEditJournal } from './editJournal'
 import { beginAgentTurn, endAgentTurn } from '../intelligence/embeddingGate';
 import { webFetch, webSearch } from './webTools';
 import { formatTodos, writeTodos } from './todoStore';
-import { awaitBgShell, formatBgStart, startBgShell } from './bgShell';
+import { awaitBgShell, formatBgStart, getBgJob, startBgShell } from './bgShell';
 import { editNotebook } from './notebookTool';
 import { canvasWrite, generateImage, voiceStatus } from './mediaTools';
 
@@ -282,11 +289,12 @@ export function oracleNote(result: OracleResult, reason: string): string {
 	const hints = result.ok ? [] : getSkillsRules().cookbookHints(result.errors.map(e => e.code)).slice(0, 6);
 	return formatOracleResult(result, reason) + (hints.length ? `\n\nKnown fixes:\n${hints.map(h => `- ${h}`).join('\n')}` : '');
 }
-import { applyEdit, closestWindow, numberedExcerpt } from './editTool';
+import { applyEdit, bestSimilarScore, closestWindow, numberedExcerpt, readLinePrefixStripped } from './editTool';
 import {
 	applyPatchHunk,
 	modelUsesApplyPatch,
 	parsePatch,
+	pathsRequiringRead,
 } from './applyPatch';
 
 function dotnetCommandLine(args: Record<string, unknown>): string {
@@ -342,7 +350,7 @@ function agentToolNeedsUserApproval(name: string): boolean {
 	if (reg && toolNeedsApproval(reg)) return true;
 	if (name === 'mcp_call') {
 		const pseudo: Pick<ToolDefinition, 'risk' | 'requiresApproval'> = {
-			risk: riskForAgentTool(name) as ToolRisk,
+			risk: riskForAgentTool(name),
 		};
 		return toolNeedsApproval(pseudo);
 	}
@@ -353,6 +361,7 @@ const READONLY_TOOLS = new Set([
 	'read',
 	'list',
 	'search',
+	'search_history',
 	'retrieve',
 	'diagnostics',
 	'symbols',
@@ -496,6 +505,12 @@ function compactEveryNSteps(budget: number): number {
 }
 
 /** Chars for prior-turn continuity — keep light (Cursor-style), not a second repo dump. */
+function activeTranscriptFile(opts: AgentLoopOptions): string | undefined {
+	const id = opts.transcriptKey || opts.sessionId;
+	if (!opts.workspaceRoot || !id) return undefined;
+	return transcriptPath(opts.workspaceRoot, id);
+}
+
 function priorTranscriptCharBudget(budget: number): number {
 	const target = Math.floor(budget * 0.2);
 	const ceiling = budget >= 32000 ? 4500 : budget >= 16000 ? 3200 : 2000;
@@ -679,6 +694,21 @@ export const AGENT_TOOLS = [
 					path: { type: 'string' },
 				},
 				required: ['pattern'],
+			},
+		},
+	},
+	{
+		type: 'function' as const,
+		function: {
+			name: 'search_history',
+			description: toolDescription('search_history'),
+			parameters: {
+				type: 'object',
+				properties: {
+					query: { type: 'string' },
+					limit: { type: 'number' },
+				},
+				required: ['query'],
 			},
 		},
 	},
@@ -1786,6 +1816,15 @@ function allAgentToolNames(mode?: AgentModeDefinition): string[] {
 	return [...new Set([...AGENT_TOOL_NAMES, ...ext])];
 }
 
+function includeHistorySearch(): boolean {
+	if (!stateDbEnabled()) return false;
+	try {
+		return sessionsInWorkspace(historyWorkspace) > 1;
+	} catch {
+		return false;
+	}
+}
+
 function toolsForRound(
 	activeToolNames: Set<string>,
 	mode?: AgentModeDefinition,
@@ -1799,6 +1838,7 @@ function toolsForRound(
 	const usePatch = modelId ? modelUsesApplyPatch(modelId) : false;
 	const native = AGENT_TOOLS.filter(t => {
 		if (!activeToolNames.has(t.function.name)) return false;
+		if (t.function.name === 'search_history' && !includeHistorySearch()) return false;
 		// gpt-* (non-oss): expose apply_patch, hide edit/write. Others: hide apply_patch.
 		if (usePatch && (t.function.name === 'edit' || t.function.name === 'write')) return false;
 		if (!usePatch && t.function.name === 'apply_patch') return false;
@@ -1985,6 +2025,10 @@ export interface AgentLoopOptions {
 	}) => void;
 	sessionStore?: SessionStore;
 	sessionId?: string | null;
+	/** Transcript file id when this run is a sub-agent (`<parent>.sub-<n>`). */
+	transcriptKey?: string;
+	/** Open and recently viewed files for this turn. Supplied by the chat view. */
+	editorContext?: EditorTurnContext;
 	/** Override context window (tokens). Prefer server.numCtx from settings. */
 	numCtx?: number;
 	/** Prefer JSON responses (response_format=json_object) for this server. */
@@ -2026,6 +2070,8 @@ export interface AgentLoopOptions {
 	isolated?: boolean;
 	/** Phase decided by the caller (orchestrator items) instead of inferred from the task text. */
 	basePhase?: AgentPhase;
+	/** IDE chat: a person sees the reply and sends the next turn. Headless runs leave this unset. */
+	humanInLoop?: boolean;
 	/** Filled by the loop: successful effectful tools (edit/write/shell/…) in this run. */
 	runStats?: { effectful: number };
 	/** Extension agent mode. When omitted, the registry's active mode is used. */
@@ -2040,6 +2086,13 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 	const checkpointSize = opts.maxSteps ?? 30;
 	const hardCap = opts.hardCap ?? 100;
 	const depth = opts.depth ?? 0;
+	const transcriptId = opts.transcriptKey || opts.sessionId || '';
+	historyWorkspace = opts.workspaceRoot;
+	void appendTranscript(opts.workspaceRoot, transcriptId, {
+		type: 'user',
+		text: String(opts.task || '').slice(0, 8000),
+		at: new Date().toISOString(),
+	});
 	const adaptive = depth === 0; // subagents keep fixed short budget
 	let stepBudget = adaptive ? checkpointSize : Math.min(opts.maxSteps ?? 8, 8);
 	let nextCheckpoint = stepBudget;
@@ -2144,7 +2197,7 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 	];
 	const forcedSkillSection = buildForcedSkillSection(forceSkills);
 	const mcpHint = mcpTools.length
-		? `MCP: ${mcpTools.length} tool(s) available via mcp_call (server__tool).`
+		? `MCP: ${mcpTools.length} tool(s) available via mcp_call (server__tool). Read the tool schema under ${mcpDescriptorsDir()} before mcp_call.`
 		: '';
 	const agentsMdSection = await loadAgentsMdForPrompt();
 	const governanceSection = governance.buildPromptSection(opts.task, { charBudget: 1800 });
@@ -2220,7 +2273,7 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 		? [
 				'### PLAN MODE (active)',
 				seedActiveTools.has('wiki_write')
-					? 'Explore the repo and write a plan to the wiki (wiki_write id=task-plan with checklist + Definition of Done).'
+					? 'Explore the repo and write the plan with wiki_write id=task-plan (checklist + Definition of Done). That saves .CodeForge/plans/<id>.plan.md.'
 					: 'Explore the repo and draft a plan (checklist + Definition of Done).',
 				'Draft the feature checks as test files and/or files under .CodeForge/loop/ (production app code stays read-only).',
 				'When you finish, the harness locks those check paths automatically for the next build turn — you do not write checks.lock yourself.',
@@ -2357,7 +2410,13 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 	let messages: ChatMessage[] = [
 		{ role: 'system', content: system },
 		...history,
-		{ role: 'user', content: buildUserContent(opts.task, opts.images) },
+		{
+			role: 'user',
+			content: buildUserContent(
+				`${opts.task}${formatEditorTurnContext(opts.editorContext)}`,
+				opts.images
+			),
+		},
 	];
 
 	sm.transition('executing');
@@ -2379,7 +2438,7 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 	const listPathsSeen = new Set<string>();
 	const retrieveQueriesSeen = new Set<string>();
 	const exploreCap = createExploreCap({
-		enabled: weakProfile,
+		enabled: exploreCapEnabled(weakProfile, modelProfile),
 		limit: 8,
 		refuseAfter: 4,
 	});
@@ -2472,6 +2531,8 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 	let turnOutcome: StatusOutcome = 'done';
 	let turnBlockedReason = '';
 	let handoffDone = false;
+	/** Structured summary from this turn, saved as a markdown checkpoint. */
+	let durableNote = '';
 	/** Extra retries when completion hits max_tokens (~8192) without a tool call. */
 	let lengthTruncationNudges = 0;
 	/** After a prose length hit, prefer a short completion budget so the finish fits. */
@@ -2670,18 +2731,59 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 	const priorSession =
 		opts.sessionId && opts.sessionStore && !opts.isolated ? opts.sessionStore.get(opts.sessionId) : undefined;
 	const priorTraces = priorSession?.toolTraces ?? [];
+	const contextTokens = getContextBudget(opts.numCtx);
+	const memoryCap = memoryBlocksCharBudget(contextTokens);
+	const priorShare = Math.min(priorTranscriptCharBudget(contextTokens), Math.floor(memoryCap * 0.55));
 	const priorTranscript = buildPriorAgentTranscript(
 		priorTraces,
-		priorTranscriptCharBudget(getContextBudget(opts.numCtx)),
-		getContextBudget(opts.numCtx),
+		priorShare,
+		contextTokens,
 		priorSession?.rollingSummary
 	);
-	if (priorTranscript) {
-		systemWithMemory = `${systemWithMemory}\n\n${priorTranscript}`;
+	let recordsBlock = '';
+	let envBlock = '';
+	if (opts.workspaceRoot && !opts.isolated) {
+		try {
+			const rolling = priorSession?.rollingSummary?.trim() ?? '';
+			recordsBlock = await formatWorkRecordsForPrompt(opts.workspaceRoot, {
+				maxChars: Math.max(400, memoryCap - priorShare),
+				skipCheckpointDigest: rolling ? recordDigest(rolling) : undefined,
+			});
+		} catch {
+			recordsBlock = '';
+		}
+		try {
+			envBlock = await formatEnvironmentForPrompt(opts.workspaceRoot, transcriptId);
+		} catch {
+			envBlock = '';
+		}
+	}
+	const fitted = fitMemoryBlocks(
+		[priorTranscript, envBlock, recordsBlock].filter((b): b is string => Boolean(b)),
+		memoryCap
+	);
+	for (const piece of fitted) {
+		systemWithMemory = `${systemWithMemory}\n\n${piece}`;
+	}
+	if (fitted.some(b => b.startsWith('### Prior context'))) {
 		opts.onActivity?.({
 			kind: 'context',
 			label: 'Prior context (Cursor-style)',
 			detail: `${priorTraces.length} traces → light index + recent bodies`,
+		});
+	}
+	if (fitted.some(b => b.includes('## Workspace memory'))) {
+		opts.onActivity?.({
+			kind: 'context',
+			label: 'Workspace memory',
+			detail: 'folders on disk',
+		});
+	}
+	if (fitted.some(b => b.includes('## Work records'))) {
+		opts.onActivity?.({
+			kind: 'context',
+			label: 'Work records',
+			detail: '.CodeForge/memory/records',
 		});
 	}
 
@@ -2806,6 +2908,10 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 				opts.sessionId && opts.sessionStore
 					? opts.sessionStore.get(opts.sessionId)?.rollingSummary
 					: undefined;
+			const note = [durableNote, rolling].find(t => t && looksLikeStructuredSummary(t));
+			if (note) {
+				await saveWorkRecord(opts.workspaceRoot, { body: note, task: opts.task });
+			}
 			const [repo, refs] = await Promise.all([
 				gatherRepoSnapshotForHandoff(opts.workspaceRoot),
 				discoverStatusRefs(opts.workspaceRoot),
@@ -3027,8 +3133,25 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 			);
 			if (!protocolSizedOnce) {
 				protocolSizedOnce = true;
+				const toolsChars = JSON.stringify(roundTools).length;
 				emitProtocol('systemChars', String(frozenSystem.length));
-				emitProtocol('toolsChars', String(JSON.stringify(roundTools).length));
+				emitProtocol('toolsChars', String(toolsChars));
+				const sessionHistory = history.reduce((n, m) => {
+					const c = m.content;
+					return n + (typeof c === 'string' ? c.length : JSON.stringify(c ?? '').length);
+				}, 0);
+				const priorLen = priorTranscript?.length ?? 0;
+				const partsJson = JSON.stringify(
+					promptPartBreakdown({
+						system: Math.max(0, frozenSystem.length - priorLen),
+						tools: toolsChars,
+						task: opts.task.length,
+						priorTranscript: priorLen,
+						sessionHistory,
+					})
+				);
+				emitProtocol('promptParts', partsJson);
+				trace?.info('promptParts', partsJson);
 			}
 			const roundMaxTokens = preferShortCompletion
 				? Math.min(completionCap, SHORT_COMPLETION_TOKENS)
@@ -3328,6 +3451,9 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 
 			if (thoughtRaw && thoughtRaw !== content) {
 				emitProtocol('reasoningRounds', '1');
+				if (modelProfile.thinking.supported === undefined) {
+					markThinkingSupported(modelProfile);
+				}
 				turnReasoningParts.push(String(thoughtRaw));
 				opts.onActivity?.({
 					kind: 'thought',
@@ -3573,6 +3699,7 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 							diagFinishNudges,
 							maxDiagFinishNudges: modelProfile.finish.maxDiagFinishNudges,
 							requireEffect: opts.basePhase === 'implement',
+							humanInLoop: opts.humanInLoop,
 						}),
 					}) === 'continue' &&
 					step + 1 < stepBudget
@@ -3898,6 +4025,18 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 					proseSoFar && summary && !summary.includes(proseSoFar)
 						? `${proseSoFar}\n\n${summary}`
 						: summary;
+				if (looksLikeStructuredSummary(finalProse)) {
+					durableNote = finalProse;
+					const tldr = tldrFromSummary(finalProse);
+					if (tldr && opts.sessionId && stateDbEnabled()) {
+						try { setSessionTldr(opts.sessionId, tldr); } catch { /* search still uses the message body */ }
+					}
+				}
+				void appendTranscript(opts.workspaceRoot, transcriptId, {
+					type: 'assistant',
+					text: finalProse.slice(0, 8000),
+					at: new Date().toISOString(),
+				});
 				let reply = finalProse + doneNote;
 				if (
 					experimentOn &&
@@ -4016,6 +4155,18 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 									gitAvailable,
 									touchedPaths: statusTouchedPaths(),
 								});
+					void appendTranscript(opts.workspaceRoot, transcriptId, {
+						type: 'tool_call',
+						name: job.name,
+						arguments: job.args,
+						at: new Date().toISOString(),
+					});
+					void appendTranscript(opts.workspaceRoot, transcriptId, {
+						type: 'tool_result',
+						name: job.name,
+						output,
+						at: new Date().toISOString(),
+					});
 					return { output, durationMs: Date.now() - toolStart, threw: false };
 				} catch (toolErr) {
 					return {
@@ -4148,6 +4299,19 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 					) {
 						thinkingEscalation.note('edit_miss');
 						output = appendKindLine(output, 'edit_not_found');
+						const oldRaw = String(args.old_string ?? '');
+						const pathForScore = String(args.path ?? '');
+						const disk = pathForScore ? await opts.bridge.readRaw(pathForScore) : undefined;
+						const sample = JSON.stringify({
+							reason: 'edit_not_found',
+							tool: name,
+							path: pathForScore,
+							oldHead: oldRaw.slice(0, 200),
+							bestScore: disk !== undefined ? Number(bestSimilarScore(disk, oldRaw).toFixed(3)) : null,
+							prefixStripped: readLinePrefixStripped(oldRaw),
+						});
+						emitProtocol('sample', sample);
+						trace?.info('sample', sample);
 					}
 					if (
 						name === 'browser_click' ||
@@ -4615,7 +4779,7 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 				}
 				const refuse = async (content: string, label: string) => {
 					await flushLane();
-					trace?.info('harness', String(content.length));
+					trace?.info('gate', `${name} blocked (${label})`);
 					messages.push({ role: 'tool', tool_call_id: call.id, name, content });
 					actions.push(`${name} blocked (${label})`);
 					thinkingEscalation.note('guardrail_refusal');
@@ -4901,8 +5065,19 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 					}
 				}
 
-				// Weak explore cap: refuse further explore once the streak already tripped.
-				if (isExploreToolName(name) && exploreCap.streak() >= 12) {
+				opts.onActivity?.({
+					kind: 'tool',
+					label: formatToolActivityLabel(name, args),
+					tool: name,
+					toolCallId: call.id,
+					toolStatus: 'running',
+					target: toolActivityTarget(name, args),
+					path: toolActivityPath(args),
+					detail: JSON.stringify(summarizeArgs(name, args)).slice(0, 200),
+				});
+
+				// Explore cap (weak harness or profile loop.exploreCap): refuse further explore once the streak already tripped.
+				if (isExploreToolName(name) && exploreCap.shouldRefuse()) {
 					await flushLane();
 					emitProtocol('explore_cap', `streak=${exploreCap.streak()}`);
 					messages.push({
@@ -4924,6 +5099,147 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 						'mode'
 					);
 					continue;
+				}
+
+				if (opts.askMode && !ASK_MODE_TOOLS.has(name)) {
+					await flushLane();
+					trace?.info('gate', `${name} blocked (ask mode)`);
+					messages.push({
+						role: 'tool',
+						tool_call_id: call.id,
+						name,
+						content: `Not run: "${name}" is not available in Ask mode (read/search/web only).`,
+					});
+					actions.push(`${name} blocked (ask mode)`);
+					continue;
+				}
+
+				if (opts.exploreOnly && !EXPLORE_MODE_TOOLS.has(name)) {
+					await flushLane();
+					trace?.info('gate', `${name} blocked (explore mode)`);
+					messages.push({
+						role: 'tool',
+						tool_call_id: call.id,
+						name,
+						content: `Not run: "${name}" is not available in Explore mode (read/search/retrieve only — no edits or shell).`,
+					});
+					actions.push(`${name} blocked (explore mode)`);
+					continue;
+				}
+
+				// Weak Agent only: open-ended search before any retrieve → refuse (Explore chip stays free).
+				if (
+					weakProfile &&
+					!opts.exploreOnly &&
+					name === 'search' &&
+					activeToolNames.has('retrieve') &&
+					!retrieveRanThisTurn
+				) {
+					await flushLane();
+					messages.push({
+						role: 'tool',
+						tool_call_id: call.id,
+						name,
+						content:
+							'Not run: call retrieve first with the symptom or symbol, then search only with a concrete pattern from that result.',
+					});
+					trace?.info('gate', `${name} blocked (retrieve-first)`);
+					actions.push(`${name} blocked (retrieve-first)`);
+					continue;
+				}
+
+				if (opts.planMode && !PLAN_MODE_TOOLS.has(name)) {
+					const planBlock = opts.isolated
+						? `Not run: "${name}" is not available in this run (exploration tools only).`
+						: `Not run: "${name}" is not available in Plan mode (explore and wiki tools only; the plan goes to wiki_write id=task-plan, which saves .CodeForge/plans/<id>.plan.md).`;
+					await flushLane();
+					messages.push({
+						role: 'tool',
+						tool_call_id: call.id,
+						name,
+						content: planBlock,
+					});
+					trace?.info('gate', `${name} blocked (plan mode)`);
+					actions.push(`${name} blocked (plan mode)`);
+					continue;
+				}
+
+				const experimentDeny = denyExperimentMutation(name, args, {
+					experimentActive: experimentOn,
+					planMode: opts.planMode,
+					coachMode: opts.coachMode,
+					locked: lockedPaths,
+				});
+				if (experimentDeny) {
+					await flushLane();
+					messages.push({
+						role: 'tool',
+						tool_call_id: call.id,
+						name,
+						content: experimentDeny,
+					});
+					trace?.info('gate', `${name} blocked (experiment)`);
+					actions.push(`${name} blocked (experiment)`);
+					continue;
+				}
+
+				// Hard read-before-mutate gate (this turn only) — refuse delivers a numbered excerpt and marks read.
+				if (name === 'edit' || name === 'apply_patch') {
+					const paths: string[] = [];
+					if (name === 'apply_patch') {
+						const parsed = parsePatch(String(args.patch ?? args.patchText ?? ''));
+						if (parsed.ok) paths.push(...pathsRequiringRead(parsed.hunks));
+					}
+					const explicit = String(args.path ?? '');
+					if (explicit) paths.push(explicit);
+					const pathArg =
+						paths.find(p => {
+							const pk = canonicalizePathKey(p);
+							return pk && !readThisTurn.has(pk);
+						}) ?? '';
+					if (pathArg) {
+						const raw = await opts.bridge.readRaw(pathArg);
+						const decision = decideEditReadGate(
+							readGate,
+							pathArg,
+							raw,
+							args.old_string !== undefined ? String(args.old_string) : undefined
+						);
+						if (!decision.allow) {
+							await flushLane();
+							applyReadGateRemedy(readGate, decision);
+							messages.push({
+								role: 'tool',
+								tool_call_id: call.id,
+								name,
+								content: noteIdenticalCall(fingerprint, decision.message),
+							});
+							trace?.info('gate', `${name} blocked (read-this-turn gate)`);
+							actions.push(`${name} blocked (read-this-turn gate)`);
+							continue;
+						}
+					}
+				}
+				if (name === 'write') {
+					const pathArg = String(args.path ?? '');
+					const pk = canonicalizePathKey(pathArg);
+					if (pk && !readThisTurn.has(pk)) {
+						const raw = await opts.bridge.readRaw(pathArg);
+						const decision = decideWriteReadGate(readGate, pathArg, raw);
+						if (!decision.allow) {
+							await flushLane();
+							applyReadGateRemedy(readGate, decision);
+							messages.push({
+								role: 'tool',
+								tool_call_id: call.id,
+								name,
+								content: noteIdenticalCall(fingerprint, decision.message),
+							});
+							trace?.info('gate', `${name} blocked (read-this-turn gate)`);
+							actions.push(`${name} blocked (read-this-turn gate)`);
+							continue;
+						}
+					}
 				}
 
 				const gateDecision = await decideGates(
@@ -4961,17 +5277,6 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 					}
 					gateApproved = true;
 				}
-
-				opts.onActivity?.({
-					kind: 'tool',
-					label: formatToolActivityLabel(name, args),
-					tool: name,
-					toolCallId: call.id,
-					toolStatus: 'running',
-					target: toolActivityTarget(name, args),
-					path: toolActivityPath(args),
-					detail: JSON.stringify(summarizeArgs(name, args)).slice(0, 200),
-				});
 
 				if (isComputerTool(name)) {
 					const unavailable = computerUnavailableReason() || computerInputBlockedReason(name);
@@ -5086,130 +5391,6 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 					toolAdvice.push(guardAdvice);
 				}
 
-				if (opts.askMode && !ASK_MODE_TOOLS.has(name)) {
-					await flushLane();
-					messages.push({
-						role: 'tool',
-						tool_call_id: call.id,
-						name,
-						content: `Not run: "${name}" is not available in Ask mode (read/search/web only).`,
-					});
-					actions.push(`${name} blocked (ask mode)`);
-					continue;
-				}
-
-				if (opts.exploreOnly && !EXPLORE_MODE_TOOLS.has(name)) {
-					await flushLane();
-					messages.push({
-						role: 'tool',
-						tool_call_id: call.id,
-						name,
-						content: `Not run: "${name}" is not available in Explore mode (read/search/retrieve only — no edits or shell).`,
-					});
-					actions.push(`${name} blocked (explore mode)`);
-					continue;
-				}
-
-				// Weak Agent only: open-ended search before any retrieve → refuse (Explore chip stays free).
-				if (
-					weakProfile &&
-					!opts.exploreOnly &&
-					name === 'search' &&
-					activeToolNames.has('retrieve') &&
-					!retrieveRanThisTurn
-				) {
-					await flushLane();
-					messages.push({
-						role: 'tool',
-						tool_call_id: call.id,
-						name,
-						content:
-							'Not run: call retrieve first with the symptom or symbol, then search only with a concrete pattern from that result.',
-					});
-					actions.push(`${name} blocked (retrieve-first)`);
-					continue;
-				}
-
-				if (opts.planMode && !PLAN_MODE_TOOLS.has(name)) {
-					const planBlock = opts.isolated
-						? `Not run: "${name}" is not available in this run (exploration tools only).`
-						: `Not run: "${name}" is not available in Plan mode (explore and wiki tools only; the plan goes to wiki_write id=task-plan).`;
-					await flushLane();
-					messages.push({
-						role: 'tool',
-						tool_call_id: call.id,
-						name,
-						content: planBlock,
-					});
-					actions.push(`${name} blocked (plan mode)`);
-					continue;
-				}
-
-				const experimentDeny = denyExperimentMutation(name, args, {
-					experimentActive: experimentOn,
-					planMode: opts.planMode,
-					coachMode: opts.coachMode,
-					locked: lockedPaths,
-				});
-				if (experimentDeny) {
-					await flushLane();
-					messages.push({
-						role: 'tool',
-						tool_call_id: call.id,
-						name,
-						content: experimentDeny,
-					});
-					actions.push(`${name} blocked (experiment)`);
-					continue;
-				}
-
-				// Hard read-before-mutate gate (this turn only) — refuse delivers a numbered excerpt and marks read.
-				if (name === 'edit' || name === 'apply_patch') {
-					const pathArg = String(args.path ?? '');
-					const pk = canonicalizePathKey(pathArg);
-					if (pk && !readThisTurn.has(pk)) {
-						const raw = await opts.bridge.readRaw(pathArg);
-						const decision = decideEditReadGate(
-							readGate,
-							pathArg,
-							raw,
-							args.old_string !== undefined ? String(args.old_string) : undefined
-						);
-						if (!decision.allow) {
-							await flushLane();
-							applyReadGateRemedy(readGate, decision);
-							messages.push({
-								role: 'tool',
-								tool_call_id: call.id,
-								name,
-								content: noteIdenticalCall(fingerprint, decision.message),
-							});
-							actions.push(`${name} blocked (read-this-turn gate)`);
-							continue;
-						}
-					}
-				}
-				if (name === 'write') {
-					const pathArg = String(args.path ?? '');
-					const pk = canonicalizePathKey(pathArg);
-					if (pk && !readThisTurn.has(pk)) {
-						const raw = await opts.bridge.readRaw(pathArg);
-						const decision = decideWriteReadGate(readGate, pathArg, raw);
-						if (!decision.allow) {
-							await flushLane();
-							applyReadGateRemedy(readGate, decision);
-							messages.push({
-								role: 'tool',
-								tool_call_id: call.id,
-								name,
-								content: noteIdenticalCall(fingerprint, decision.message),
-							});
-							actions.push(`${name} blocked (read-this-turn gate)`);
-							continue;
-						}
-					}
-				}
-
 				if (name === 'write' || name === 'delete' || name === 'rename' || name === 'apply_patch') {
 					gates.markMutatingWriteAllowed();
 				}
@@ -5270,7 +5451,13 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 						const applied =
 							current === undefined
 								? undefined
-								: applyEdit(current, String(args.old_string ?? ''), String(args.new_string ?? ''), args.replace_all === true);
+								: applyEdit(
+										current,
+										String(args.old_string ?? ''),
+										String(args.new_string ?? ''),
+										args.replace_all === true,
+										{ similar: modelProfile.mutations.similarEditMatch !== false }
+									);
 						previewArgs = applied?.ok ? { path: args.path, content: applied.text } : undefined;
 					}
 					if (name === 'apply_patch') {
@@ -5581,6 +5768,7 @@ export interface SubRunRecord {
 }
 
 let subRunSeq = 0;
+let historyWorkspace: string | undefined;
 
 /** Plan stays serial; explore and general sub-runs may share a wave. */
 function delegateModeOf(rawArgs: unknown): string {
@@ -5741,7 +5929,48 @@ async function executeTool(
 						: 'No wiki documents yet. For cards use read on docs/*.md.',
 				].join('\n');
 			}
+		case 'search_history': {
+				if (!stateDbEnabled()) return 'No earlier chats are searchable in this run.';
+				const query = String(args.query ?? '').trim();
+				if (!query) return 'Error: query is required.';
+				const limit = Math.min(20, Math.max(1, Number(args.limit ?? 8) || 8));
+				let hits: ReturnType<typeof searchSessions> = [];
+				try {
+					hits = searchSessions(query, opts.workspaceRoot, limit);
+				} catch (err) {
+					return `Error: history search failed: ${err instanceof Error ? err.message : String(err)}`;
+				}
+				if (!hits.length) return `No chats matched "${query}".`;
+				return hits
+					.map(hit =>
+						[
+							`session: ${hit.sessionId}`,
+							`title: ${hit.title}`,
+							`date: ${hit.updatedAt}`,
+							`snippet: ${hit.snippet}`,
+							hit.transcript ? `transcript: ${hit.transcript}` : '',
+						]
+							.filter(Boolean)
+							.join('\n')
+					)
+					.join('\n\n');
+			}
 		case 'wiki_write': {
+				if (String(args.id) === 'task-plan' && opts.planMode && opts.workspaceRoot) {
+					const content = String(args.content ?? '');
+					const items = content
+						.split(/\r?\n/)
+						.map(line => /^\s*[-*]\s+\[[ xX-]\]\s+(.+)$/.exec(line)?.[1]?.trim())
+						.filter((title): title is string => Boolean(title))
+						.slice(0, 8)
+						.map(title => ({ title }));
+					const plan = await createInternalPlan(opts.workspaceRoot, {
+						task: String(args.title || opts.task || 'Plan'),
+						sessionId: opts.sessionId,
+						items: items.length ? items : [{ title: String(args.title || 'Plan') }],
+					});
+					return `Saved plan ${plan.id} to .CodeForge/plans/${plan.id}.plan.md`;
+				}
 				const { ensureProjectWiki } = await import('../memory/projectWiki');
 				await ensureProjectWiki(opts.workspaceRoot);
 				const wiki = getProjectWikiStore();
@@ -5949,11 +6178,13 @@ async function executeTool(
 				return `Todos updated (${next.length}):\n${formatTodos(opts.sessionId)}`;
 			}
 			case 'await_shell': {
-				const result = await awaitBgShell(String(args.id ?? ''), {
+				const id = String(args.id ?? '');
+				const result = await awaitBgShell(id, {
 					pattern: args.pattern ? String(args.pattern) : undefined,
 					blockUntilMs: args.block_until_ms !== undefined ? Number(args.block_until_ms) : undefined,
 				});
-				return result.output;
+				const file = getBgJob(id)?.snapshotPath;
+				return file ? `${result.output}\nTerminal snapshot: ${file}` : result.output;
 			}
 			case 'git_add':
 				return await git.gitAdd(
@@ -6042,8 +6273,10 @@ async function executeTool(
 						`sub-run-${++subRunSeq}`,
 						getEditJournal().getTurn()
 					);
+					const subKey = `${opts.transcriptKey || opts.sessionId || 'session'}.sub-${subRunSeq}`;
 					const childOpts: AgentLoopOptions = {
 						...opts,
+						transcriptKey: subKey,
 						bridge: opts.bridge.withJournal(childJournal),
 						subRuns: undefined,
 						task: wantExplore
@@ -6080,7 +6313,9 @@ async function executeTool(
 						childReply = `Error: sub-run failed: ${err instanceof Error ? err.message : String(err)}`;
 					}
 					opts.subRuns?.push({ journal: childJournal, ok: childOk });
-					return `Subagent result:\n${childReply}`;
+					const subFile = opts.workspaceRoot ? transcriptPath(opts.workspaceRoot, subKey) : '';
+					if (!subFile) return `Subagent result:\n${childReply}`;
+					return `Subagent result (transcript: ${subFile}):\n${childReply}`;
 				}
 			case 'mcp_call': {
 				const mcp = getMcp();
@@ -6138,6 +6373,7 @@ async function executeTool(
 					name,
 					arguments: args,
 					abortSignal: opts.abortSignal,
+					similarEdit: opts.modelProfile?.mutations.similarEditMatch !== false,
 				});
 				return result.success ? result.output : `Error: ${result.error ?? 'failed'}`;
 			}
@@ -6240,6 +6476,7 @@ async function tryStructuredMidCompact(
 			}
 		}
 		if (!looksLikeStructuredSummary(summary)) return undefined;
+		await saveWorkRecord(opts.workspaceRoot, { body: summary, task: opts.task });
 		const system =
 			previous.find(m => m.role === 'system') ??
 			({ role: 'system' as const, content: systemContent });
@@ -6256,7 +6493,10 @@ async function tryStructuredMidCompact(
 			},
 			{
 				role: 'user',
-				content: buildUserContent(formatCheckpointUserMessage(summary, readLedger), opts.images),
+				content: buildUserContent(
+					formatCheckpointUserMessage(summary, readLedger, activeTranscriptFile(opts)),
+					opts.images
+				),
 			},
 			...tail.filter(m => m.role !== 'system'),
 		];
@@ -6282,11 +6522,7 @@ async function compactWithLlm(
 	trace?.record({ type: 'compact', label: 'rolling summary' });
 	opts.onActivity?.({ kind: 'compact', label: 'Building structured checkpoint…' });
 
-	const recentTools = previous
-		.filter(m => m.role === 'tool')
-		.slice(-6)
-		.map(m => `- ${(m.name ?? 'tool')}: ${clipToolOutput(m.name ?? '', contentToPlainText(m.content), 900)}`)
-		.join('\n');
+	const recentTools = recentToolsForCompaction(previous);
 
 	let rolling = '';
 	try {
@@ -6331,8 +6567,8 @@ async function compactWithLlm(
 		if (res.ok) {
 			const data = await readChatCompletionResponse(res);
 			rolling = data.choices?.[0]?.message?.content?.trim() ?? '';
-			if (!looksLikeStructuredSummary(rolling)) {
-				/* keep narrative fallback below */
+			if (looksLikeStructuredSummary(rolling)) {
+				await saveWorkRecord(opts.workspaceRoot, { body: rolling, task: opts.task });
 			}
 		}
 	} catch (err) {
@@ -6368,7 +6604,7 @@ async function compactWithLlm(
 		const kn = await buildKnowledgeMarkdown({
 			task: opts.task,
 			symptom: lastToolSymptom || undefined,
-			retrieve: async () => [],
+			retrieve: () => Promise.resolve([]),
 		});
 		webEvidence = kn.markdown;
 	}
@@ -6398,6 +6634,7 @@ async function compactWithLlm(
 		readLedger ? `### FILES ALREADY READ\n${readLedger}` : '',
 		recentTools ? `\nRecent tool results:\n${recentTools}` : '',
 		stickyExtra,
+		transcriptUsageBlock(activeTranscriptFile(opts)),
 	]
 		.filter(Boolean)
 		.join('\n');
@@ -8221,6 +8458,8 @@ function formatToolActivityLabel(name: string, args: Record<string, unknown>): s
 			return clipped ? `Listing ${clipped}` : 'Listing…';
 		case 'search':
 			return clipped ? `Grepping ${clipped}` : 'Grepping…';
+		case 'search_history':
+			return clipped ? `Searching chats ${clipped}` : 'Searching chats…';
 		case 'retrieve':
 			return clipped ? `Searching ${clipped}` : 'Searching…';
 		case 'write':

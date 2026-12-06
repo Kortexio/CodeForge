@@ -4,6 +4,7 @@
  */
 
 import { clipData, clipToolOutput } from './clip';
+import { parseKindLine } from './toolFailureKind';
 
 export type ToolHistoryMessage = {
 	role: 'system' | 'user' | 'assistant' | 'tool';
@@ -245,6 +246,30 @@ export function softCompactToolResults(
 			content: clipToolOutput(m.name || '', text, cap),
 		};
 	});
+}
+
+/**
+ * Recent tool lines for a hard compact. The latest edit/apply_patch miss keeps its
+ * numbered window (up to 4000 chars). Other results stay at 900.
+ */
+export function recentToolsForCompaction(
+	messages: ToolHistoryMessage[],
+	opts?: { recent?: number; defaultChars?: number; missChars?: number }
+): string {
+	const recent = opts?.recent ?? 6;
+	const defaultChars = opts?.defaultChars ?? 900;
+	const missChars = opts?.missChars ?? 4000;
+	const tools = messages.filter(m => m.role === 'tool');
+	return tools
+		.slice(-recent)
+		.map(m => {
+			const text = plainText(m.content);
+			const miss =
+				(m.name === 'edit' || m.name === 'apply_patch') && parseKindLine(text) === 'edit_not_found';
+			const cap = miss ? missChars : defaultChars;
+			return `- ${m.name ?? 'tool'}: ${clipToolOutput(m.name ?? '', text, cap)}`;
+		})
+		.join('\n');
 }
 
 /** Mid: collapse older turns into one digest user message; keep a safe contiguous tail. */

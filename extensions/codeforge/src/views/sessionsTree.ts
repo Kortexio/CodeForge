@@ -11,6 +11,7 @@ export class SessionsTreeProvider implements vscode.TreeDataProvider<SessionItem
 
 	constructor(private readonly store: SessionStore) {
 		store.onDidChange(() => this.refresh());
+		void store.whenReady().then(() => this.refresh()).catch(() => this.refresh());
 	}
 
 	refresh(): void {

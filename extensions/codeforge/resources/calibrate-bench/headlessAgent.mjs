@@ -441,6 +441,7 @@ async function main() {
 		toolCallCounts: countToolCalls(modelCalls),
 		refusals,
 		protocol: protocolSnap.protocol,
+		promptParts: protocolSnap.promptParts,
 		sampleCount: sampleN,
 		toolLog: activities
 			.filter(a => a.kind === 'tool' || a.kind === 'checkpoint')

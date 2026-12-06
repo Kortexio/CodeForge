@@ -268,6 +268,139 @@ describe('harness contradictions', () => {
 		const labels = result.activities.map(a => a.label ?? '');
 		expect(labels).toContain('Repeated reads stopped');
 		expect(labels).not.toContain('Stopped tool loop');
+		expect(blob).not.toMatch(/Keep verifying/);
 		expect(result.reply).not.toMatch(/tools were repeating without new progress/i);
 	}, 90_000);
+
+	it('Ask mode refuses a write before any approval dialog', async () => {
+		const vscodeMock = require('../../support/vscodeFsMock') as {
+			window: {
+				showInformationMessage: (...args: unknown[]) => Promise<unknown>;
+				showWarningMessage: (...args: unknown[]) => Promise<unknown>;
+			};
+		};
+		const info = jest.spyOn(vscodeMock.window, 'showInformationMessage');
+		const warn = jest.spyOn(vscodeMock.window, 'showWarningMessage');
+		try {
+			const result = await runLoop({
+				files: { 'src/A.ts': 'export const a = 1;\n' },
+				task: 'Overwrite src/A.ts.',
+				askMode: true,
+				config: {
+					'codeforge.ai.autoApproveEdits': false,
+					'codeforge.ai.autoApprove': [],
+					'codeforge.ai.fullAgentFreedom': false,
+					'codeforge.ai.allowAll': false,
+				},
+				script: [
+					callTool('write', { path: 'src/A.ts', content: 'export const a = 2;\n' }),
+					reply({ content: 'done' }),
+				],
+				maxSteps: 6,
+			});
+			expect(result.files.get('src/A.ts')).toContain('a = 1');
+			expect(JSON.stringify(result.requests)).toMatch(/Not run:/);
+			expect(info).not.toHaveBeenCalled();
+			expect(warn).not.toHaveBeenCalled();
+		} finally {
+			info.mockRestore();
+			warn.mockRestore();
+		}
+	}, 60_000);
+
+	it('an edit of a file seen earlier is refused before the approval dialog', async () => {
+		const vscodeMock = require('../../support/vscodeFsMock') as {
+			window: {
+				showInformationMessage: (...args: unknown[]) => Promise<unknown>;
+				showWarningMessage: (...args: unknown[]) => Promise<unknown>;
+			};
+		};
+		const info = jest.spyOn(vscodeMock.window, 'showInformationMessage');
+		const warn = jest.spyOn(vscodeMock.window, 'showWarningMessage');
+		const session = {
+			state: 'running',
+			toolTraces: [
+				{
+					success: true,
+					name: 'read',
+					arguments: { path: 'src/A.ts' },
+					output: '   1|export const a = 1;\n',
+				},
+			],
+		};
+		try {
+			const result = await runLoop({
+				files: { 'src/A.ts': 'export const a = 1;\n' },
+				task: 'Set a to 2.',
+				isolated: false,
+				sessionId: 'seen-earlier',
+				sessionStore: {
+					get: () => session,
+					setRollingSummary: async () => undefined,
+					setStableFacts: async () => undefined,
+					appendToolTrace: async () => undefined,
+					updateState: async () => undefined,
+					createCheckpoint: async () => undefined,
+				} as unknown as import('../../../extensions/codeforge/src/sessions/sessionStore').SessionStore,
+				config: {
+					'codeforge.ai.autoApproveEdits': false,
+					'codeforge.ai.autoApprove': [],
+					'codeforge.ai.fullAgentFreedom': false,
+					'codeforge.ai.allowAll': false,
+				},
+				script: [
+					callTool('edit', {
+						path: 'src/A.ts',
+						old_string: 'export const a = 1;',
+						new_string: 'export const a = 2;',
+					}),
+					reply({ content: 'done' }),
+				],
+				maxSteps: 6,
+			});
+			expect(result.files.get('src/A.ts')).toContain('a = 1');
+			expect(JSON.stringify(result.requests)).toContain('you must copy old_string from the file');
+			expect(info).not.toHaveBeenCalled();
+			expect(warn).not.toHaveBeenCalled();
+		} finally {
+			info.mockRestore();
+			warn.mockRestore();
+		}
+	}, 60_000);
+
+	it('an edit miss records a protocol sample and the step-1 prompt parts sum', async () => {
+		const result = await runLoop({
+			files: { 'src/A.ts': 'export const a = 1;\n' },
+			task: 'Change a to 2.',
+			script: [
+				callTool('read', { path: 'src/A.ts' }),
+				callTool('edit', {
+					path: 'src/A.ts',
+					old_string: 'this string is nowhere in the file at all!!',
+					new_string: 'export const a = 2;',
+				}),
+				reply({ content: 'done' }),
+			],
+			maxSteps: 6,
+		});
+		expect(result.files.get('src/A.ts')).toContain('a = 1');
+		const sample = result.activities.find(
+			a => a.kind === 'protocol' && a.label === 'sample' && (a.detail ?? '').includes('edit_not_found')
+		);
+		expect(sample?.detail).toContain('edit_not_found');
+		const parts = result.activities.find(a => a.kind === 'protocol' && a.label === 'promptParts');
+		expect(parts?.detail).toBeTruthy();
+		const parsed = JSON.parse(parts?.detail ?? '{}') as {
+			system: number;
+			tools: number;
+			task: number;
+			priorTranscript: number;
+			sessionHistory: number;
+			other: number;
+			total: number;
+		};
+		expect(parsed.total).toBe(
+			parsed.system + parsed.tools + parsed.task + parsed.priorTranscript + parsed.sessionHistory + parsed.other
+		);
+	}, 60_000);
 });

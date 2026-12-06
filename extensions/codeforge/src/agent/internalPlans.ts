@@ -6,6 +6,8 @@
 import * as fs from 'fs/promises';
 import * as path from 'path';
 import { createHash, randomUUID } from 'crypto';
+import { clearPlanRecord, savePlanRecord } from './workRecords';
+import { recordPlanLink, stateDbEnabled } from '../storage/stateDb';
 
 export const PLANS_DIR_REL = '.CodeForge/plans';
 export const CURRENT_POINTER = 'current.json';
@@ -79,6 +81,83 @@ async function ensurePlansDir(workspaceRoot: string): Promise<string> {
 	return dir;
 }
 
+const PLAN_STATUSES = new Set(['pending', 'done', 'skipped']);
+
+function unquoteYaml(value: string): string {
+	const text = value.trim();
+	if (text.startsWith('"') && text.endsWith('"')) {
+		try {
+			return JSON.parse(text) as string;
+		} catch {
+			return text.slice(1, -1);
+		}
+	}
+	return text;
+}
+
+/** Read todo statuses from a `.plan.md` this repo wrote. */
+export function parsePlanTodos(text: string): Array<{ id: string; content: string; status: string }> | undefined {
+	if (!text.startsWith('---\n')) return undefined;
+	const todosAt = text.indexOf('\ntodos:\n');
+	const end = text.indexOf('\n---\n', 4);
+	if (todosAt < 0 || end < 0 || todosAt > end) return undefined;
+	const todos: Array<{ id: string; content: string; status: string }> = [];
+	let current: { id?: string; content?: string; status?: string } | undefined;
+	const flush = () => {
+		if (current?.id && current.content && current.status && PLAN_STATUSES.has(current.status)) {
+			todos.push({ id: current.id, content: current.content, status: current.status });
+		}
+	};
+	for (const line of text.slice(todosAt + '\ntodos:\n'.length, end).split(/\r?\n/)) {
+		const id = /^ {2}- id: (.*)$/.exec(line);
+		if (id) {
+			flush();
+			current = { id: unquoteYaml(id[1]) };
+			continue;
+		}
+		const content = /^ {4}content: (.*)$/.exec(line);
+		if (content && current) {
+			current.content = unquoteYaml(content[1]);
+			continue;
+		}
+		const status = /^ {4}status: (pending|done|skipped)$/.exec(line);
+		if (status && current) current.status = status[1];
+	}
+	flush();
+	return todos.length ? todos : undefined;
+}
+
+async function applyPlanMarkdownEdits(workspaceRoot: string, plan: InternalPlan): Promise<InternalPlan> {
+	const mdPath = path.join(plansDir(workspaceRoot), `${plan.id}.plan.md`);
+	const jsonPath = path.join(plansDir(workspaceRoot), `${plan.id}.json`);
+	let mdTime = 0;
+	let jsonTime = 0;
+	try {
+		mdTime = (await fs.stat(mdPath)).mtimeMs;
+		jsonTime = (await fs.stat(jsonPath)).mtimeMs;
+	} catch {
+		return plan;
+	}
+	if (mdTime <= jsonTime) return plan;
+	let text = '';
+	try {
+		text = await fs.readFile(mdPath, 'utf8');
+	} catch {
+		return plan;
+	}
+	const todos = parsePlanTodos(text);
+	if (!todos) return plan;
+	let changed = false;
+	for (const item of plan.items) {
+		const todo = todos.find(row => row.id === item.id);
+		if (!todo || todo.status === item.status) continue;
+		item.status = todo.status as InternalPlanItemStatus;
+		changed = true;
+	}
+	if (changed) await writeInternalPlan(workspaceRoot, plan);
+	return plan;
+}
+
 export async function readCurrentPlan(workspaceRoot: string): Promise<InternalPlan | undefined> {
 	try {
 		const dir = plansDir(workspaceRoot);
@@ -88,7 +167,7 @@ export async function readCurrentPlan(workspaceRoot: string): Promise<InternalPl
 		const raw = await fs.readFile(path.join(dir, `${pointer.id}.json`), 'utf8');
 		const plan = JSON.parse(raw) as InternalPlan;
 		if (!plan.taskHash && plan.task) plan.taskHash = hashTask(plan.task);
-		return plan;
+		return await applyPlanMarkdownEdits(workspaceRoot, plan);
 	} catch {
 		return undefined;
 	}
@@ -104,12 +183,27 @@ export async function writeInternalPlan(
 		taskHash: plan.taskHash || hashTask(plan.task),
 		updatedAt: new Date().toISOString(),
 	};
+	let existed = false;
+	try {
+		await fs.access(path.join(dir, `${next.id}.json`));
+		existed = true;
+	} catch {
+		existed = false;
+	}
 	await fs.writeFile(path.join(dir, `${next.id}.json`), JSON.stringify(next, null, 2), 'utf8');
 	await fs.writeFile(
 		path.join(dir, CURRENT_POINTER),
 		JSON.stringify({ id: next.id }, null, 2),
 		'utf8'
 	);
+	await savePlanRecord(workspaceRoot, next);
+	if (stateDbEnabled() && next.sessionId) {
+		try {
+			recordPlanLink(next.id, next.sessionId, existed ? 'edited' : 'created');
+		} catch {
+			/* the plan file is the source the model reads */
+		}
+	}
 }
 
 /** Move current plan to archive/ and clear the pointer. */
@@ -121,9 +215,20 @@ export async function archiveCurrentPlan(workspaceRoot: string): Promise<void> {
 		const pointer = JSON.parse(pointerRaw) as { id?: string };
 		if (!pointer.id) {
 			await fs.writeFile(pointerPath, JSON.stringify({ id: null }, null, 2), 'utf8');
+			await clearPlanRecord(workspaceRoot);
 			return;
 		}
 		const src = path.join(dir, `${pointer.id}.json`);
+		let owner = '';
+		try {
+			const raw = JSON.parse(await fs.readFile(src, 'utf8')) as { sessionId?: string };
+			owner = raw.sessionId || '';
+		} catch {
+			owner = '';
+		}
+		if (stateDbEnabled() && owner) {
+			try { recordPlanLink(pointer.id, owner, 'referenced'); } catch { /* link is optional */ }
+		}
 		const dest = path.join(dir, 'archive', `${pointer.id}.json`);
 		try {
 			await fs.rename(src, dest);
@@ -137,6 +242,7 @@ export async function archiveCurrentPlan(workspaceRoot: string): Promise<void> {
 			}
 		}
 		await fs.writeFile(pointerPath, JSON.stringify({ id: null }, null, 2), 'utf8');
+		await clearPlanRecord(workspaceRoot);
 	} catch {
 		/* best-effort */
 	}
@@ -304,6 +410,10 @@ export async function advancePlanAfterWrites(
 				);
 	if (!hit) return plan;
 	pending.status = 'done';
+	const owner = opts?.sessionId || plan.sessionId;
+	if (stateDbEnabled() && owner) {
+		try { recordPlanLink(plan.id, owner, 'built'); } catch { /* link is optional */ }
+	}
 	const stillPending = plan.items.some(i => i.status === 'pending');
 	if (!stillPending) {
 		await writeInternalPlan(workspaceRoot, plan);

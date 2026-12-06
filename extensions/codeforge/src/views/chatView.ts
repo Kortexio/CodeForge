@@ -34,6 +34,8 @@ import {
 	visionModelsForServer,
 } from '../agent/visionRouting';
 import { SessionStore, type MessageTimings } from '../sessions/sessionStore';
+import { searchSessions, stateDbEnabled } from '../storage/stateDb';
+import { splitStructuredSummary } from '../agent/structuredCompaction';
 import { getApprovalPolicy, PermissionLevel } from '../policy/approvalPolicy';
 import { ensureWorkspaceIndex, getIndexedCount } from '../intelligence/workspaceIndex';
 import { onWorkspaceIndexReady } from '../intelligence/indexWatcher';
@@ -130,6 +132,8 @@ interface ChatMessage {
 	liveStatus?: string;
 	/** Show Continue when the tool loop hit the step budget. */
 	continueAvailable?: boolean;
+	/** Structured summary, rendered collapsed. The full text stays in content. */
+	checkpoint?: string;
 }
 
 interface WebviewMessage {
@@ -174,6 +178,8 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
 		running: boolean;
 	};
 	private _currentSessionId: string | null = null;
+	/** Last 10 editors the user focused, workspace-relative. */
+	private _recentFiles: string[] = [];
 	private _cancelled = false;
 	private _abort?: AbortController;
 	private _mode: AgentMode = 'agent';
@@ -312,6 +318,14 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
 		getEditJournal().onDidChange(() => {
 			void this.refreshEditSummary();
 		});
+		context?.subscriptions.push(
+			vscode.window.onDidChangeActiveTextEditor(editor => {
+				if (!editor) return;
+				const rel = this.workspaceRelative(editor.document.uri);
+				if (!rel) return;
+				this._recentFiles = [rel, ...this._recentFiles.filter(f => f !== rel)].slice(0, 10);
+			})
+		);
 		vscode.workspace.onDidChangeConfiguration(e => {
 			if (e.affectsConfiguration('codeforge.ai.mode')) {
 				const next = normalizeMode(vscode.workspace.getConfiguration('codeforge.ai').get<string>('mode'));
@@ -359,6 +373,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
 		this.stopPython();
 		this._currentSessionId = session.id;
 		await this._sessions.setActiveId(session.id);
+		getEditJournal().hydrate(session.id);
 		this.ensureOpenTab(session.id);
 		try {
 			getApprovalPolicy().clearSession();
@@ -414,6 +429,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
 			reasoning: m.reasoning,
 			timings: m.timings,
 			model: session.model,
+			checkpoint: m.checkpoint,
 		}));
 		this._currentTurn = lastTurn;
 		this._queue.clear();
@@ -429,25 +445,52 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
 		void this.refreshEditSummary();
 	}
 
-	/** QuickPick of past sessions (history icon in view title). */
-	async pickSessionHistory(): Promise<void> {
-		const sessions = this._sessions.list({ workspaceOnly: true });
-		if (!sessions.length) {
-			void vscode.window.showInformationMessage('No chat sessions yet.');
-			return;
-		}
-		const picked = await vscode.window.showQuickPick(
-			sessions.map(s => ({
+	/** Searchable QuickPick of past sessions (history icon in view title). */
+	pickSessionHistory(): void {
+		const root = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
+		type HistoryItem = vscode.QuickPickItem & { id: string };
+		const listItems = (): HistoryItem[] =>
+			this._sessions.list({ workspaceOnly: true }).map(s => ({
 				label: s.title || 'Untitled',
 				description: new Date(s.updatedAt).toLocaleString(),
 				detail: s.state,
 				id: s.id,
-			})),
-			{ placeHolder: 'Open chat session' }
-		);
-		if (picked?.id) {
-			await this.loadSession(picked.id);
+			}));
+		const pick = vscode.window.createQuickPick<HistoryItem>();
+		pick.placeholder = 'Search chat history';
+		pick.items = listItems();
+		if (!pick.items.length) {
+			pick.dispose();
+			void vscode.window.showInformationMessage('No chat sessions yet.');
+			return;
 		}
+		pick.onDidChangeValue(value => {
+			const query = value.trim();
+			if (query.length < 2 || !stateDbEnabled()) {
+				pick.items = listItems();
+				return;
+			}
+			try {
+				const hits = searchSessions(query, root, 20);
+				pick.items = hits.length
+					? hits.map(hit => ({
+							label: hit.title || 'Untitled',
+							description: hit.updatedAt ? new Date(hit.updatedAt).toLocaleString() : '',
+							detail: hit.snippet,
+							id: hit.sessionId,
+						}))
+					: listItems();
+			} catch {
+				pick.items = listItems();
+			}
+		});
+		pick.onDidAccept(async () => {
+			const id = pick.selectedItems[0]?.id;
+			pick.hide();
+			if (id) await this.loadSession(id);
+		});
+		pick.onDidHide(() => pick.dispose());
+		pick.show();
 	}
 
 	resolveWebviewView(
@@ -855,6 +898,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
 		this._currentTurn = this._messages.filter(m => m.role === 'user').length - 1;
 		if (this._currentSessionId) {
 			getEditJournal().setContext(this._currentSessionId, this._currentTurn);
+			getEditJournal().setAttributionModel(model);
 		}
 
 		this.addMessage('assistant', '', 'pending');
@@ -892,17 +936,19 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
 			if (!this._cancelled) {
 				loopExit = (this._lastLoopExit as LoopExit | undefined) ?? 'done';
 				finalReply = reply;
+				const split = splitStructuredSummary(reply);
 				const extra = {
 					reasoning: this._turnReasoning || undefined,
 					timings: this._turnTimings,
 					continueAvailable: loopExit === 'budget',
+					checkpoint: split.checkpoint,
 				};
 				this.updateLastMessage('assistant', reply, undefined, extra);
 				await this._sessions.appendMessage(
 					this._currentSessionId,
 					'assistant',
 					reply,
-					{ reasoning: extra.reasoning, timings: extra.timings }
+					{ reasoning: extra.reasoning, timings: extra.timings, checkpoint: split.checkpoint }
 				);
 				await this._sessions.updateState(
 					this._currentSessionId,
@@ -1256,6 +1302,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
 				? {
 						...this._editSummary,
 						fileCount: this._editSummary.files,
+						reviewPerFile: !this.editsAutoApproved(),
 					}
 				: null,
 			running: this._running,
@@ -1543,6 +1590,16 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
 		this.updateView();
 	}
 
+	/** Edits already allowed by policy need no per-file Accept/Reject; Undo All stays. */
+	private editsAutoApproved(): boolean {
+		if (this._permissions === 'allowAll') return true;
+		try {
+			return getApprovalPolicy().isAutoApproved('edit');
+		} catch {
+			return false;
+		}
+	}
+
 	private async refreshEditSummary(): Promise<void> {
 		try {
 			const summary = await getEditJournal().summary(p => this._bridge.readRaw(p));
@@ -1675,8 +1732,17 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
 			return;
 		}
 
+		let diverged: string[] = [];
+		try {
+			diverged = await getEditJournal().divergedPaths(p => this._bridge.readRaw(p));
+		} catch {
+			diverged = [];
+		}
+		const divergedNote = diverged.length
+			? ` These files changed after the agent wrote them and will be overwritten: ${diverged.slice(0, 8).join(', ')}.`
+			: '';
 		const confirm = await vscode.window.showWarningMessage(
-			'Restore checkpoint? File edits from this turn onward will be reverted and later chat messages removed. Your prompt will return to the input box.',
+			`Restore checkpoint? File edits from this turn onward will be reverted and later chat messages removed. Your prompt will return to the input box.${divergedNote}`,
 			{ modal: true },
 			'Restore'
 		);
@@ -1834,6 +1900,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
 				sessionStore: this._sessions,
 				sessionId: this._currentSessionId,
 				turnIndex: this._currentTurn,
+				editorContext: this.editorTurnContext(),
 				maxSteps: cfgAsk.get<number>('agentCheckpointSteps') ?? 20,
 				hardCap: 40,
 				weakProfile: weakAsk,
@@ -1885,6 +1952,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
 				sessionStore: this._sessions,
 				sessionId: this._currentSessionId,
 				turnIndex: this._currentTurn,
+				editorContext: this.editorTurnContext(),
 				maxSteps: cfgExplore.get<number>('agentCheckpointSteps') ?? 20,
 				hardCap: 40,
 				weakProfile: weakExplore,
@@ -1934,6 +2002,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
 				sessionStore: this._sessions,
 				sessionId: this._currentSessionId,
 				turnIndex: this._currentTurn,
+				editorContext: this.editorTurnContext(),
 				maxSteps: cfgAgentPlan.get<number>('agentCheckpointSteps') ?? 30,
 				hardCap: cfgAgentPlan.get<number>('agentHardCap') ?? 100,
 				weakProfile,
@@ -1999,6 +2068,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
 			sessionStore: this._sessions,
 			sessionId: this._currentSessionId,
 			turnIndex: this._currentTurn,
+			editorContext: this.editorTurnContext(),
 			maxSteps: cfgAgent.get<number>('agentCheckpointSteps') ?? 30,
 			hardCap: cfgAgent.get<number>('agentHardCap') ?? 100,
 			weakProfile,
@@ -2012,6 +2082,38 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
 			if (orchestrated) return orchestrated;
 		}
 		return runAgentWithTools(agentOpts);
+	}
+
+	private workspaceRelative(uri: vscode.Uri): string | undefined {
+		if (uri.scheme !== 'file') return undefined;
+		const root = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
+		if (!root) return uri.fsPath;
+		const rel = path.relative(root, uri.fsPath);
+		if (!rel || rel.startsWith('..') || path.isAbsolute(rel)) return undefined;
+		return rel.replace(/\\/g, '/');
+	}
+
+	private editorTurnContext(): AgentLoopOptions['editorContext'] {
+		const open: string[] = [];
+		for (const group of vscode.window.tabGroups.all) {
+			for (const tab of group.tabs) {
+				const input = tab.input as { uri?: vscode.Uri } | undefined;
+				const uri = input && typeof input === 'object' && 'uri' in input ? input.uri : undefined;
+				if (!uri) continue;
+				const rel = this.workspaceRelative(uri);
+				if (rel && !open.includes(rel)) open.push(rel);
+			}
+		}
+		const editor = vscode.window.activeTextEditor;
+		const active = editor ? this.workspaceRelative(editor.document.uri) : undefined;
+		const selection =
+			editor && !editor.selection.isEmpty ? editor.document.getText(editor.selection) : undefined;
+		return {
+			openFiles: open.slice(0, 20),
+			recentFiles: this._recentFiles.filter(f => f !== active).slice(0, 10),
+			activeFile: active,
+			selection,
+		};
 	}
 
 	private _onTaskUpdate?: (update: {
@@ -2366,7 +2468,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
 		role: 'user' | 'assistant',
 		content: string,
 		status?: string,
-		extra?: { reasoning?: string; timings?: MessageTimings; continueAvailable?: boolean }
+		extra?: { reasoning?: string; timings?: MessageTimings; continueAvailable?: boolean; checkpoint?: string }
 	) {
 		const lastIndex = this._messages.length - 1;
 		if (lastIndex >= 0 && this._messages[lastIndex].role === role) {
@@ -2385,6 +2487,9 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
 				this._messages[lastIndex].continueAvailable = true;
 			} else {
 				delete this._messages[lastIndex].continueAvailable;
+			}
+			if (extra?.checkpoint) {
+				this._messages[lastIndex].checkpoint = extra.checkpoint;
 			}
 		}
 		this.updateView();
@@ -2484,7 +2589,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
 
 	/** Last sentence / trailing clause of streamed model text for the live status line. */
 	private static liveNarrationSnippet(text: string): string {
-		let t = String(text || '')
+		const t = String(text || '')
 			.replace(/\s+/g, ' ')
 			.trim();
 		if (!t) return 'Planning next moves';
@@ -2493,7 +2598,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
 			return 'Planning next moves';
 		}
 		const sentences = t.split(/(?<=[.!?…])\s+/).filter(Boolean);
-		let pick = sentences.length ? sentences[sentences.length - 1]! : t;
+		let pick = sentences.length ? sentences[sentences.length - 1] : t;
 		if (pick.length < 16 && sentences.length > 1) {
 			pick = sentences.slice(-2).join(' ');
 		}

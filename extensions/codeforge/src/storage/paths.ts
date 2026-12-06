@@ -2,19 +2,25 @@
  * Canonical CodeForge on-disk layout.
  *
  * ~/.CodeForge/
- *   ai/sessions/{id}/
+ *   ai/state.db        # sessions, messages, checkpoints, FTS, plan links, AI line hashes
+ *   ai/sessions/{id}/  # legacy session.json, imported into state.db (not renamed)
+ *   ai/mcps/<server>/  # tool name, description, inputSchema (never env or headers)
  *   ai/memory/{wsHash}/
  *   ai/artifacts/
  *   ai/traces/
  *   ai/policies/
  *   ai/settings.json   # shared servers/models/MCP (install + vscode:dev)
+ *   projects/{wsHash}/transcripts/
+ *   projects/{wsHash}/terminals/
  *   skills/
  *   rules/
  *   hooks.json + hooks/
  *   code-index/{wsHash}/
  *   model-cache/
  * {workspace}/.CodeForge/
- *   memory/
+ *   memory/records/    # gitignored checkpoints; plan.md points at the current plan
+ *   plans/<id>.plan.md # user-editable plan; plans/.gitignore ignores the tree
+ *   tool-output/
  *   skills/ rules/ hooks.json
  */
 
