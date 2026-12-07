@@ -13,6 +13,7 @@ import { VSCodeAIBridge } from '../bridge/vscodeBridge';
 import { AiSettingsStore } from '../settings/aiSettingsStore';
 import { runAgentWithTools, AgentActivityEvent, type AgentLoopOptions } from '../agent/agentLoop';
 import {
+	isHarnessActivity,
 	isProtocolNoiseLabel,
 	phaseActivityId,
 	shortenLiveStatusLabel,
@@ -85,7 +86,10 @@ import {
 } from '../agent/editJournal';
 
 import { randomBytes } from 'crypto';
+import { AsyncLocalStorage } from 'async_hooks';
 import { getChatViewHtml } from './chatViewHtml';
+import { admitChatRun, parallelRunLimit, tabSwitchAllowed } from '../agent/chatRuns';
+import { releasePathLeases, setLeaseOwnerTitle } from '../agent/pathLease';
 import type { ExternalChatHandle, ExternalChatSession } from '../api';
 import {
 	CONTINUE_TURN_PROMPT,
@@ -115,6 +119,10 @@ interface TimelineItem {
 	target?: string;
 	/** Workspace-relative path for openPath (UI only). */
 	path?: string;
+	/** Harness bookkeeping: shown in the turn's closed harness group (UI only). */
+	harness?: boolean;
+	/** Must be seen: never hidden as noise and never folded (UI only). */
+	attention?: boolean;
 	/** User-turn index (0-based). */
 	turn?: number;
 	ts: number;
@@ -155,11 +163,41 @@ interface WebviewMessage {
 	fromRunButton?: unknown;
 }
 
+interface ChatRun {
+	sessionId: string | null;
+	/** Viewed session id when this run started. A later session id updates the tab only if it still matches. */
+	anchorViewed: string | null;
+	messages: ChatMessage[];
+	timeline: TimelineItem[];
+	cancelled: boolean;
+	abort?: AbortController;
+	running: boolean;
+	queue: SteeringQueue;
+	currentTurn: number;
+	lastLoopExit: LoopExit | undefined;
+	turnObserver: TurnObserver | undefined;
+	turnSettled: ((outcome: TurnOutcome) => void) | undefined;
+	runKind?: 'cards' | 'plan-run' | 'review';
+	lastStreamPaint: number;
+	liveStatusBase: string;
+	lastStepAt: number;
+	stallTimer: ReturnType<typeof setInterval> | undefined;
+	protocolAgg: ProtocolAggregator | undefined;
+	protocolMeta: { serverId: string; model: string; startedAt: number } | undefined;
+	protocolThrash: { exploreCalls: number; exploreQueryRepeats: number; exploreCapHits: number };
+	turnReasoning: string;
+	turnTimings: MessageTimings | undefined;
+	toolBridge?: VSCodeAIBridge;
+}
+
 export class ChatViewProvider implements vscode.WebviewViewProvider {
 	private _view?: vscode.WebviewView;
 	private _extensionUri: vscode.Uri;
-	private _messages: ChatMessage[] = [];
-	private _timeline: TimelineItem[] = [];
+	/** Per session, plus one draft run under the empty key before the first message creates a session. */
+	private _runs = new Map<string, ChatRun>();
+	private _runScope = new AsyncLocalStorage<ChatRun>();
+	private _viewedSessionId: string | null = null;
+	private _slotQueue: Array<{ run: ChatRun; text: string; mode?: AgentMode }> = [];
 	private _bridge: VSCodeAIBridge;
 	private _store: AiSettingsStore;
 	private _sessions: SessionStore;
@@ -177,11 +215,8 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
 		}>;
 		running: boolean;
 	};
-	private _currentSessionId: string | null = null;
 	/** Last 10 editors the user focused, workspace-relative. */
 	private _recentFiles: string[] = [];
-	private _cancelled = false;
-	private _abort?: AbortController;
 	private _mode: AgentMode = 'agent';
 	private _permissions: Permissions = 'default';
 	private _contextBadge = { indexed: 0, inContext: 0 };
@@ -194,34 +229,228 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
 	private _mentionInstructions: string[] = [];
 	private _pendingImages: Array<{ mime: string; dataUrl: string; label?: string }> = [];
 	private _hasAgentsMd = false;
-	private _running = false;
-	/** Last tool-loop exit reason from runAgentWithTools (for Continue button). */
-	private _lastLoopExit: LoopExit | undefined;
-	private _turnObserver: TurnObserver | undefined;
-	private _turnSettled: ((outcome: TurnOutcome) => void) | undefined;
-	private _queue = new SteeringQueue();
-	/** Set by /cards, /plan-run and /review for the next run only. */
-	private _runKind?: 'cards' | 'plan-run' | 'review';
-	private _currentTurn = 0;
-	/** Last timestamp a streamed delta repainted the pending bubble (throttle). */
-	private _lastStreamPaint = 0;
-	/** Base Now-line text without stall suffix. */
-	private _liveStatusBase = '';
-	/** When the current step last changed (for stall suffix). */
-	private _lastStepAt = 0;
-	private _stallTimer: ReturnType<typeof setInterval> | undefined;
-	/** Protocol telemetry for the in-flight turn (flushed when the turn ends). */
-	private _protocolAgg: ProtocolAggregator | undefined;
-	private _protocolMeta:
-		| { serverId: string; model: string; startedAt: number }
-		| undefined;
-	/** Live thrash counters mirrored into the composer chip (zeros stay hidden). */
-	private _protocolThrash = { exploreCalls: 0, exploreQueryRepeats: 0, exploreCapHits: 0 };
 	private _openSessionIds: string[] = [];
-	private _turnReasoning = '';
-	private _turnTimings: MessageTimings | undefined;
 	private _pythonProc: ChildProcessWithoutNullStreams | undefined;
 	private _context?: vscode.ExtensionContext;
+
+	private runKey(id: string | null): string {
+		return id ?? '';
+	}
+
+	private createRun(sessionId: string | null): ChatRun {
+		return {
+			sessionId,
+			anchorViewed: sessionId,
+			messages: [],
+			timeline: [],
+			cancelled: false,
+			running: false,
+			queue: new SteeringQueue(),
+			currentTurn: 0,
+			lastLoopExit: undefined,
+			turnObserver: undefined,
+			turnSettled: undefined,
+			lastStreamPaint: 0,
+			liveStatusBase: '',
+			lastStepAt: 0,
+			stallTimer: undefined,
+			protocolAgg: undefined,
+			protocolMeta: undefined,
+			protocolThrash: { exploreCalls: 0, exploreQueryRepeats: 0, exploreCapHits: 0 },
+			turnReasoning: '',
+			turnTimings: undefined,
+		};
+	}
+
+	private ensureRun(sessionId: string | null): ChatRun {
+		const key = this.runKey(sessionId);
+		let run = this._runs.get(key);
+		if (!run) {
+			run = this.createRun(sessionId);
+			this._runs.set(key, run);
+		}
+		return run;
+	}
+
+	private rekey(run: ChatRun, sessionId: string | null): void {
+		this._runs.delete(this.runKey(run.sessionId));
+		run.sessionId = sessionId;
+		this._runs.set(this.runKey(sessionId), run);
+	}
+
+	/** The tab on screen. A bound run does not follow a tab switch. */
+	private openRun(): ChatRun {
+		return this.ensureRun(this._viewedSessionId);
+	}
+
+	/** The run whose turn is on this async stack, or the open tab. */
+	private activeRun(): ChatRun {
+		return this._runScope.getStore() ?? this.openRun();
+	}
+
+	/** Background turns must not repaint the tab the user is looking at. */
+	private paintsHere(): boolean {
+		const bound = this._runScope.getStore();
+		return !bound || bound === this.openRun();
+	}
+
+	private parallelLimit(): number {
+		const { server, model } = this._store.getActiveSelection();
+		const probed = server && model ? cachedLlamaSlots(server.id, model)?.parallel : undefined;
+		const configured = vscode.workspace.getConfiguration('codeforge.ai').get<number>('maxParallelRuns');
+		return parallelRunLimit(probed, configured);
+	}
+
+	private runningCount(): number {
+		let count = 0;
+		for (const run of this._runs.values()) {
+			if (run.running) count++;
+		}
+		return count;
+	}
+
+	private anyRunning(): boolean {
+		for (const run of this._runs.values()) {
+			if (run.running) return true;
+		}
+		return false;
+	}
+
+	private get _currentSessionId(): string | null {
+		const bound = this._runScope.getStore();
+		return bound ? bound.sessionId : this._viewedSessionId;
+	}
+
+	private set _currentSessionId(sessionId: string | null) {
+		const bound = this._runScope.getStore();
+		if (bound) {
+			this.rekey(bound, sessionId);
+			if (this._viewedSessionId === bound.anchorViewed) {
+				this._viewedSessionId = sessionId;
+				bound.anchorViewed = sessionId;
+			}
+			return;
+		}
+		this._viewedSessionId = sessionId;
+	}
+
+	private get _messages(): ChatMessage[] {
+		return this.activeRun().messages;
+	}
+	private set _messages(value: ChatMessage[]) {
+		this.activeRun().messages = value;
+	}
+	private get _timeline(): TimelineItem[] {
+		return this.activeRun().timeline;
+	}
+	private set _timeline(value: TimelineItem[]) {
+		this.activeRun().timeline = value;
+	}
+	private get _cancelled(): boolean {
+		return this.activeRun().cancelled;
+	}
+	private set _cancelled(value: boolean) {
+		this.activeRun().cancelled = value;
+	}
+	private get _abort(): AbortController | undefined {
+		return this.activeRun().abort;
+	}
+	private set _abort(value: AbortController | undefined) {
+		this.activeRun().abort = value;
+	}
+	private get _running(): boolean {
+		return this.activeRun().running;
+	}
+	private set _running(value: boolean) {
+		this.activeRun().running = value;
+	}
+	private get _queue(): SteeringQueue {
+		return this.activeRun().queue;
+	}
+	private get _currentTurn(): number {
+		return this.activeRun().currentTurn;
+	}
+	private set _currentTurn(value: number) {
+		this.activeRun().currentTurn = value;
+	}
+	private get _lastLoopExit(): LoopExit | undefined {
+		return this.activeRun().lastLoopExit;
+	}
+	private set _lastLoopExit(value: LoopExit | undefined) {
+		this.activeRun().lastLoopExit = value;
+	}
+	private get _turnObserver(): TurnObserver | undefined {
+		return this.activeRun().turnObserver;
+	}
+	private set _turnObserver(value: TurnObserver | undefined) {
+		this.activeRun().turnObserver = value;
+	}
+	private get _turnSettled(): ((outcome: TurnOutcome) => void) | undefined {
+		return this.activeRun().turnSettled;
+	}
+	private set _turnSettled(value: ((outcome: TurnOutcome) => void) | undefined) {
+		this.activeRun().turnSettled = value;
+	}
+	private get _runKind(): 'cards' | 'plan-run' | 'review' | undefined {
+		return this.activeRun().runKind;
+	}
+	private set _runKind(value: 'cards' | 'plan-run' | 'review' | undefined) {
+		this.activeRun().runKind = value;
+	}
+	private get _lastStreamPaint(): number {
+		return this.activeRun().lastStreamPaint;
+	}
+	private set _lastStreamPaint(value: number) {
+		this.activeRun().lastStreamPaint = value;
+	}
+	private get _liveStatusBase(): string {
+		return this.activeRun().liveStatusBase;
+	}
+	private set _liveStatusBase(value: string) {
+		this.activeRun().liveStatusBase = value;
+	}
+	private get _lastStepAt(): number {
+		return this.activeRun().lastStepAt;
+	}
+	private set _lastStepAt(value: number) {
+		this.activeRun().lastStepAt = value;
+	}
+	private get _stallTimer(): ReturnType<typeof setInterval> | undefined {
+		return this.activeRun().stallTimer;
+	}
+	private set _stallTimer(value: ReturnType<typeof setInterval> | undefined) {
+		this.activeRun().stallTimer = value;
+	}
+	private get _protocolAgg(): ProtocolAggregator | undefined {
+		return this.activeRun().protocolAgg;
+	}
+	private set _protocolAgg(value: ProtocolAggregator | undefined) {
+		this.activeRun().protocolAgg = value;
+	}
+	private get _protocolMeta(): ChatRun['protocolMeta'] {
+		return this.activeRun().protocolMeta;
+	}
+	private set _protocolMeta(value: ChatRun['protocolMeta']) {
+		this.activeRun().protocolMeta = value;
+	}
+	private get _protocolThrash(): ChatRun['protocolThrash'] {
+		return this.activeRun().protocolThrash;
+	}
+	private set _protocolThrash(value: ChatRun['protocolThrash']) {
+		this.activeRun().protocolThrash = value;
+	}
+	private get _turnReasoning(): string {
+		return this.activeRun().turnReasoning;
+	}
+	private set _turnReasoning(value: string) {
+		this.activeRun().turnReasoning = value;
+	}
+	private get _turnTimings(): MessageTimings | undefined {
+		return this.activeRun().turnTimings;
+	}
+	private set _turnTimings(value: MessageTimings | undefined) {
+		this.activeRun().turnTimings = value;
+	}
 
 	/** Shows an external session in the chat (e.g. ticket mirror from a Studio vertical). */
 	attachExternal(session: ExternalChatSession): ExternalChatHandle {
@@ -361,8 +590,12 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
 	}
 
 	async loadSession(sessionId: string, options: { reveal?: boolean } = {}): Promise<void> {
-		if (this._running && this._currentSessionId && this._currentSessionId !== sessionId) {
+		if (
+			this._viewedSessionId !== sessionId &&
+			!tabSwitchAllowed(this.parallelLimit(), this.anyRunning())
+		) {
 			void vscode.window.showWarningMessage('Stop the agent before switching chats.');
+			this.pushTabs();
 			return;
 		}
 		const session = this._sessions.get(sessionId);
@@ -373,6 +606,20 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
 		this.stopPython();
 		this._currentSessionId = session.id;
 		await this._sessions.setActiveId(session.id);
+		const live = this.ensureRun(session.id);
+		if (live.running) {
+			this.ensureOpenTab(session.id);
+			if (options.reveal !== false) {
+				await this.focus();
+			}
+			this.updateView();
+			this.pushTabs();
+			this.pushQueue();
+			if (this._view) {
+				this._view.title = session.title.slice(0, 40);
+			}
+			return;
+		}
 		getEditJournal().hydrate(session.id);
 		this.ensureOpenTab(session.id);
 		try {
@@ -674,11 +921,13 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
 	}
 
 	newChat() {
-		if (this._running) {
+		if (!tabSwitchAllowed(this.parallelLimit(), this.anyRunning())) {
 			void vscode.window.showWarningMessage('Stop the agent before opening a new chat.');
 			return;
 		}
+		const previousSessionId = this._viewedSessionId;
 		this.stopPython();
+		this._currentSessionId = null;
 		this._messages = [];
 		this._timeline = [];
 		this._queue.clear();
@@ -686,7 +935,6 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
 		this._cancelled = false;
 		this._abort?.abort();
 		this._abort = undefined;
-		this._currentSessionId = null;
 		this._currentTurn = 0;
 		this._contextUsage = null;
 		this._editSummary = null;
@@ -694,7 +942,9 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
 		this._turnReasoning = '';
 		this._turnTimings = undefined;
 		void this._sessions.setActiveId(null);
-		getEditJournal().clearSession();
+		if (previousSessionId && !this.ensureRun(previousSessionId).running) {
+			getEditJournal().clearSession(previousSessionId);
+		}
 		try {
 			getApprovalPolicy().clearSession();
 			if (this._permissions === 'allowAll') {
@@ -755,14 +1005,17 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
 		observer: TurnObserver,
 		token: vscode.CancellationToken
 	): Promise<AgentsTurnResult> {
-		if (this._running) {
+		if (this._running || admitChatRun(this.runningCount(), this.parallelLimit()) === 'queue') {
 			return { kind: 'busy' };
 		}
 		if (sessionId && this._sessions.get(sessionId)) {
-			if (this._currentSessionId !== sessionId) {
+			if (this._viewedSessionId !== sessionId) {
 				await this.loadSession(sessionId, { reveal: false });
+				if (this._viewedSessionId !== sessionId) {
+					return { kind: 'busy' };
+				}
 			}
-		} else if (this._currentSessionId) {
+		} else if (this._viewedSessionId) {
 			this.newChat();
 		}
 
@@ -802,7 +1055,12 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
 		settle?.(outcome);
 	}
 
-	async runTask(task: string, mode?: AgentMode) {
+	async runTask(task: string, mode?: AgentMode): Promise<void> {
+		if (!this._runScope.getStore()) {
+			const run = this.openRun();
+			run.anchorViewed = this._viewedSessionId;
+			return this._runScope.run(run, () => this.runTask(task, mode));
+		}
 		if (mode) {
 			await this.setMode(mode);
 		}
@@ -820,6 +1078,13 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
 			this.enqueueMessage(task, mode);
 			return;
 		}
+		const slotLimit = this.parallelLimit();
+		if (admitChatRun(this.runningCount(), slotLimit) === 'queue') {
+			this._slotQueue.push({ run: this.activeRun(), text: task, mode });
+			void vscode.window.showInformationMessage(`${slotLimit} of ${slotLimit} slots busy`);
+			this.pushQueue();
+			return;
+		}
 
 		this._running = true;
 		this._cancelled = false;
@@ -831,8 +1096,21 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
 
 		await this.maybeResumeForContinue(task);
 
-		// Implicitly accept prior pending edits when starting a new turn.
-		getEditJournal().accept();
+		// Implicitly accept this session's pending edits. Restores the journal's viewed session
+		// so a second run does not accept the other tab's files.
+		{
+			const owned = this._currentSessionId;
+			const journal = getEditJournal();
+			if (owned) {
+				const prevSid = journal.getSessionId();
+				const prevTurn = journal.getTurn();
+				journal.setContext(owned, prevTurn);
+				journal.accept();
+				if (prevSid && prevSid !== owned) journal.setContext(prevSid, prevTurn);
+			} else {
+				journal.accept();
+			}
+		}
 		void this.refreshEditSummary();
 
 		const { server, model } = this._store.getActiveSelection();
@@ -844,12 +1122,14 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
 			});
 			this._currentSessionId = session.id;
 			this.ensureOpenTab(session.id);
-			if (this._view) {
+			if (this.paintsHere() && this._view) {
 				this._view.title = session.title.slice(0, 40);
 			}
 			this.pushTabs();
 		} else {
-			await this._sessions.setActiveId(this._currentSessionId);
+			if (this.paintsHere()) {
+				await this._sessions.setActiveId(this._currentSessionId);
+			}
 			this.ensureOpenTab(this._currentSessionId);
 			this.pushTabs();
 		}
@@ -897,7 +1177,6 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
 
 		this._currentTurn = this._messages.filter(m => m.role === 'user').length - 1;
 		if (this._currentSessionId) {
-			getEditJournal().setContext(this._currentSessionId, this._currentTurn);
 			getEditJournal().setAttributionModel(model);
 		}
 
@@ -1021,7 +1300,20 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
 			this.pushQueue();
 			this.updateView();
 			this.settleTurn({ sessionId: this._currentSessionId, reply: finalReply, loopExit });
+			const finishedSessionId = this._currentSessionId;
+			if (finishedSessionId) releasePathLeases(finishedSessionId);
+			this.activeRun().toolBridge = undefined;
 			await this.drainQueue();
+			await this.pumpSlotQueue();
+		}
+	}
+
+	private async pumpSlotQueue(): Promise<void> {
+		const limit = this.parallelLimit();
+		while (this._slotQueue.length > 0 && admitChatRun(this.runningCount(), limit) === 'start') {
+			const next = this._slotQueue.shift();
+			if (!next || next.run.running) continue;
+			await this._runScope.run(next.run, () => this.runTask(next.text, next.mode));
 		}
 	}
 
@@ -1065,14 +1357,31 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
 	}
 
 	private removeQueued(id: string): void {
-		this._queue.remove(id);
+		const slotIndex = /^slot-(\d+)$/.exec(id);
+		if (slotIndex) {
+			const own = this._slotQueue.filter(item => item.run === this.openRun());
+			const target = own[Number(slotIndex[1])];
+			if (target) {
+				const at = this._slotQueue.indexOf(target);
+				if (at >= 0) this._slotQueue.splice(at, 1);
+			}
+		} else {
+			this._queue.remove(id);
+		}
 		this.pushQueue();
 	}
 
 	private pushQueue(): void {
+		if (!this.paintsHere()) return;
+		const waiting = this._slotQueue
+			.filter(item => item.run === this.openRun())
+			.map((item, index) => ({ id: `slot-${index}`, text: item.text, kind: 'followup' as const }));
 		void this._view?.webview.postMessage({
 			type: 'queue',
-			items: this._queue.items.map(item => ({ id: item.id, text: item.text, kind: item.kind })),
+			items: [
+				...this._queue.items.map(item => ({ id: item.id, text: item.text, kind: item.kind })),
+				...waiting,
+			],
 			running: this._running,
 		});
 	}
@@ -1094,7 +1403,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
 		this._cancelled = true;
 		this._abort?.abort();
 		try {
-			this._bridge.abortRunningShells();
+			this.activeRun().toolBridge?.abortRunningShells();
 		} catch {
 			/* ignore */
 		}
@@ -1280,7 +1589,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
 	}
 
 	private pushConfig() {
-		if (!this._view) return;
+		if (!this.paintsHere() || !this._view) return;
 		const { server, model } = this._store.getActiveSelection();
 		const configured = Boolean(server);
 		this._weakHarness = this.detectWeakHarness(server, model);
@@ -1459,7 +1768,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
 		if (event.kind === 'protocol') return;
 
 		const label = String(event.label || '').trim();
-		if (event.kind === 'checkpoint' && isProtocolNoiseLabel(label)) {
+		if (event.kind === 'checkpoint' && !event.attention && isProtocolNoiseLabel(label)) {
 			return;
 		}
 
@@ -1475,6 +1784,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
 			this.upsertTimelineItem({
 				id: phaseActivityId(event.kind, event.toolCallId),
 				kind: event.kind,
+				harness: isHarnessActivity(event),
 				label:
 					label ||
 					(event.kind === 'compact'
@@ -1503,6 +1813,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
 			}
 			this.upsertTimelineItem({
 				id: event.toolCallId || `checkpoint:${label.slice(0, 40)}:${this._currentTurn}`,
+				harness: isHarnessActivity(event),
 				kind: 'checkpoint',
 				label,
 				detail: event.detail,
@@ -1510,6 +1821,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
 				toolStatus: 'ok',
 				target: event.target,
 				path: event.path,
+				attention: event.attention === true,
 			});
 			return;
 		}
@@ -1537,6 +1849,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
 
 		this.upsertTimelineItem({
 			id: event.toolCallId || `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+			harness: isHarnessActivity(event),
 			kind: event.kind,
 			label,
 			detail: event.detail,
@@ -1565,6 +1878,8 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
 			existing.target = item.target;
 			existing.path = item.path;
 			existing.kind = item.kind;
+			existing.harness = item.harness;
+			existing.attention = item.attention;
 			existing.ts = Date.now();
 			existing.turn = this._currentTurn;
 			this.updateView();
@@ -1573,6 +1888,8 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
 		this._timeline.push({
 			id,
 			kind: item.kind,
+			harness: item.harness,
+			attention: item.attention,
 			label: item.label,
 			detail: item.detail,
 			tool: item.tool,
@@ -1782,6 +2099,21 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
 		void vscode.window.showInformationMessage('Checkpoint restored — prompt is back in the input box.');
 	}
 
+	/** Bridge view for this run: its edits carry the session id and lease paths against the other tab. */
+	private turnBridge(): VSCodeAIBridge {
+		const run = this.activeRun();
+		if (run.toolBridge) return run.toolBridge;
+		const sessionId = run.sessionId;
+		if (!sessionId) return this._bridge;
+		const title = this._sessions.get(sessionId)?.title || sessionId;
+		setLeaseOwnerTitle(sessionId, title);
+		run.toolBridge = this._bridge.withJournal(
+			getEditJournal().recorder(sessionId, run.currentTurn),
+			sessionId
+		);
+		return run.toolBridge;
+	}
+
 	private async executeLocalAgent(
 		task: string,
 		images: Array<{ mime: string; dataUrl: string; label?: string }> = []
@@ -1866,7 +2198,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
 			const weakAsk = this.detectWeakHarness(server, activeModel);
 			const cfgAsk = vscode.workspace.getConfiguration('codeforge.ai');
 			return runAgentWithTools({
-				bridge: this._bridge,
+				bridge: this.turnBridge(),
 				provider,
 				apiKey,
 				model: activeModel,
@@ -1899,6 +2231,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
 				drainSteering: () => this.takeSteering(),
 				sessionStore: this._sessions,
 				sessionId: this._currentSessionId,
+				sessionTitle: this._sessions.get(this._currentSessionId ?? '')?.title,
 				turnIndex: this._currentTurn,
 				editorContext: this.editorTurnContext(),
 				maxSteps: cfgAsk.get<number>('agentCheckpointSteps') ?? 20,
@@ -1918,7 +2251,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
 			const weakExplore = this.detectWeakHarness(server, activeModel);
 			const cfgExplore = vscode.workspace.getConfiguration('codeforge.ai');
 			return runAgentWithTools({
-				bridge: this._bridge,
+				bridge: this.turnBridge(),
 				provider,
 				apiKey,
 				model: activeModel,
@@ -1951,6 +2284,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
 				drainSteering: () => this.takeSteering(),
 				sessionStore: this._sessions,
 				sessionId: this._currentSessionId,
+				sessionTitle: this._sessions.get(this._currentSessionId ?? '')?.title,
 				turnIndex: this._currentTurn,
 				editorContext: this.editorTurnContext(),
 				maxSteps: cfgExplore.get<number>('agentCheckpointSteps') ?? 20,
@@ -1967,7 +2301,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
 		if (this._mode === 'plan') {
 			const cfgAgentPlan = vscode.workspace.getConfiguration('codeforge.ai');
 			return runAgentWithTools({
-				bridge: this._bridge,
+				bridge: this.turnBridge(),
 				provider,
 				apiKey,
 				model: activeModel,
@@ -2001,6 +2335,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
 				onTaskUpdate: this._onTaskUpdate,
 				sessionStore: this._sessions,
 				sessionId: this._currentSessionId,
+				sessionTitle: this._sessions.get(this._currentSessionId ?? '')?.title,
 				turnIndex: this._currentTurn,
 				editorContext: this.editorTurnContext(),
 				maxSteps: cfgAgentPlan.get<number>('agentCheckpointSteps') ?? 30,
@@ -2029,7 +2364,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
 		const runKind = this._runKind;
 		this._runKind = undefined;
 		const agentOpts: AgentLoopOptions = {
-			bridge: this._bridge,
+			bridge: this.turnBridge(),
 			provider,
 			apiKey,
 			model: activeModel,
@@ -2067,11 +2402,14 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
 			onTaskUpdate: this._onTaskUpdate,
 			sessionStore: this._sessions,
 			sessionId: this._currentSessionId,
+			sessionTitle: this._sessions.get(this._currentSessionId ?? '')?.title,
 			turnIndex: this._currentTurn,
 			editorContext: this.editorTurnContext(),
 			maxSteps: cfgAgent.get<number>('agentCheckpointSteps') ?? 30,
 			hardCap: cfgAgent.get<number>('agentHardCap') ?? 100,
 			weakProfile,
+			// A person reads each reply here and sends the next turn.
+			humanInLoop: true,
 		};
 		if (runKind === 'review') {
 			const reviewed = await runReviewPipeline(agentOpts, { forced: true });
@@ -2558,7 +2896,10 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
 	private startStallTimer(): void {
 		this.stopStallTimer();
 		this._lastStepAt = Date.now();
-		this._stallTimer = setInterval(() => this.tickStallSuffix(), 1000);
+		const run = this.activeRun();
+		this._stallTimer = setInterval(() => {
+			this._runScope.run(run, () => this.tickStallSuffix());
+		}, 1000);
 	}
 
 	private stopStallTimer(): void {
@@ -2640,6 +2981,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
 	}
 
 	private updateView() {
+		if (!this.paintsHere()) return;
 		if (this._view) {
 			const collapseToolCards =
 				vscode.workspace.getConfiguration('codeforge.ai').get<boolean>('collapseToolCards') !==
@@ -2672,7 +3014,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
 	}
 
 	private pushTabs(): void {
-		if (!this._view) return;
+		if (!this.paintsHere() || !this._view) return;
 		const open = this._openSessionIds
 			.map(id => {
 				const s = this._sessions.get(id);
@@ -2691,18 +3033,13 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
 	}
 
 	private async switchTab(id: string): Promise<void> {
-		if (!id || id === this._currentSessionId) return;
-		if (this._running) {
-			void vscode.window.showWarningMessage('Stop the agent before switching chats.');
-			this.pushTabs();
-			return;
-		}
+		if (!id || id === this._viewedSessionId) return;
 		await this.loadSession(id);
 	}
 
 	private async closeTab(id: string): Promise<void> {
 		if (!id) return;
-		if (this._running && id === this._currentSessionId) {
+		if (this.ensureRun(id).running) {
 			void vscode.window.showWarningMessage('Stop the agent before closing this chat.');
 			return;
 		}

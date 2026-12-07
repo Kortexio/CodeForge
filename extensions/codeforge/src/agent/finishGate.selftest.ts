@@ -159,6 +159,27 @@ assert(
 );
 
 assert(
+	!shouldRequestSpecSelfCheck({
+		verifiedGreen: true,
+		writtenSourceCount: 1,
+		readSpecCount: 1,
+		writtenTestCount: 0,
+		specCheckNudges: 0,
+		humanInLoop: true,
+	}),
+	'IDE chat: no spec self-check turn before finish'
+);
+assert(
+	!shouldRequestRuntimeVerify({
+		verifiedGreen: true,
+		writtenSourceCount: 1,
+		runtimeObserveCount: 0,
+		runtimeVerifyNudges: 0,
+		humanInLoop: true,
+	}),
+	'IDE chat: no runtime verify turn before finish'
+);
+assert(
 	shouldRequestSpecSelfCheck({
 		verifiedGreen: true,
 		writtenSourceCount: 1,

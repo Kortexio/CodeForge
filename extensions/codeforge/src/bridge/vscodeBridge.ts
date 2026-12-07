@@ -16,7 +16,8 @@ import { clipBuildOutput, clipData, looksLikeBuildTestOutput } from '../agent/cl
 import { applyEdit, excerptAround, similarEditNote } from '../agent/editTool';
 import { applyPatchHunk, parsePatch } from '../agent/applyPatch';
 import { documentSymbolRanges, formatOutlineBlock } from '../intelligence/lspBridge';
-import { getEditJournal, type EditJournal } from '../agent/editJournal';
+import { getEditJournal, type EditRecorder } from '../agent/editJournal';
+import { leasedRecorder } from '../agent/pathLease';
 import { isHarnessPrivatePath, WORKSPACE_SEARCH_EXCLUDE } from '../agent/harnessPaths';
 import { writeTerminalSnapshot } from '../agent/terminalSnapshots';
 
@@ -40,20 +41,27 @@ export interface BridgeToolResult {
  * Executes agent tools against the live VS Code workspace
  */
 export class VSCodeAIBridge {
-	/** Set on a sub-run view (withJournal): its edits are recorded here instead of the turn's journal. */
-	private journalOverride?: EditJournal;
+	/** Set on a run or sub-run view (withJournal): its edits are recorded here instead of the shared journal. */
+	private journalOverride?: EditRecorder;
+	/** Set on a run view: each written path is leased to this owner (see pathLease). */
+	private leaseOwner?: string;
 
-	private journal(): EditJournal {
-		return this.journalOverride ?? getEditJournal();
+	private journal(): EditRecorder {
+		const base = this.journalOverride ?? getEditJournal();
+		return this.leaseOwner ? leasedRecorder(base, this.leaseOwner) : base;
 	}
 
 	/**
 	 * A view of this bridge that records its edits in `journal`. Used for one sub-run so that
 	 * parallel sub-runs do not share the turn's journal. Shares every other field with this bridge.
 	 */
-	withJournal(journal: EditJournal): VSCodeAIBridge {
+	withJournal(journal: EditRecorder, leaseOwner?: string): VSCodeAIBridge {
 		const view = Object.create(this) as VSCodeAIBridge;
 		view.journalOverride = journal;
+		view.leaseOwner = leaseOwner ?? this.leaseOwner;
+		// Shell children are per run. A shared list would let Stop on one tab kill the other.
+		view.backgroundChildren = [];
+		view.activeShellChild = undefined;
 		return view;
 	}
     private output: vscode.OutputChannel;

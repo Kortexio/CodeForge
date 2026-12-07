@@ -140,6 +140,8 @@ export type SpecSelfCheckInput = {
 	specSelfCheckEnabled?: boolean;
 	/** From ModelProfile.finish (default 1). */
 	specSelfCheckMaxNudges?: number;
+	/** IDE chat: the person reads the reply; no coaching turn before finish. */
+	humanInLoop?: boolean;
 };
 
 /**
@@ -157,6 +159,7 @@ export function shouldRequestSpecSelfCheck(input: SpecSelfCheckInput): boolean {
 		return false;
 	}
 	if (input.blocked) return false;
+	if (input.humanInLoop) return false;
 	if (input.specSelfCheckEnabled === false) return false;
 	if (!input.verifiedGreen) return false;
 	const max = input.specSelfCheckMaxNudges ?? 1;
@@ -248,6 +251,8 @@ export type RuntimeVerifyInput = {
 	runtimeVerifyMaxNudges?: number;
 	/** Default true. */
 	runtimeVerifyEnabled?: boolean;
+	/** IDE chat: the person reads the reply; no coaching turn before finish. */
+	humanInLoop?: boolean;
 };
 
 /**
@@ -265,6 +270,7 @@ export function shouldRequestRuntimeVerify(input: RuntimeVerifyInput): boolean {
 		return false;
 	}
 	if (input.blocked) return false;
+	if (input.humanInLoop) return false;
 	if (input.runtimeVerifyEnabled === false) return false;
 	if (!input.verifiedGreen) return false;
 	if (input.writtenSourceCount < 1) return false;

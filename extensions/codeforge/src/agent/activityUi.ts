@@ -96,6 +96,17 @@ export function shortenLiveStatusLabel(text: string): string {
 	return cleaned;
 }
 
+/**
+ * Harness bookkeeping (phase, context loading, thinking, compaction, checkpoints) folds into one
+ * closed group per turn. Tool rows, and any event the loop marks `attention` (oracle red, model
+ * error, truncation stop), stay visible. Decided by event kind and flag only, never by label text.
+ */
+export function isHarnessActivity(ev: { kind: string; attention?: boolean }): boolean {
+	if (ev.kind === 'tool') return false;
+	if (ev.kind === 'checkpoint') return ev.attention !== true;
+	return ev.kind === 'context' || ev.kind === 'thinking' || ev.kind === 'compact' || ev.kind === 'thought' || ev.kind === 'protocol';
+}
+
 export function phaseActivityId(kind: 'thinking' | 'compact' | 'context', toolCallId?: string): string {
 	return toolCallId || `phase:${kind}`;
 }

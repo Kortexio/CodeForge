@@ -129,6 +129,7 @@ export async function runReviewPipeline(opts: AgentLoopOptions, o: ReviewOptions
 		opts.onActivity?.({ kind: 'checkpoint', label: `Review: ${file}` });
 		const reply = await runAgentWithTools({
 			...opts,
+			humanInLoop: false,
 			task: mapPrompt({
 				file,
 				numbered: numbered.length > MAX_FILE_CHARS ? clipData(numbered, MAX_FILE_CHARS) : numbered,

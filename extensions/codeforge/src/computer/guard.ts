@@ -6,7 +6,8 @@
 import * as vscode from 'vscode';
 import { isApprovalDialogOpen } from '../ui/approvalDialog';
 
-let grantedTurnId: string | undefined;
+/** Turn ids granted this desktop session. Each run has its own id, so one run's grant never covers another. */
+const grantedTurnIds = new Set<string>();
 
 export function isComputerTool(name: string): boolean {
 	return name.trim().toLowerCase().startsWith('computer_');
@@ -56,18 +57,24 @@ export function computerInputBlockedReason(name: string): string | null {
 }
 
 export function computerTurnGranted(turnId: string): boolean {
-	return grantedTurnId === turnId;
+	return grantedTurnIds.has(turnId);
 }
 
 export function grantComputerTurn(turnId: string): void {
-	grantedTurnId = turnId;
+	grantedTurnIds.add(turnId);
 }
 
+/** Drops one run's grant, or every grant when no turn id is given. */
 export function clearComputerGrant(turnId?: string): void {
-	if (!turnId || grantedTurnId === turnId) grantedTurnId = undefined;
+	if (!turnId) {
+		grantedTurnIds.clear();
+		return;
+	}
+	grantedTurnIds.delete(turnId);
 }
 
 /** Test hook. */
 export function setComputerGrantForTests(turnId: string | undefined): void {
-	grantedTurnId = turnId;
+	grantedTurnIds.clear();
+	if (turnId) grantedTurnIds.add(turnId);
 }

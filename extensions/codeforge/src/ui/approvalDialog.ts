@@ -12,6 +12,8 @@ export interface ApprovalRequest {
 	arguments: Record<string, unknown>;
 	risk: 'low' | 'medium' | 'high' | 'critical';
 	reason: string;
+	/** Title of the chat session asking. Shown first, so a person with two runs knows which tab asks. */
+	sessionTitle?: string;
 }
 
 export interface ApprovalResult {
@@ -39,11 +41,14 @@ export class ApprovalDialog {
 
 		approvalDialogDepth += 1;
 		try {
+			const titled: ApprovalRequest = request.sessionTitle
+				? { ...request, reason: `Session "${request.sessionTitle}": ${request.reason}` }
+				: request;
 			const isEdit = EDIT_TOOLS.has(request.tool.toLowerCase());
 			if (isEdit) {
-				return await ApprovalDialog.showForEdits(request);
+				return await ApprovalDialog.showForEdits(titled);
 			}
-			return await ApprovalDialog.showGeneric(request);
+			return await ApprovalDialog.showGeneric(titled);
 		} finally {
 			approvalDialogDepth = Math.max(0, approvalDialogDepth - 1);
 		}

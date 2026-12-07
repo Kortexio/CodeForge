@@ -523,6 +523,13 @@
           "default": true,
           "description": "Before the first reply, put repository evidence in context, or a web search of the task when the repo has no useful hit."
         },
+        "codeforge.ai.maxParallelRuns": {
+          "type": "number",
+          "default": 1,
+          "minimum": 1,
+          "maximum": 16,
+          "description": "Model calls in flight at once per server and model, used until the server reports its llama.cpp --parallel. Keep 1 unless the server runs with --parallel N and N is the same value here."
+        },
         "codeforge.ai.computerInteractive": {
           "type": "boolean",
           "default": true,

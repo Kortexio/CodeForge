@@ -34,6 +34,10 @@ import { promptPartBreakdown } from './promptParts';
 import { applyHarnessKnobs, learnedHarnessBlock, loadHarnessArtifact } from './harnessRevision';
 import { stampForProfile } from './harnessFingerprint';
 import { createThinkingEscalation } from './thinkingEscalation';
+import { withModelSlot } from './modelSlots';
+import { withBrowserOwner } from '../browser/owner';
+import { withWorkspaceBuildLock } from './workspaceBuildLock';
+import { cachedLlamaSlots } from './llamaSlots';
 import { normalizeToolCall, type JsonSchemaLike } from './toolCallNormalizer';
 import { looksLikeXmlToolMarkup, parseXmlToolCalls } from './xmlToolCalls';
 import {
@@ -143,6 +147,7 @@ import {
 import { runSystemTool } from '../system/systemTools';
 import { webDownload } from '../system/download';
 import {
+	attachEvidenceToLastToolResult,
 	buildKnowledgeMarkdown,
 	knowledgePrefetchEnabled,
 	retrieveQueryForTask,
@@ -1816,10 +1821,10 @@ function allAgentToolNames(mode?: AgentModeDefinition): string[] {
 	return [...new Set([...AGENT_TOOL_NAMES, ...ext])];
 }
 
-function includeHistorySearch(): boolean {
+function includeHistorySearch(historyRoot: string | undefined): boolean {
 	if (!stateDbEnabled()) return false;
 	try {
-		return sessionsInWorkspace(historyWorkspace) > 1;
+		return sessionsInWorkspace(historyRoot) > 1;
 	} catch {
 		return false;
 	}
@@ -1831,14 +1836,16 @@ function toolsForRound(
 	modelId?: string,
 	/** Frozen at run start so the tools array stays byte-identical across rounds. */
 	skillCatalog?: string,
-	shellCmdExeHints = true
+	shellCmdExeHints = true,
+	/** The run's workspace: search_history reads this workspace's sessions only. */
+	historyRoot?: string
 ): typeof AGENT_TOOLS {
 	const registry = getToolRegistry();
 	const catalog = skillCatalog ?? formatSkillCatalogForTool();
 	const usePatch = modelId ? modelUsesApplyPatch(modelId) : false;
 	const native = AGENT_TOOLS.filter(t => {
 		if (!activeToolNames.has(t.function.name)) return false;
-		if (t.function.name === 'search_history' && !includeHistorySearch()) return false;
+		if (t.function.name === 'search_history' && !includeHistorySearch(historyRoot)) return false;
 		// gpt-* (non-oss): expose apply_patch, hide edit/write. Others: hide apply_patch.
 		if (usePatch && (t.function.name === 'edit' || t.function.name === 'write')) return false;
 		if (!usePatch && t.function.name === 'apply_patch') return false;
@@ -1932,6 +1939,8 @@ export interface AgentActivityEvent {
 	target?: string;
 	/** Workspace-relative path for openPath (UI only). */
 	path?: string;
+	/** A checkpoint the person must see (oracle red, model error, truncation stop); never folded. */
+	attention?: boolean;
 }
 
 export interface AgentHistoryMessage {
@@ -2025,6 +2034,8 @@ export interface AgentLoopOptions {
 	}) => void;
 	sessionStore?: SessionStore;
 	sessionId?: string | null;
+	/** Title of the chat session, shown in approval prompts so two runs can be told apart. */
+	sessionTitle?: string;
 	/** Transcript file id when this run is a sub-agent (`<parent>.sub-<n>`). */
 	transcriptKey?: string;
 	/** Open and recently viewed files for this turn. Supplied by the chat view. */
@@ -2087,7 +2098,6 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 	const hardCap = opts.hardCap ?? 100;
 	const depth = opts.depth ?? 0;
 	const transcriptId = opts.transcriptKey || opts.sessionId || '';
-	historyWorkspace = opts.workspaceRoot;
 	void appendTranscript(opts.workspaceRoot, transcriptId, {
 		type: 'user',
 		text: String(opts.task || '').slice(0, 8000),
@@ -2399,8 +2409,8 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 		toolStatus: 'ok',
 	});
 
-	clearComputerGrant();
 	const computerTurnId = `${opts.sessionId ?? 'nosession'}:${opts.turnIndex ?? 0}:${Date.now()}`;
+	clearComputerGrant(computerTurnId);
 	/** Web evidence is gathered once, after the first round, and only when prefetch is on for this turn. */
 	const webEvidenceAllowed =
 		knowledgePrefetchEnabled() && !opts.coachMode && !opts.exploreOnly && !statusQuestion;
@@ -2573,17 +2583,19 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 		`${successfulWriteCount}|${uiChangeCount}|${gates.buildRed ? 'red' : 'ok'}|${gates.lastBuildErrors.length}`;
 	const runOracleNow = async (reason: string) => {
 		opts.onStatus?.(`Oracle: ${reason}…`);
-		const result = await runOracle(oracleCfg!, async command => {
-			const r = await opts.bridge.execute({
-				id: `oracle-${Date.now()}`,
-				name: 'shell',
-				arguments: { command },
-				abortSignal: opts.abortSignal,
-			});
-			const out = r.success ? r.output : `exit 1\n${r.error ?? 'oracle command failed'}`;
-			gates.onShellResult(command, exitCodeOf(out) === 0, out);
-			return out;
-		});
+		const result = await withWorkspaceBuildLock(opts.workspaceRoot, () =>
+			runOracle(oracleCfg!, async command => {
+				const r = await opts.bridge.execute({
+					id: `oracle-${Date.now()}`,
+					name: 'shell',
+					arguments: { command },
+					abortSignal: opts.abortSignal,
+				});
+				const out = r.success ? r.output : `exit 1\n${r.error ?? 'oracle command failed'}`;
+				gates.onShellResult(command, exitCodeOf(out) === 0, out);
+				return out;
+			})
+		);
 		if (!result.ok) {
 			facts = mergeStableFacts(facts, {
 				openErrors: result.errors.length
@@ -2599,6 +2611,7 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 		opts.onActivity?.({
 			kind: 'checkpoint',
 			label: `Oracle ${result.ok ? 'green' : 'red'}`,
+			attention: !result.ok,
 			detail: result.ok
 				? result.commands.join(' → ')
 				: [...result.errors.slice(0, 3).map(e => `${e.code} ${e.file}:${e.line}`), ...result.failedTests.slice(0, 3)].join(' | '),
@@ -3006,7 +3019,8 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 						agentMode,
 						opts.model,
 						frozenSkillCatalog,
-						frozenShellHints
+						frozenShellHints,
+						opts.workspaceRoot
 					)
 				);
 				messages = structured
@@ -3070,7 +3084,10 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 					toolCallId: 'phase:prefetch',
 					toolStatus: 'running',
 				});
-				const knowledge = await buildKnowledgeMarkdown({ task: opts.task });
+				const knowledge = await buildKnowledgeMarkdown({
+					task: opts.task,
+					allowWeb: !opts.humanInLoop,
+				});
 				opts.onActivity?.({
 					kind: 'context',
 					label: knowledge.usedWeb
@@ -3081,13 +3098,21 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 					detail: knowledge.markdown.slice(0, 200),
 				});
 				if (knowledge.markdown) {
-					messages = [
-						...messages,
-						{
-							role: 'user',
-							content: `Evidence gathered for this task after your first step (web and repo):\n${knowledge.markdown}`,
-						},
-					];
+					if (opts.humanInLoop) {
+						// IDE chat: no extra user turn. The evidence rides on the last tool result.
+						messages = attachEvidenceToLastToolResult(
+							messages,
+							`Evidence gathered for this task after your first step:\n${knowledge.markdown}`
+						);
+					} else {
+						messages = [
+							...messages,
+							{
+								role: 'user',
+								content: `Evidence gathered for this task after your first step (web and repo):\n${knowledge.markdown}`,
+							},
+						];
+					}
 				}
 			}
 			const llmStart = Date.now();
@@ -3129,7 +3154,8 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 				agentMode,
 				opts.model,
 				frozenSkillCatalog,
-				frozenShellHints
+				frozenShellHints,
+				opts.workspaceRoot
 			);
 			if (!protocolSizedOnce) {
 				protocolSizedOnce = true;
@@ -3184,6 +3210,7 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 				opts.onActivity?.({
 					kind: 'checkpoint',
 					label: `LLM error ${round.status || ''}`.trim(),
+					attention: true,
 					detail: errText.slice(0, 400),
 				});
 				// Window overflow: shrink locally (a summarizing LLM call could overflow too) and retry.
@@ -3223,6 +3250,7 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 					opts.onActivity?.({
 						kind: 'checkpoint',
 						label: 'LLM timeout (408)',
+						attention: true,
 						detail: errText.slice(0, 240),
 					});
 				}
@@ -3565,6 +3593,7 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 					opts.onActivity?.({
 						kind: 'checkpoint',
 						label: 'Stopped after truncated tool arguments',
+						attention: true,
 						detail: `${TOOL_LENGTH_RETRIES} continuations exhausted`,
 					});
 					break;
@@ -3618,6 +3647,7 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 					opts.onActivity?.({
 						kind: 'checkpoint',
 						label: 'Stopped after length truncations',
+						attention: true,
 						detail: `${maxLengthRetries} continuations exhausted`,
 					});
 					break;
@@ -3852,6 +3882,7 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 						specCheckNudges,
 						specSelfCheckEnabled: modelProfile.finish.specSelfCheckEnabled,
 						specSelfCheckMaxNudges: modelProfile.finish.specSelfCheckMaxNudges,
+						humanInLoop: opts.humanInLoop,
 					}) &&
 					step + 1 < stepBudget
 				) {
@@ -3888,6 +3919,7 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 						writtenSourceCount: writtenSourcePaths.size,
 						runtimeObserveCount,
 						runtimeVerifyNudges,
+						humanInLoop: opts.humanInLoop,
 					}) &&
 					step + 1 < stepBudget
 				) {
@@ -3926,6 +3958,7 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 						let accepted = false;
 						if (finishDecision.action === 'require-approval') {
 							const approval = await ApprovalDialog.show({
+					sessionTitle: opts.sessionTitle,
 								tool: 'finish',
 								arguments: {},
 								risk: 'medium',
@@ -4069,6 +4102,7 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 								task: coachTaskPrompt(rounds, opts.task),
 								coachMode: true,
 								planMode: false,
+								humanInLoop: false,
 								isolated: true,
 								history: [],
 								maxSteps: 4,
@@ -5254,6 +5288,7 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 				let gateApproved = false;
 				if (gateDecision.action === 'require-approval') {
 					const approval = await ApprovalDialog.show({
+					sessionTitle: opts.sessionTitle,
 						tool: name,
 						arguments: summarizeArgs(name, args),
 						risk: approvalLevelForRisk(riskForAgentTool(name)),
@@ -5293,6 +5328,7 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 					}
 					if (!computerTurnGranted(computerTurnId)) {
 						const approval = await ApprovalDialog.show({
+					sessionTitle: opts.sessionTitle,
 							tool: 'computer_session',
 							arguments: {},
 							risk: 'high',
@@ -5317,6 +5353,7 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 					const autoOk = sys.autoApprovable && (gateApproved || getApprovalPolicy().isAutoApproved(name));
 					if (sys.needed && !autoOk) {
 						const approval = await ApprovalDialog.show({
+					sessionTitle: opts.sessionTitle,
 							tool: name,
 							arguments: summarizeArgs(name, args),
 							risk: sys.risk,
@@ -5355,6 +5392,7 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 							);
 						}
 						const approval = await ApprovalDialog.show({
+					sessionTitle: opts.sessionTitle,
 							tool: name,
 							arguments: summarizeArgs(name, args),
 							risk: name === 'shell' || name === 'delete' ? 'high' : 'medium',
@@ -5666,7 +5704,8 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 					agentMode,
 					opts.model,
 					frozenSkillCatalog,
-					frozenShellHints
+					frozenShellHints,
+					opts.workspaceRoot
 				),
 				'none'
 			);
@@ -5768,7 +5807,6 @@ export interface SubRunRecord {
 }
 
 let subRunSeq = 0;
-let historyWorkspace: string | undefined;
 
 /** Plan stays serial; explore and general sub-runs may share a wave. */
 function delegateModeOf(rawArgs: unknown): string {
@@ -5814,10 +5852,25 @@ async function settleSubRuns(opts: AgentLoopOptions): Promise<void> {
 		);
 	}
 	const turnJournal = getEditJournal();
-	for (const r of keep) turnJournal.absorb(r.journal);
+	for (const r of keep) turnJournal.absorb(r.journal, opts.sessionId);
 }
 
+/** Browser calls take the browser lock for their run (see browser/owner); everything else runs as is. */
 async function executeTool(
+	opts: AgentLoopOptions,
+	name: string,
+	args: Record<string, unknown>,
+	callId: string,
+	depth: number,
+	caps?: { gitAvailable?: boolean; touchedPaths?: Iterable<string> }
+): Promise<string> {
+	if (!name.startsWith('browser_')) return executeToolCall(opts, name, args, callId, depth, caps);
+	return withBrowserOwner(opts.sessionId ?? undefined, () =>
+		executeToolCall(opts, name, args, callId, depth, caps)
+	);
+}
+
+async function executeToolCall(
 	opts: AgentLoopOptions,
 	name: string,
 	args: Record<string, unknown>,
@@ -6271,7 +6324,7 @@ async function executeTool(
 					// Governance stays shared and read-only.
 					const childJournal = createSubRunJournal(
 						`sub-run-${++subRunSeq}`,
-						getEditJournal().getTurn()
+						opts.turnIndex ?? getEditJournal().getTurn()
 					);
 					const subKey = `${opts.transcriptKey || opts.sessionId || 'session'}.sub-${subRunSeq}`;
 					const childOpts: AgentLoopOptions = {
@@ -6291,6 +6344,8 @@ async function executeTool(
 						exploreOnly: wantExplore,
 						askMode: false,
 						coachMode: false,
+						// Sub-runs have no person between them and the parent: keep every finish gate.
+						humanInLoop: false,
 						isolated: true,
 						onTaskUpdate: opts.onTaskUpdate
 							? update =>
@@ -6356,6 +6411,7 @@ async function executeTool(
 						},
 						approve: async req => {
 							const approval = await ApprovalDialog.show({
+					sessionTitle: opts.sessionTitle,
 								tool: req.tool,
 								arguments: summarizeArgs(req.tool, req.arguments),
 								risk: req.risk,
@@ -6528,7 +6584,7 @@ async function compactWithLlm(
 	try {
 		const base = (opts.baseUrl || defaultBase(opts.provider)).replace(/\/$/, '');
 		const prompt = buildCompactionPrompt({ update: false });
-		const res = await fetch(`${base}/chat/completions`, {
+		const res = await slotFetch(opts, `${base}/chat/completions`, {
 			method: 'POST',
 			headers: {
 				'Content-Type': 'application/json',
@@ -6604,6 +6660,7 @@ async function compactWithLlm(
 		const kn = await buildKnowledgeMarkdown({
 			task: opts.task,
 			symptom: lastToolSymptom || undefined,
+			allowWeb: !opts.humanInLoop,
 			retrieve: () => Promise.resolve([]),
 		});
 		webEvidence = kn.markdown;
@@ -6652,7 +6709,7 @@ function makeRerankFn(opts: AgentLoopOptions): (prompt: string) => Promise<strin
 		const onAbort = () => controller.abort();
 		opts.abortSignal?.addEventListener('abort', onAbort);
 		try {
-			const res = await fetch(`${base}/chat/completions`, {
+			const res = await slotFetch(opts, `${base}/chat/completions`, {
 				method: 'POST',
 				headers: {
 					'Content-Type': 'application/json',
@@ -6693,7 +6750,58 @@ function isNativeAnthropic(opts: AgentLoopOptions): boolean {
 	return true;
 }
 
+/**
+ * Sequences this run's server takes at once: the probed llama.cpp `--parallel` when known,
+ * otherwise `codeforge.ai.maxParallelRuns` (default 1).
+ */
+function modelSlotLimit(opts: AgentLoopOptions): number {
+	const probed =
+		opts.serverId && opts.model ? cachedLlamaSlots(opts.serverId, opts.model)?.parallel : undefined;
+	if (probed && probed >= 1) return probed;
+	const configured = vscode.workspace.getConfiguration('codeforge.ai').get<number>('maxParallelRuns');
+	return typeof configured === 'number' && configured >= 1 ? Math.floor(configured) : 1;
+}
+
+/** A model request outside a round (compaction, rerank, prose fallback) takes the same slot as a round. */
+function slotFetch(opts: AgentLoopOptions, url: string, init: RequestInit): Promise<Response> {
+	return withModelSlot(
+		`${opts.serverId ?? opts.provider}|${opts.model}`,
+		modelSlotLimit(opts),
+		() => fetch(url, init),
+		init.signal ?? undefined
+	);
+}
+
+/** Every model round takes a slot for its server and model, so parallel sub-runs queue instead of piling on. */
 async function postAgentRound(
+	opts: AgentLoopOptions,
+	openaiUrl: string,
+	messages: ChatMessage[],
+	maxTokens = 8192,
+	tools: typeof AGENT_TOOLS = AGENT_TOOLS,
+	toolChoice: 'auto' | 'none' = 'auto',
+	escalatedThinking = false,
+	streamBaseline = ''
+): ReturnType<typeof postAgentRoundUnslotted> {
+	return withModelSlot(
+		`${opts.serverId ?? opts.provider}|${opts.model}`,
+		modelSlotLimit(opts),
+		() =>
+			postAgentRoundUnslotted(
+				opts,
+				openaiUrl,
+				messages,
+				maxTokens,
+				tools,
+				toolChoice,
+				escalatedThinking,
+				streamBaseline
+			),
+		opts.abortSignal
+	);
+}
+
+async function postAgentRoundUnslotted(
 	opts: AgentLoopOptions,
 	openaiUrl: string,
 	messages: ChatMessage[],
@@ -7699,7 +7807,7 @@ async function runProseToolFallback(
 	});
 
 	const base = (opts.baseUrl || defaultBase(opts.provider)).replace(/\/$/, '');
-	const response = await fetch(`${base}/chat/completions`, {
+	const response = await slotFetch(opts, `${base}/chat/completions`, {
 		method: 'POST',
 		headers: {
 			'Content-Type': 'application/json',
@@ -7741,6 +7849,7 @@ async function runProseToolFallback(
 		}
 		if (MUTATING.has(call.function.name)) {
 			const approval = await ApprovalDialog.show({
+					sessionTitle: opts.sessionTitle,
 				tool: call.function.name,
 				arguments: summarizeArgs(call.function.name, args),
 				risk: 'medium',

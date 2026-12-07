@@ -31,6 +31,8 @@ export type RunLoopOptions = {
 	askMode?: boolean;
 	exploreOnly?: boolean;
 	isolated?: boolean;
+	/** IDE chat flag: a person reads the reply. Unset = headless (keeps the diagnose-only refusal). */
+	humanInLoop?: boolean;
 	maxSteps?: number;
 	hardCap?: number;
 	numCtx?: number;
@@ -261,6 +263,7 @@ export async function runLoop(opts: RunLoopOptions): Promise<RunLoopResult> {
 			askMode: opts.askMode,
 			exploreOnly: opts.exploreOnly,
 			isolated: opts.isolated ?? true,
+			humanInLoop: opts.humanInLoop,
 			sessionId: opts.sessionId ?? null,
 			sessionStore: opts.sessionStore,
 		};

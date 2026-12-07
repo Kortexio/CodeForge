@@ -89,7 +89,7 @@ describe('delegate_task fan-out with a journal per sub-run (frontier plan §2)',
 			maxSteps: 8,
 			weakProfile: false,
 			sessionId: 'fanout-test',
-			config: { 'codeforge.ai.knowledgePrefetch': false },
+			config: { 'codeforge.ai.knowledgePrefetch': false, 'codeforge.ai.maxParallelRuns': 2 },
 		});
 		expect(fan.state.aSawBFirst).toBe(true);
 		expect(result.files.get('out/a.txt')).toBe('from a\n');
@@ -105,7 +105,7 @@ describe('delegate_task fan-out with a journal per sub-run (frontier plan §2)',
 			maxSteps: 8,
 			weakProfile: false,
 			sessionId: 'fanout-test',
-			config: { 'codeforge.ai.knowledgePrefetch': false },
+			config: { 'codeforge.ai.knowledgePrefetch': false, 'codeforge.ai.maxParallelRuns': 2 },
 		});
 		expect(result.reply).toContain('parent done');
 		expect(result.files.has('out/same.txt')).toBe(false);
@@ -120,7 +120,7 @@ describe('delegate_task fan-out with a journal per sub-run (frontier plan §2)',
 			maxSteps: 8,
 			weakProfile: false,
 			sessionId: 'fanout-test',
-			config: { 'codeforge.ai.knowledgePrefetch': false },
+			config: { 'codeforge.ai.knowledgePrefetch': false, 'codeforge.ai.maxParallelRuns': 2 },
 		});
 		expect(result.files.get('out/a.txt')).toBe('from a\n');
 		expect(result.files.has('out/b.txt')).toBe(false);
@@ -136,7 +136,7 @@ describe('delegate_task fan-out with a journal per sub-run (frontier plan §2)',
 		await child.recordBeforeWrite('x.txt', async () => 'before');
 		expect(child.recordedPaths()).toEqual(['x.txt']);
 		expect(parent.recordedPaths()).toEqual([]);
-		parent.absorb(child);
+		parent.absorb(child, 'parent');
 		expect(parent.recordedPaths()).toEqual(['x.txt']);
 		expect(child.recordedPaths()).toEqual([]);
 	});

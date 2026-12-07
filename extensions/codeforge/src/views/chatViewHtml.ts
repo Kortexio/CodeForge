@@ -263,6 +263,14 @@ export function getChatViewHtml(assets: ChatViewAssets): string {
   }
   .step-row summary { cursor: pointer; }
   .step-row summary::-webkit-details-marker { display: none; }
+  .harness-group { margin: 2px 0; }
+  .harness-group > summary {
+    cursor: pointer; list-style: none; font-size: 0.8em; padding: 2px 2px;
+    color: var(--vscode-descriptionForeground); opacity: 0.8;
+  }
+  .harness-group > summary::-webkit-details-marker { display: none; }
+  .harness-group > summary::before { content: '▸ '; }
+  .harness-group[open] > summary::before { content: '▾ '; }
   .step-row .chev {
     opacity: 0.55; flex-shrink: 0; width: 0.9em; text-align: center;
     display: inline-flex; align-items: center; justify-content: center;
@@ -620,6 +628,20 @@ export function getChatViewHtml(assets: ChatViewAssets): string {
     </div>
   </div>
 
+<script nonce="${assets.cspNonce}">
+  // First script on the page: if a later script fails to parse or run, show one line instead of a dead chat.
+  window.addEventListener('error', function (e) {
+    var el = document.getElementById('scriptError');
+    if (!el) {
+      el = document.createElement('div');
+      el.id = 'scriptError';
+      el.setAttribute('role', 'alert');
+      el.style.cssText = 'position:fixed;top:0;left:0;right:0;padding:6px 10px;background:#7a1f1f;color:#fff;font:12px sans-serif;z-index:9999;';
+      (document.body || document.documentElement).appendChild(el);
+    }
+    el.textContent = 'Chat script error: ' + (e && e.message ? e.message : 'unknown') + '. Reload the window to recover.';
+  });
+</script>
 <script nonce="${assets.cspNonce}" src="${assets.dompurifyJs}"></script>
 <script nonce="${assets.cspNonce}" src="${assets.markedJs}"></script>
 <script nonce="${assets.cspNonce}" src="${assets.hljsJs}"></script>
@@ -1615,7 +1637,7 @@ export function getChatViewHtml(assets: ChatViewAssets): string {
         return;
       }
       if (t.kind === 'checkpoint') {
-        if (isProtocolNoiseLabel(t.label)) return;
+        if (isProtocolNoiseLabel(t.label) && !t.attention) return;
         rows.push(rowFromItem(t, 'ok'));
       }
     });
@@ -1635,10 +1657,8 @@ export function getChatViewHtml(assets: ChatViewAssets): string {
     return chev + verb;
   }
 
-  function renderStepRows(items, opts) {
-    var rows = groupTurnItems(items, opts);
-    if (!rows.length) return '';
-    return '<div class="turn-tools">' + rows.map(function (r) {
+  function stepRowsHtml(rows) {
+    return rows.map(function (r) {
       var cls = 'step-row' + (r.failed ? ' failed' : '') + (r.status === 'running' ? ' running' : '');
       var idAttr = r.id ? ' data-step-id="' + escapeHtml(r.id) + '"' : '';
       var labelHtml = renderStepLabelHtml(r);
@@ -1651,7 +1671,27 @@ export function getChatViewHtml(assets: ChatViewAssets): string {
       return '<details class="' + cls + '"' + idAttr + (r.open ? ' open' : '') + '>' +
         '<summary>' + labelHtml + '</summary>' +
         detail + '</details>';
-    }).join('') + '</div>';
+    }).join('');
+  }
+
+  /**
+   * Harness bookkeeping (phase, context, thinking, compaction, checkpoints) folds into one
+   * closed group per turn. Tool rows and checkpoints the host did not mark as harness stay visible.
+   */
+  function turnToolsHtml(items, opts) {
+    var harnessRows = groupTurnItems(items.filter(function (t) { return t.harness; }), opts);
+    var visibleRows = groupTurnItems(items.filter(function (t) { return !t.harness; }), opts);
+    var out = '';
+    if (harnessRows.length) {
+      out += '<details class="harness-group"><summary>Harness · ' + harnessRows.length +
+        (harnessRows.length === 1 ? ' step' : ' steps') + '</summary>' + stepRowsHtml(harnessRows) + '</details>';
+    }
+    return out + stepRowsHtml(visibleRows);
+  }
+
+  function renderStepRows(items, opts) {
+    var html = turnToolsHtml(items, opts);
+    return html ? '<div class="turn-tools">' + html + '</div>' : '';
   }
 
   function splitThink(content) {
@@ -1811,9 +1851,9 @@ export function getChatViewHtml(assets: ChatViewAssets): string {
   }
 
   function patchTurnTools(node, turnItems, collapse) {
-    var rows = groupTurnItems(turnItems, { collapse: collapse });
+    var html = turnToolsHtml(turnItems || [], { collapse: collapse });
     var wrap = node.querySelector('.turn-tools');
-    if (!rows.length) {
+    if (!html) {
       if (wrap) wrap.remove();
       return;
     }
@@ -1826,21 +1866,15 @@ export function getChatViewHtml(assets: ChatViewAssets): string {
       else if (bodyEl) node.insertBefore(wrap, bodyEl);
       else node.insertBefore(wrap, node.firstChild);
     }
-    var html = rows.map(function (r) {
-      var cls = 'step-row' + (r.failed ? ' failed' : '') + (r.status === 'running' ? ' running' : '');
-      var idAttr = r.id ? ' data-step-id="' + escapeHtml(r.id) + '"' : '';
-      var labelHtml = renderStepLabelHtml(r);
-      var detail = r.detail
-        ? '<div class="body">' + escapeHtml(r.detail) + '</div>'
-        : '';
-      if (!r.detail && r.status !== 'running') {
-        return '<div class="' + cls + '"' + idAttr + '><div class="step-line">' + labelHtml + '</div></div>';
-      }
-      return '<details class="' + cls + '"' + idAttr + (r.open ? ' open' : '') + '>' +
-        '<summary>' + labelHtml + '</summary>' + detail + '</details>';
-    }).join('');
     if (wrap.innerHTML !== html) {
+      // Re-rendering the rows must not close a harness group the person opened.
+      var openGroup = wrap.querySelector('details.harness-group');
+      var keepOpen = !!(openGroup && openGroup.open);
       wrap.innerHTML = html;
+      if (keepOpen) {
+        var nextGroup = wrap.querySelector('details.harness-group');
+        if (nextGroup) nextGroup.open = true;
+      }
       bindStepTargetClicks(wrap);
     }
   }

@@ -42,15 +42,25 @@ type ReadRaw = (filePath: string) => Promise<string | undefined>;
 type WriteRaw = (filePath: string, content: string) => Promise<void>;
 type DeleteRaw = (filePath: string) => Promise<void>;
 
+/**
+ * Where a run writes its captures. A run records with its own session and turn, so two runs
+ * can write into one journal without sharing the view's context.
+ */
+export interface EditRecorder {
+	recordBeforeWrite(filePath: string, readRaw: ReadRaw, opts?: { deleting?: boolean }): Promise<void>;
+	rememberWritten(filePath: string, content: string): void;
+}
+
 export class EditJournal {
 	private entries: JournalFileEntry[] = [];
+	/** The session the panel is showing: listPending, accept, revertPath and summary read it. */
 	private sessionId: string | null = null;
 	private model: string | undefined;
 	private turn = 0;
-	/** Turns whose pending bar has been accepted (implicit accept on next send). */
-	private acceptedTurns = new Set<number>();
-	/** Paths accepted individually (other files in the same turn stay pending). */
-	private acceptedPaths = new Set<string>();
+	/** Per session: turns whose pending bar has been accepted (implicit accept on next send). */
+	private acceptedTurns = new Map<string, Set<number>>();
+	/** Per session: paths accepted individually (other files in the same turn stay pending). */
+	private acceptedPaths = new Map<string, Set<string>>();
 	private readonly _emitter = new EventEmitter();
 	/** Same call shape as vscode.Event: (listener) => Disposable. */
 	readonly onDidChange = (listener: () => void): { dispose: () => void } => {
@@ -78,18 +88,45 @@ export class EditJournal {
 		return this.sessionId;
 	}
 
+	/**
+	 * Drops one session's captures (or the viewed session's when no id is given, or all of them
+	 * when no session is viewed). Other sessions in the journal are left alone.
+	 */
 	clearSession(sessionId?: string): void {
-		if (sessionId && this.sessionId && this.sessionId !== sessionId) return;
-		this.entries = [];
-		this.acceptedTurns.clear();
-		this.acceptedPaths.clear();
-		this.sessionId = null;
-		this.turn = 0;
+		const sid = sessionId ?? this.sessionId;
+		if (!sid) {
+			this.entries = [];
+			this.acceptedTurns.clear();
+			this.acceptedPaths.clear();
+			this.turn = 0;
+			this.fireChange();
+			return;
+		}
+		this.entries = this.entries.filter(e => e.sessionId !== sid);
+		this.acceptedTurns.delete(sid);
+		this.acceptedPaths.delete(sid);
+		if (this.sessionId === sid) {
+			this.sessionId = null;
+			this.turn = 0;
+		}
 		this.fireChange();
 	}
 
 	/**
-	 * Capture original content once per path per turn, before the write/edit/delete.
+	 * Recorder for one run: its captures are stored under `sessionId` and `turn`, whatever the
+	 * panel is showing. Used by the run's bridge so parallel runs do not share context.
+	 */
+	recorder(sessionId: string, turn: number): EditRecorder {
+		return {
+			recordBeforeWrite: (filePath, readRaw, opts) =>
+				this.recordFor(sessionId, turn, filePath, readRaw, opts),
+			rememberWritten: (filePath, content) => this.rememberFor(sessionId, turn, filePath, content),
+		};
+	}
+
+	/**
+	 * Capture original content once per path per turn, before the write/edit/delete. Records under
+	 * the panel's session and turn; runs use `recorder()` instead.
 	 */
 	async recordBeforeWrite(
 		filePath: string,
@@ -97,9 +134,18 @@ export class EditJournal {
 		opts?: { deleting?: boolean }
 	): Promise<void> {
 		if (!this.sessionId) return;
+		await this.recordFor(this.sessionId, this.turn, filePath, readRaw, opts);
+	}
+
+	private async recordFor(
+		sid: string,
+		turn: number,
+		filePath: string,
+		readRaw: ReadRaw,
+		opts?: { deleting?: boolean }
+	): Promise<void> {
 		const rel = normalizeRel(filePath);
-		const keyTurn = this.turn;
-		if (this.entries.some(e => e.sessionId === this.sessionId && e.turn === keyTurn && e.path === rel)) {
+		if (this.entries.some(e => e.sessionId === sid && e.turn === turn && e.path === rel)) {
 			return;
 		}
 		const existing = await readRaw(filePath);
@@ -113,8 +159,8 @@ export class EditJournal {
 			path: rel,
 			seq: ++entrySeq,
 			originalContent: existing === undefined ? null : existing,
-			turn: keyTurn,
-			sessionId: this.sessionId,
+			turn,
+			sessionId: sid,
 			kind,
 		});
 		this.persistEntry(this.entries[this.entries.length - 1]);
@@ -124,17 +170,47 @@ export class EditJournal {
 	/** Hash of the bytes the agent wrote, so a later restore can see user edits. */
 	rememberWritten(filePath: string, content: string): void {
 		if (!this.sessionId) return;
+		this.rememberFor(this.sessionId, this.turn, filePath, content);
+	}
+
+	private rememberFor(sid: string, turn: number, filePath: string, content: string): void {
 		const rel = normalizeRel(filePath);
-		const entry = [...this.entries].reverse().find(e => e.sessionId === this.sessionId && e.path === rel && e.turn === this.turn);
+		const entry = [...this.entries].reverse().find(e => e.sessionId === sid && e.path === rel && e.turn === turn);
 		if (!entry) return;
 		const afterHash = createHash('sha256').update(content).digest('hex');
 		this.persistEntry(entry, afterHash);
 		if (!diskCheckpointsEnabled()) return;
 		try {
-			recordAddedLines(entry.originalContent ?? '', content, rel, this.sessionId ?? undefined, this.model);
+			recordAddedLines(entry.originalContent ?? '', content, rel, sid, this.model);
 		} catch {
 			/* attribution is a metric; the write already landed */
 		}
+	}
+
+	private turnAccepted(sid: string, turn: number): boolean {
+		return this.acceptedTurns.get(sid)?.has(turn) === true;
+	}
+
+	private pathAccepted(sid: string, rel: string): boolean {
+		return this.acceptedPaths.get(sid)?.has(rel) === true;
+	}
+
+	private markTurnAccepted(sid: string, turn: number): void {
+		let set = this.acceptedTurns.get(sid);
+		if (!set) {
+			set = new Set<number>();
+			this.acceptedTurns.set(sid, set);
+		}
+		set.add(turn);
+	}
+
+	private markPathAccepted(sid: string, rel: string): void {
+		let set = this.acceptedPaths.get(sid);
+		if (!set) {
+			set = new Set<string>();
+			this.acceptedPaths.set(sid, set);
+		}
+		set.add(rel);
 	}
 
 	/**
@@ -164,7 +240,7 @@ export class EditJournal {
 			if (row.accepted) acceptedTurns.add(row.turn);
 			if (row.seq > entrySeq) entrySeq = row.seq;
 		}
-		for (const turn of acceptedTurns) this.acceptedTurns.add(turn);
+		this.acceptedTurns.set(sessionId, acceptedTurns);
 		this.fireChange();
 	}
 
@@ -193,7 +269,7 @@ export class EditJournal {
 				kind: entry.kind,
 				blobHash,
 				afterHash,
-				accepted: this.acceptedTurns.has(entry.turn) || this.acceptedPaths.has(entry.path),
+				accepted: this.turnAccepted(entry.sessionId, entry.turn) || this.pathAccepted(entry.sessionId, entry.path),
 			});
 		} catch {
 			/* the in-memory journal still reverts this process */
@@ -206,17 +282,19 @@ export class EditJournal {
 	}
 
 	/**
-	 * Take the entries of a finished sub-run into this journal. A path this journal already holds
-	 * for the same turn keeps its earlier original: that capture is older than the sub-run's.
+	 * Take the entries of a finished sub-run into the journal of `sessionId`, the parent run's
+	 * session. It is passed explicitly: the panel may be showing another session by now. A path
+	 * this journal already holds for the same turn keeps its earlier original: that capture is
+	 * older than the sub-run's.
 	 */
-	absorb(child: EditJournal): void {
-		if (!this.sessionId || child === this) return;
+	absorb(child: EditJournal, sessionId: string | null | undefined): void {
+		if (!sessionId || child === this) return;
 		for (const e of child.entries) {
 			const known = this.entries.some(
-				x => x.sessionId === this.sessionId && x.turn === e.turn && x.path === e.path
+				x => x.sessionId === sessionId && x.turn === e.turn && x.path === e.path
 			);
 			if (known) continue;
-			this.entries.push({ ...e, sessionId: this.sessionId });
+			this.entries.push({ ...e, sessionId });
 		}
 		child.entries = [];
 		this.fireChange();
@@ -258,12 +336,10 @@ export class EditJournal {
 
 	/** Pending = turns not yet accepted, for the current session. */
 	listPending(): JournalFileEntry[] {
-		if (!this.sessionId) return [];
+		const sid = this.sessionId;
+		if (!sid) return [];
 		return this.entries.filter(
-			e =>
-				e.sessionId === this.sessionId &&
-				!this.acceptedTurns.has(e.turn) &&
-				!this.acceptedPaths.has(e.path)
+			e => e.sessionId === sid && !this.turnAccepted(sid, e.turn) && !this.pathAccepted(sid, e.path)
 		);
 	}
 
@@ -275,7 +351,12 @@ export class EditJournal {
 	getOriginal(relPath: string, turn?: number): string | null | undefined {
 		const rel = normalizeRel(relPath);
 		const candidates = this.entries
-			.filter(e => e.path === rel && (turn === undefined || e.turn === turn))
+			.filter(
+				e =>
+					e.path === rel &&
+					(turn === undefined || e.turn === turn) &&
+					(!this.sessionId || e.sessionId === this.sessionId)
+			)
 			.sort((a, b) => a.turn - b.turn);
 		return candidates[0]?.originalContent;
 	}
@@ -306,11 +387,13 @@ export class EditJournal {
 
 	/** Mark all current pending turns as accepted (hides the bar). */
 	accept(): void {
+		const sid = this.sessionId;
+		if (!sid) return;
 		const turns = new Set(this.listPending().map(e => e.turn));
-		for (const turn of turns) this.acceptedTurns.add(turn);
-		if (this.sessionId && diskCheckpointsEnabled()) {
+		for (const turn of turns) this.markTurnAccepted(sid, turn);
+		if (diskCheckpointsEnabled()) {
 			try {
-				for (const turn of turns) markFileCheckpointsAccepted(this.sessionId, turn);
+				for (const turn of turns) markFileCheckpointsAccepted(sid, turn);
 			} catch {
 				/* in-memory accept still hides the bar */
 			}
@@ -322,7 +405,7 @@ export class EditJournal {
 	acceptPath(relPath: string): void {
 		const rel = normalizeRel(relPath);
 		if (!this.sessionId) return;
-		this.acceptedPaths.add(rel);
+		this.markPathAccepted(this.sessionId, rel);
 		this.fireChange();
 	}
 
@@ -335,7 +418,7 @@ export class EditJournal {
 		if (!this.sessionId) return false;
 		const sid = this.sessionId;
 		const forPath = this.entries
-			.filter(e => e.sessionId === sid && e.path === rel && !this.acceptedTurns.has(e.turn))
+			.filter(e => e.sessionId === sid && e.path === rel && !this.turnAccepted(sid, e.turn))
 			.sort((a, b) => a.turn - b.turn);
 		const first = forPath[0];
 		if (!first) return false;
@@ -389,8 +472,11 @@ export class EditJournal {
 		if (diskCheckpointsEnabled()) {
 			try { deleteFileCheckpointsFromTurn(sid, fromTurn); } catch { /* in-memory revert already happened */ }
 		}
-		for (const t of [...this.acceptedTurns]) {
-			if (t >= fromTurn) this.acceptedTurns.delete(t);
+		const accepted = this.acceptedTurns.get(sid);
+		if (accepted) {
+			for (const t of [...accepted]) {
+				if (t >= fromTurn) accepted.delete(t);
+			}
 		}
 		this.fireChange();
 		return firstByPath.size;
