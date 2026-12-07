@@ -17,17 +17,19 @@ import {
 } from './types';
 
 const STATE_KEY = 'codeforge.ai.governance.v1';
-const BUILTIN_GOVERNANCE_VERSION = 6;
+const BUILTIN_GOVERNANCE_VERSION = 7;
 
-/** v5: replaced by resources/skills/dotnet-error-cookbook.md (hints attached per error code). */
-const REMOVED_SKILL_IDS = new Set(['skill.dotnet-build-fix']);
+/** Stack-specific skills removed from the builtins: the harness ships no language playbooks. */
+const REMOVED_SKILL_IDS = new Set(['skill.dotnet-build-fix', 'skill.dotnet-razor']);
+
+/** Stack-specific guardrails removed from the builtins. */
+const REMOVED_GUARDRAIL_IDS = new Set(['guard.one-stack-dotnet']);
 
 /** Rules removed from the builtins — drop from saved state so they stop polluting prompts. */
 const REMOVED_RULE_IDS = new Set([
 	'rule.plan-before-code',
 	'rule.one-file-turn',
 	'rule.verify-apis',
-	// v4: moved to resources/rules/one-stack.mdc (path-activated on Razor/MVC files only).
 	'rule.one-stack',
 ]);
 
@@ -174,7 +176,9 @@ export class GovernanceStore {
 			skills: mergeById(builtins.skills, raw?.skills).filter(s => !REMOVED_SKILL_IDS.has(s.id)),
 			rules: mergeById(builtins.rules, raw?.rules).filter(r => !REMOVED_RULE_IDS.has(r.id)),
 			policies: mergeById(builtins.policies, raw?.policies),
-			guardrails: mergeById(builtins.guardrails, raw?.guardrails),
+			guardrails: mergeById(builtins.guardrails, raw?.guardrails).filter(
+				g => !REMOVED_GUARDRAIL_IDS.has(g.id)
+			),
 		};
 
 		if ((state.version ?? 1) < BUILTIN_GOVERNANCE_VERSION) {
@@ -316,7 +320,6 @@ export class GovernanceStore {
 			preserveBuildErrorsOnCompact: on('preserve_build_errors_on_compact'),
 			blockMassRewrite: on('block_mass_rewrite'),
 			maxConsecutiveFileWrites: maxConsecutive,
-			oneStackDotnet: on('one_stack_dotnet'),
 			antiExploreLoop: on('anti_explore_loop'),
 			blockExploreWhileBuildRed: blockExplore,
 			requirePlanBeforeWrites: on('require_plan_before_writes') && weak,

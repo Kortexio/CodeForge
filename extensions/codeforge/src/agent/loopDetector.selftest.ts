@@ -65,4 +65,50 @@ function repeatStep(det: ReturnType<typeof createLoopDetector>, fp: string, resu
 	assert(det.stallKind() === null, 'no stall kind after reset');
 }
 
+// Six different commands failing with the same error line (paths and numbers differ) stop the loop.
+{
+	const det = createLoopDetector();
+	for (let i = 0; i < 6; i++) {
+		det.recordCall(`shell:cmd${i}`, hashResult(`out${i}`));
+		det.recordFailure(`$ run ${i}\nC:\\w\\src\\f${i}.ts(${i + 3},5): error TS2304: Cannot find name 'x'.\nexit 2`);
+		det.endStep();
+	}
+	assert(det.shouldStop() && det.stallKind() === 'failure', 'same failure line stops the loop');
+	assert(/TS2304/.test(det.cause()), 'cause names the error');
+}
+
+// Different errors in a row do not stop.
+{
+	const det = createLoopDetector();
+	const codes = ['TS2304', 'TS2322', 'TS2345', 'TS7006', 'TS2339', 'TS1005'];
+	for (const code of codes) {
+		det.recordFailure(`src/a.ts(1,1): error ${code}: something`);
+		det.endStep();
+	}
+	assert(!det.shouldStop(), 'different errors keep going');
+}
+
+// A successful write between failures resets the streak.
+{
+	const det = createLoopDetector();
+	for (let i = 0; i < 6; i++) {
+		det.recordFailure('npm ERR! missing script: test');
+		if (i % 2 === 1) det.recordSuccessfulWrite();
+		det.endStep();
+	}
+	assert(!det.shouldStop(), 'edits between failures reset the streak');
+}
+
+// The threshold follows the profile stall threshold, with a floor of 4.
+{
+	const det = createLoopDetector({ stallThreshold: 6 });
+	for (let i = 0; i < 5; i++) det.recordFailure('npm ERR! missing script: test');
+	assert(!det.shouldStop(), 'threshold 6 is not reached after 5');
+	det.recordFailure('npm ERR! missing script: test');
+	assert(det.shouldStop(), 'threshold 6 reached');
+	const low = createLoopDetector({ stallThreshold: 2 });
+	for (let i = 0; i < 3; i++) low.recordFailure('npm ERR! missing script: test');
+	assert(!low.shouldStop(), 'floor of 4 failures');
+}
+
 console.log('loopDetector.selftest: ok');

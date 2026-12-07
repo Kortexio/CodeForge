@@ -34,7 +34,7 @@ import {
 	resolveReachableVisionRoute,
 	visionModelsForServer,
 } from '../agent/visionRouting';
-import { SessionStore, type MessageTimings } from '../sessions/sessionStore';
+import { SessionStore, type MessageTimings, type SessionMessage } from '../sessions/sessionStore';
 import { searchSessions, stateDbEnabled } from '../storage/stateDb';
 import { splitStructuredSummary } from '../agent/structuredCompaction';
 import { getApprovalPolicy, PermissionLevel } from '../policy/approvalPolicy';
@@ -45,7 +45,7 @@ import {
 	attachmentFromBlob,
 	attachmentFromHttpUrl,
 	attachmentsFromUris,
-	buildAttachmentPayload,
+	composeUserTurn,
 	isHttpUrl,
 	mergeAttachments,
 	parseDroppedUriList,
@@ -142,6 +142,10 @@ interface ChatMessage {
 	continueAvailable?: boolean;
 	/** Structured summary, rendered collapsed. The full text stays in content. */
 	checkpoint?: string;
+	/** Attachment chips under the user bubble. */
+	attachments?: SessionMessage['attachments'];
+	/** What the model saw for this user turn; the bubble shows content. */
+	llmContent?: string;
 }
 
 interface WebviewMessage {
@@ -677,6 +681,8 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
 			timings: m.timings,
 			model: session.model,
 			checkpoint: m.checkpoint,
+			attachments: m.attachments,
+			llmContent: m.llmContent,
 		}));
 		this._currentTurn = lastTurn;
 		this._queue.clear();
@@ -1145,16 +1151,9 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
 		const attached = this._pendingAttachments;
 		const mentionInstructions = [...this._mentionInstructions];
 		this._mentionInstructions = [];
-		let displayTask = task;
-		let agentTask = task;
-		let images: Array<{ mime: string; dataUrl: string; label?: string }> = [];
+		const turn = composeUserTurn(task, attached);
+		let agentTask = turn.agentTask;
 		if (attached.length) {
-			const payload = buildAttachmentPayload(attached);
-			if (payload.textBlock) {
-				displayTask = `${task}\n\n${payload.textBlock}`;
-				agentTask = `${agentTask}\n\n${payload.textBlock}`;
-			}
-			images = payload.images;
 			this._pendingAttachments = [];
 			this.pushConfig();
 		}
@@ -1162,17 +1161,13 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
 			const block = mentionInstructions.map(s => `- ${s}`).join('\n');
 			agentTask = `${agentTask}\n\n[Mention instructions]\n${block}`;
 		}
-		this._pendingImages = images;
+		this._pendingImages = turn.images;
 
-		// Keep full content (incl. attachments) in in-memory history for follow-up turns.
-		// Images are referenced by label in stored text (base64 kept only for this turn).
-		// Bare "continue" stays short in the chat; agentTask may include a harness stall note.
-		const historyText =
-			images.length > 0
-				? `${displayTask}\n\n(Attached images: ${images.map(i => i.label || 'image').join(', ')})`
-				: displayTask;
-		this.addMessage('user', historyText);
-		await this._sessions.appendMessage(this._currentSessionId, 'user', historyText);
+		// The bubble shows the typed text and chips; later turns replay llmContent (paths, pasted
+		// text, image labels — base64 is kept only for this turn).
+		const userExtra = { attachments: turn.chips, llmContent: turn.llmContent };
+		this.addMessage('user', turn.bubble, undefined, userExtra);
+		await this._sessions.appendMessage(this._currentSessionId, 'user', turn.bubble, userExtra);
 		await this._sessions.updateState(this._currentSessionId, 'running');
 
 		this._currentTurn = this._messages.filter(m => m.role === 'user').length - 1;
@@ -1211,7 +1206,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
 		let loopExit = 'done' as LoopExit;
 		let finalReply = '';
 		try {
-			const reply = await this.executeLocalAgent(agentTask, images);
+			const reply = await this.executeLocalAgent(agentTask, turn.images);
 			if (!this._cancelled) {
 				loopExit = (this._lastLoopExit as LoopExit | undefined) ?? 'done';
 				finalReply = reply;
@@ -2477,7 +2472,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
 		const prior = completed.slice(0, -1);
 		return prior.slice(-16).map(m => ({
 			role: m.role,
-			content: truncateForLlmHistory(m.content),
+			content: truncateForLlmHistory(m.llmContent ?? m.content),
 		}));
 	}
 
@@ -2790,7 +2785,12 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
 		}
 	}
 
-	private addMessage(role: 'user' | 'assistant', content: string, status?: string) {
+	private addMessage(
+		role: 'user' | 'assistant',
+		content: string,
+		status?: string,
+		extra?: { attachments?: ChatMessage['attachments']; llmContent?: string }
+	) {
 		const { model } = this._store.getActiveSelection();
 		this._messages.push({
 			role,
@@ -2798,6 +2798,8 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
 			status,
 			timestamp: new Date(),
 			model: role === 'assistant' ? model : undefined,
+			...(extra?.attachments?.length ? { attachments: extra.attachments } : {}),
+			...(extra?.llmContent && extra.llmContent !== content ? { llmContent: extra.llmContent } : {}),
 		});
 		this.updateView();
 	}

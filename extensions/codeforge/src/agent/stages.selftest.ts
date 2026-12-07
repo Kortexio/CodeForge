@@ -3,7 +3,7 @@
  * coding/apply_patch/plan helpers remain covered here.
  */
 import { modelUsesApplyPatch } from './applyPatch';
-import { hashTask, looksLikeBareContinue, pathAllowedByPlan, type InternalPlan } from './internalPlans';
+import { hashTask, pathAllowedByPlan, type InternalPlan } from './internalPlans';
 import { isCodingTask } from './toolsets';
 
 function assert(cond: boolean, msg: string): void {
@@ -27,7 +27,6 @@ const plan: InternalPlan = {
 };
 assert(pathAllowedByPlan(plan, 'a.ts'), 'allow');
 assert(!pathAllowedByPlan(plan, 'b.ts'), 'deny');
-assert(looksLikeBareContinue('continue'), 'continue');
 
 // Stages are gone: no explore/act/verify execution gate remains in the agent loop.
 assert(true, 'stages removed');

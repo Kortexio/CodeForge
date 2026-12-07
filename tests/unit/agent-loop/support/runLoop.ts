@@ -18,6 +18,8 @@ export type RunLoopFiles = Record<string, string>;
 
 export type RunLoopOptions = {
 	files?: RunLoopFiles;
+	/** Reuse the workspace of an earlier run (a second turn on the same project). */
+	workspaceRoot?: string;
 	task: string;
 	/** Image attachments for the current turn (data URLs), as the composer produces them. */
 	images?: Array<{ mime: string; dataUrl: string; label?: string }>;
@@ -143,7 +145,7 @@ async function readTree(root: string): Promise<Map<string, string>> {
 }
 
 export async function runLoop(opts: RunLoopOptions): Promise<RunLoopResult> {
-	const workspaceRoot = await fsp.mkdtemp(path.join(os.tmpdir(), 'cf-loop-ws-'));
+	const workspaceRoot = opts.workspaceRoot ?? (await fsp.mkdtemp(path.join(os.tmpdir(), 'cf-loop-ws-')));
 	const codeforgeHome = await fsp.mkdtemp(path.join(os.tmpdir(), 'cf-loop-home-'));
 	const prevHome = process.env.CODEFORGE_HOME;
 	process.env.CODEFORGE_HOME = codeforgeHome;
@@ -175,7 +177,7 @@ export async function runLoop(opts: RunLoopOptions): Promise<RunLoopResult> {
 		vscodeMock.__setDiagnostics(new Map());
 	}
 
-	await writeTree(workspaceRoot, opts.files ?? { 'README.md': '# fixture\n' });
+	await writeTree(workspaceRoot, opts.files ?? (opts.workspaceRoot ? {} : { 'README.md': '# fixture\n' }));
 
 	if (opts.live) {
 		uninstallScriptedModel();

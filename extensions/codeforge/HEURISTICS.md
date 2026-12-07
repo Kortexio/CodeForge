@@ -18,14 +18,15 @@ Classes:
 | "Hard guardrails" section in the prompt | remove | done — guardrails are mechanism, not text |
 | Hardcoded `system-default` rule | remove | done |
 | Duplicates on disk (`safety.mdc`, `build-loop.mdc`, `dotnet.md`) | remove | done — builtins are the single source |
-| Global `rule.one-stack` | replace | done — `resources/rules/one-stack.mdc` with Razor/MVC globs only |
+| Global `rule.one-stack` | remove | done — no stack rule ships with the extension (the path-activated `one-stack.mdc` also matched Next.js `pages/` and Vue `views/`) |
 | "write = stub then patch" | remove | done — `edit` tool |
 | Contradictory dotnet cwd | remove | done — "from the root with an explicit path" everywhere |
 | Plan-first in the weak skill / `require-plan-before-writes` | remove | done — the card criteria are the plan |
 | "Do NOT / REQUIRED / NEVER / STOP" tone | remove | done — a unit test keeps builtins neutral |
 | Skill matching on any word of the description | remove | done — `matchSkills`: explicit title/triggers only, whole word/phrase |
-| Generic `.NET build-fix` skill (builtin) | replace | done — `resources/skills/dotnet-error-cookbook.md`; the oracle attaches only the line for each error code present |
-| Generic .NET skills | replace | done — concrete examples in `resources/skills/` (setup, value object, xUnit/architecture) |
+| .NET skills (`dotnet-razor` builtin, cookbook, setup, value object, xUnit) and the one-stack guardrail | remove | done — generic triggers ("unit test", "entity", "solution") injected C# into any project; the harness ships no language playbooks (users add their own under `~/.CodeForge/skills`) |
+| Stack hints inferred from commands the model ran | remove | done — `stackMarkers.ts`: hints and stack-specific tools come only from marker files on disk |
+| Build/test output recognized only in the .NET format | replace | done — `buildSignals.ts`: one table of compiler, test-runner and summary lines across toolchains |
 | Weak skill tells the model to use `wiki_fact` (tool outside the toolset) | remove | done |
 | System prompt "dotnet via shell with path" vs the `dotnet` tool | replace | done — prompt points to the `dotnet` tool |
 | Portuguese text in prompts, markers and fixtures | remove | done — everything the model reads is English; Portuguese only remains in matchers for user input |
@@ -92,12 +93,14 @@ Classes:
 | Intent/continue enrich, thin-final/stuck soft nudges, write-count continue | remove | done — model works from system+tool contract; harness keeps protocol (length/JSON/budget) + tool gates only |
 | Stuck wrap used MAX_STEPS_PROMPT (wrong situation) / PT status labels | replace | done — `stuckWrapPrompt(cause)` vs `MAX_STEPS_PROMPT` vs `LENGTH_EXHAUSTED_PROMPT`; `loopExit` is `budget`/`stuck`/`length`; status/activity strings English |
 | Soft cache / noop-step stuck heuristics | replace | done — `loopDetector.ts` (identical call+result for 3 steps, UI unchanged ≥3); strong models keep unlimited reads within the turn step budget |
+| Different commands failing with the same error never stop (60 vitest variants, `No test suite found`) | replace | done — `loopDetector.recordFailure`: same masked error line (paths, times, numbers) in a row for `max(4, loop.stallThreshold)` failed tools → stuck wrap naming the error; a successful edit/write/apply_patch resets it. Signal is the tool result only |
 | Soft explore-cap refused new reads and stalled T2 | remove | done — removed global `EXPLORE_SOFT_CAP` / `EXPLORE_HARD_CAP`; budget exhaustion shows Continue button (`continueTurn`) instead of refusing reads |
 | Weak models thrash with serial retrieve/search/grep before mutating | replace | done — `exploreCap.ts` (weak profile only: escalate then refuse after consecutive explore-only tools); identical retrieve/search query reuses `repeatedExploreRefusal` via `retrieveQueriesSeen`; thrash counters in `protocolTelemetry` + hysteresis `exploreThrash.*` |
 | Localized Windows cmd “command not found” (exit 1, pt-BR / U+FFFD) recorded as a verify command | replace | done — `commandNotFound` matches EN + accent-free `reconhecido como um comando`; structured `kind:` lines (`toolFailureKind.ts`) on shell/edit/timeout/MCP failures |
 | Lean-only turn-1 context forces the model to rediscover the repo | replace | done — slim `buildContextPacket` (retrieve) on step 1 with a weak char cap; prefetch/retrieve query prefers the last tool-error symptom |
 | Concrete tip after stuck still only re-reads | replace | done — stuck wrap says next turn must use edit/write/shell/browser; identical-repeat detector still stops loops |
-| Stale internal plan injection | replace | done — `internalPlans.ts` scoped to session/taskHash; archive on done/unrelated task |
+| Stale internal plan injection | replace | done — `internalPlans.ts` scoped to the session: a pending plan of the same session stays active whatever the message says (no "continue" matcher); archived when all items close or the session changes |
+| New plan file per `wiki_write task-plan`; agent asks for confirmation between plan steps | replace | done — `upsertTaskPlan` updates the session's plan in place (same id, full text, `[x]`/`[-]` → status); agent mode ticks items with `wiki_write task-plan` (tool comes with the plan); only items with `paths` auto-advance on writes; isolated sub-runs never touch it. `shouldRefusePlanFinish`: one refusal per turn when the turn changed an item or wrote a plan path and items remain (not after `blocked:` or an answered `ask_user`) |
 | Mechanical mid-compact digest | replace | done — structured LLM checkpoint (Objective / Work State / Next Move) with mechanical fallback |
 | Final round sends `tools: []` (breaks prefix cache) | replace | done — budget/stuck/length wraps use `postAgentRound` with tools + `tool_choice: none` |
 | Clipped tool output with no path to full body | replace | done — spill to `.CodeForge/tool-output/` with marker |
@@ -150,7 +153,7 @@ Classes:
 | `internalPlans.ts` | model-only scaffold slices under `.CodeForge/plans/` |
 | `structuredCompaction.ts` | Objective / Work State / Next Move checkpoint template |
 | `oracle.ts` | build/test detection and parsing |
-| `toolsets.ts` | phase labels (telemetry), `dotnet` tool, status-question tool filter |
+| `toolsets.ts` | phase labels (telemetry), `dotnet` tool (offered only when `stackMarkers` finds a .csproj/.sln/.slnx), status-question tool filter |
 | `orchestrator.ts` / `orchestratorRun.ts` | card plan and per-item execution |
 | `reviewCore.ts` / `reviewPipeline.ts` | bug-hunting pipeline |
 | `chunker.ts` / `workspaceIndex.ts` / `rerank.ts` / `indexWatcher.ts` | hybrid retrieve index |

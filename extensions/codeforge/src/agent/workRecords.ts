@@ -119,6 +119,7 @@ export function renderPlanMarkdown(plan: {
 	task: string;
 	updatedAt: string;
 	items: Array<{ id: string; title: string; status: string; paths?: string[] }>;
+	body?: string;
 }): string {
 	const items = plan.items.map(item => {
 		const box = item.status === 'done' ? 'x' : item.status === 'skipped' ? '-' : ' ';
@@ -137,6 +138,7 @@ export function renderPlanMarkdown(plan: {
 		'## Items',
 		...items,
 		'',
+		...(plan.body?.trim() ? ['## Plan text', plan.body.trim(), ''] : []),
 	].join('\n');
 }
 
@@ -146,6 +148,7 @@ export function renderPlanFile(plan: {
 	task: string;
 	updatedAt: string;
 	items: Array<{ id: string; title: string; status: string; paths?: string[] }>;
+	body?: string;
 }): string {
 	const name = JSON.stringify(plan.task.trim().slice(0, 80) || plan.id);
 	const overview = JSON.stringify(plan.task.trim() || plan.id);
@@ -170,6 +173,7 @@ export async function savePlanRecord(
 		task: string;
 		updatedAt: string;
 		items: Array<{ id: string; title: string; status: string; paths?: string[] }>;
+		body?: string;
 	}
 ): Promise<void> {
 	if (!workspaceRoot || !plan.items.length) return;

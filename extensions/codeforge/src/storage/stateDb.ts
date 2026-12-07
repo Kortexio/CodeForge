@@ -210,6 +210,13 @@ function migrate(database: SqlDatabase): void {
 		`);
 		version = 5;
 	}
+	if (version < 6) {
+		database.exec(`
+			ALTER TABLE messages ADD COLUMN attachments_json TEXT;
+			ALTER TABLE messages ADD COLUMN llm_content TEXT;
+		`);
+		version = 6;
+	}
 	database.exec(`PRAGMA user_version = ${version}`);
 }
 
@@ -269,8 +276,8 @@ function upsertHeader(database: SqlDatabase, session: ChatSession): void {
 
 function insertMessageRow(database: SqlDatabase, sessionId: string, idx: number, message: SessionMessage): void {
 	database.prepare(
-		`INSERT INTO messages (session_id, idx, role, content, reasoning, checkpoint, timings_json, ts)
-		 VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+		`INSERT INTO messages (session_id, idx, role, content, reasoning, checkpoint, timings_json, ts, attachments_json, llm_content)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
 	).run(
 		sessionId,
 		idx,
@@ -279,7 +286,9 @@ function insertMessageRow(database: SqlDatabase, sessionId: string, idx: number,
 		message.reasoning ?? null,
 		message.checkpoint ?? null,
 		message.timings ? JSON.stringify(message.timings) : null,
-		message.timestamp
+		message.timestamp,
+		message.attachments?.length ? JSON.stringify(message.attachments) : null,
+		message.llmContent ?? null
 	);
 }
 
@@ -416,6 +425,12 @@ function rowToMessage(row: Record<string, unknown>): SessionMessage {
 	if (timings) {
 		try { message.timings = JSON.parse(timings) as SessionMessage['timings']; } catch { /* drop bad timings */ }
 	}
+	const attachments = opt(row, 'attachments_json');
+	if (attachments) {
+		try { message.attachments = JSON.parse(attachments) as SessionMessage['attachments']; } catch { /* drop bad chips */ }
+	}
+	const llmContent = opt(row, 'llm_content');
+	if (llmContent) message.llmContent = llmContent;
 	return message;
 }
 

@@ -99,21 +99,39 @@ describe('disk skills', () => {
 		}
 	});
 
-	it('matches on whole trigger phrases only', () => {
+	it('ships no stack playbook: generic coding requests match no skill', () => {
 		const names = (q: string) => matchSkills(skills, q).map(s => s.title).sort();
-		expect(names('cria um value object Sku com guard clause')).toEqual(['.NET value object']);
-		expect(names('adiciona testes de arquitetura com xunit')).toEqual(['xUnit tests']);
-		expect(names('cria a solution e o classlib Domain')).toEqual(['.NET project setup']);
+		expect(skills.map(s => s.title).join(' ')).not.toMatch(/\.NET|xUnit|dotnet/i);
+		expect(names('cria um value object Sku com guard clause')).toEqual([]);
+		expect(names('adiciona testes unitários para a entity')).toEqual([]);
+		expect(names('cria a solution e o scaffold do projeto')).toEqual([]);
 		expect(names('muda a cor do botão na página')).toEqual([]);
+	});
+
+	it('matches on whole trigger phrases only', () => {
+		const synthetic = [
+			{ id: 's1', scope: 'global' as const, title: 'Solution setup', content: '', triggers: ['Solution setup', 'solution'] },
+		];
+		const names = (q: string) => matchSkills(synthetic, q).map(s => s.title);
+		expect(names('create the solution')).toEqual(['Solution setup']);
 		// "solution" must not match "solutions" / "resolution"
 		expect(names('the resolution of the image')).toEqual([]);
 	});
 
 	it('cookbook returns one fix line per error code present', () => {
-		const lines = cookbookLines(skills, ['CS0246', 'NU1101', 'CS0246', 'CS9999']);
+		const synthetic = [
+			{
+				id: 'c1',
+				scope: 'global' as const,
+				title: 'Cookbook',
+				triggers: ['Cookbook'],
+				content: '- E0425 unresolved name → import it.\n- TS2304 cannot find name → add the import.',
+			},
+		];
+		const lines = cookbookLines(synthetic, ['TS2304', 'E0425', 'TS2304', 'TS9999']);
 		expect(lines).toHaveLength(2);
-		expect(lines[0]).toMatch(/^CS0246 /);
-		expect(lines[1]).toMatch(/^NU1101 /);
+		expect(lines[0]).toMatch(/^TS2304 /);
+		expect(lines[1]).toMatch(/^E0425 /);
 	});
 });
 

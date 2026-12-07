@@ -2,6 +2,9 @@
  * Canonical session facts that survive LLM compaction.
  */
 
+import { extractBuildErrorLines, isBuildOrTestCommand } from './buildSignals';
+import { markerForFile } from './stackMarkers';
+
 export interface StableFacts {
 	projectRoots: string[];
 	keyPaths: string[];
@@ -105,19 +108,15 @@ export function extractFactsFromTool(
 		});
 		facts = mergeStableFacts(facts, { keyPaths: childPaths });
 		for (const c of children) {
-			if (/\.csproj$/i.test(c) || /Program\.cs$/i.test(c) || /package\.json$/i.test(c)) {
+			const name = c.replace(/^[[\]\w\s]+\s+/, '').trim() || c;
+			const marker = markerForFile(name);
+			if (marker) {
+				const rel = base === '.' ? name : `${base}/${name}`;
 				facts = mergeStableFacts(facts, {
-					stackHints: [stackHintFromName(c)],
-					keyPaths: [base === '.' ? c : `${base}/${c}`],
+					stackHints: [`${marker.hint}: ${rel}`],
+					keyPaths: [rel],
 				});
 			}
-		}
-	}
-
-	if (tool === 'read' && success && pathArg) {
-		const hint = stackHintFromContent(output);
-		if (hint) {
-			facts = mergeStableFacts(facts, { stackHints: [hint] });
 		}
 	}
 
@@ -131,25 +130,12 @@ export function extractFactsFromTool(
 
 	if (tool === 'shell' || tool === 'dotnet') {
 		const cmd = tool === 'dotnet' ? `dotnet ${String(args.action ?? '').replace('_', ' ')}` : String(args.command ?? '');
-		if (/dotnet/i.test(cmd)) {
-			facts = mergeStableFacts(facts, { stackHints: ['.NET / dotnet CLI'] });
-		}
-		if (/npm|node/i.test(cmd)) {
-			facts = mergeStableFacts(facts, { stackHints: ['Node / npm'] });
-		}
-		if (!success || /error CS|error RZ|Build FAILED|FAIL:/i.test(output)) {
-			const errs = output
-				.split(/\r?\n/)
-				.filter(l => /error |FAIL|Exception|ENOENT|FILE_NOT_FOUND/i.test(l))
-				.slice(0, 8)
-				.map(l => l.trim().slice(0, 200));
+		if (!success) {
+			const errs = extractBuildErrorLines(output, 8).map(l => l.slice(0, 200));
 			if (errs.length) {
 				facts = mergeStableFacts(facts, { openErrors: errs });
 			}
-		} else if (
-			/\b(dotnet\s+(build|test)|npm\s+(test|run\s+build)|pytest|cargo\s+(build|test)|go\s+test)\b/i.test(cmd) &&
-			/Build succeeded|exit\s*[:=]?\s*0/i.test(output)
-		) {
+		} else if (isBuildOrTestCommand(cmd)) {
 			facts = mergeStableFacts(facts, { openErrors: [], decisions: [`shell ok: ${cmd.slice(0, 80)}`] });
 		}
 	}
@@ -233,25 +219,10 @@ function detectProjectRoot(filePath: string, workspaceRoot?: string): string | u
 			return `${workspaceRoot.replace(/\\/g, '/')}/${top}`.replace(/\//g, '\\');
 		}
 	}
-	const idx = parts.findIndex(p => /\.(csproj|sln)$/i.test(p) || p === 'Program.cs');
+	const idx = parts.findIndex(p => markerForFile(p) !== undefined);
 	if (idx > 0) {
 		return parts.slice(0, idx).join('\\');
 	}
-	return undefined;
-}
-
-function stackHintFromName(name: string): string {
-	if (/\.csproj$/i.test(name)) return '.NET project (' + name + ')';
-	if (/package\.json$/i.test(name)) return 'Node package.json';
-	if (/Program\.cs$/i.test(name)) return '.NET entry Program.cs';
-	return name;
-}
-
-function stackHintFromContent(content: string): string | undefined {
-	if (/Microsoft\.AspNetCore\.Components/i.test(content)) return 'Blazor / ASP.NET Core Components';
-	if (/Microsoft\.EntityFrameworkCore/i.test(content)) return 'EF Core';
-	if (/<Project\s+Sdk=/i.test(content)) return '.NET SDK-style project';
-	if (/"react"|from ['"]react['"]/i.test(content)) return 'React';
 	return undefined;
 }
 

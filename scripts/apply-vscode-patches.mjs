@@ -10,6 +10,7 @@ import { createHash } from 'crypto';
 import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
+import { patchChatActionsSource, patchChatParticipantSource } from './chat-view-patch.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const root = path.resolve(__dirname, '..');
@@ -331,153 +332,21 @@ if (fs.existsSync(gulpVscodePath)) {
 	}
 }
 
-// Hide built-in Chat (Auxiliary Bar) — CodeForge ships codeforge ("AI") instead.
-const chatParticipantPath = path.join(
-	root,
-	'vscode',
-	'src',
-	'vs',
-	'workbench',
-	'contrib',
-	'chat',
-	'browser',
-	'chatParticipant.contribution.ts'
-);
-if (fs.existsSync(chatParticipantPath)) {
-	let chatSrc = fs.readFileSync(chatParticipantPath, 'utf8');
-	const containerMarker = 'CodeForge: do not register Chat view container';
-	const strongMarker = 'CodeForge: do not register the built-in Chat view';
-	const marker = 'CodeForge: hide built-in Chat';
-
-	if (!chatSrc.includes(containerMarker)) {
-		const containerOld = `const chatViewContainer: ViewContainer = Registry.as<IViewContainersRegistry>(ViewExtensions.ViewContainersRegistry).registerViewContainer({
-	id: ChatViewContainerId,
-	title: localize2('chat.viewContainer.label', "Chat"),
-	icon: chatViewIcon,
-	ctorDescriptor: new SyncDescriptor(ViewPaneContainer, [ChatViewContainerId, { mergeViewWithContainerWhenSingleView: true }]),
-	storageId: ChatViewContainerId,
-	hideIfEmpty: true,
-	order: 1,
-}, ViewContainerLocation.AuxiliaryBar, { isDefault: false, doNotRegisterOpenCommand: true });`;
-		const containerOldDefault = containerOld.replace(
-			'{ isDefault: false, doNotRegisterOpenCommand: true }',
-			'{ isDefault: true, doNotRegisterOpenCommand: true }'
-		);
-		const containerNew = `// CodeForge: do not register Chat view container in Auxiliary Bar (codeforge ships "AI").
-const chatViewContainer = {
-	id: ChatViewContainerId,
-	title: localize2('chat.viewContainer.label', "Chat"),
-	icon: chatViewIcon,
-} as ViewContainer;
-// Registry.as<IViewContainersRegistry>(ViewExtensions.ViewContainersRegistry).registerViewContainer({
-// 	id: ChatViewContainerId,
-// 	title: localize2('chat.viewContainer.label', "Chat"),
-// 	icon: chatViewIcon,
-// 	ctorDescriptor: new SyncDescriptor(ViewPaneContainer, [ChatViewContainerId, { mergeViewWithContainerWhenSingleView: true }]),
-// 	storageId: ChatViewContainerId,
-// 	hideIfEmpty: true,
-// 	order: 1,
-// }, ViewContainerLocation.AuxiliaryBar, { isDefault: false, doNotRegisterOpenCommand: true });`;
-		if (chatSrc.includes(containerOld)) {
-			chatSrc = chatSrc.replace(containerOld, containerNew);
-			fs.writeFileSync(chatParticipantPath, chatSrc, 'utf8');
-			console.log('Patched chatParticipant: skipped registerViewContainer');
-		} else if (chatSrc.includes(containerOldDefault)) {
-			chatSrc = chatSrc.replace(containerOldDefault, containerNew);
-			fs.writeFileSync(chatParticipantPath, chatSrc, 'utf8');
-			console.log('Patched chatParticipant: skipped registerViewContainer (was default)');
-		} else {
-			console.warn('Could not find Chat registerViewContainer block to patch — upstream may have changed');
-		}
-		chatSrc = fs.readFileSync(chatParticipantPath, 'utf8');
+// Remove the built-in Chat view (CHAT tab in the Auxiliary Bar) — CodeForge ships codeforge ("AI").
+const chatBrowserDir = path.join(root, 'vscode', 'src', 'vs', 'workbench', 'contrib', 'chat', 'browser');
+for (const [file, patch, done] of [
+	[path.join(chatBrowserDir, 'chatParticipant.contribution.ts'), patchChatParticipantSource, 'Chat view registration removal'],
+	[path.join(chatBrowserDir, 'actions', 'chatActions.ts'), patchChatActionsSource, 'Open Chat keybinding removal'],
+]) {
+	if (!fs.existsSync(file)) continue;
+	const result = patch(fs.readFileSync(file, 'utf8'));
+	if (result.warning) {
+		console.warn(result.warning);
+	} else if (result.changed) {
+		fs.writeFileSync(file, result.src, 'utf8');
+		console.log(`Patched ${path.basename(file)}: ${done}`);
 	} else {
-		console.log('Chat registerViewContainer hide already applied');
-	}
-
-	if (chatSrc.includes(strongMarker)) {
-		console.log('Built-in Chat view hide patch already applied');
-	} else if (chatSrc.includes(marker) && chatSrc.includes('registerViews([chatViewDescriptor], chatViewContainer)')) {
-		chatSrc = chatSrc.replace(
-			'Registry.as<IViewsRegistry>(ViewExtensions.ViewsRegistry).registerViews([chatViewDescriptor], chatViewContainer);',
-			`// CodeForge: do not register the built-in Chat view into the Auxiliary Bar.
-// Registry.as<IViewsRegistry>(ViewExtensions.ViewsRegistry).registerViews([chatViewDescriptor], chatViewContainer);`
-		);
-		fs.writeFileSync(chatParticipantPath, chatSrc, 'utf8');
-		console.log('Strengthened Chat hide: skipped registerViews');
-	} else if (chatSrc.includes(marker)) {
-		console.log('Built-in Chat hide patch already applied');
-	} else {
-		const oldBlock = `}, ViewContainerLocation.AuxiliaryBar, { isDefault: true, doNotRegisterOpenCommand: true });
-
-const chatViewDescriptor: IViewDescriptor = {
-	id: ChatViewId,
-	containerIcon: chatViewContainer.icon,
-	containerTitle: chatViewContainer.title.value,
-	singleViewPaneContainerTitle: chatViewContainer.title.value,
-	name: localize2('chat.viewContainer.label', "Chat"),
-	canToggleVisibility: false,
-	canMoveView: true,
-	openCommandActionDescriptor: {
-		id: ChatViewContainerId,
-		title: chatViewContainer.title,
-		mnemonicTitle: localize({ key: 'miToggleChat', comment: ['&& denotes a mnemonic'] }, "&&Chat"),
-		keybindings: {
-			primary: KeyMod.CtrlCmd | KeyMod.Alt | KeyCode.KeyI,
-			mac: {
-				primary: KeyMod.CtrlCmd | KeyMod.WinCtrl | KeyCode.KeyI
-			}
-		},
-		order: 1
-	},
-	ctorDescriptor: new SyncDescriptor(ChatViewPane),
-	when: ContextKeyExpr.and(
-		ChatContextKeys.accountPolicyGateActive.negate(),
-		ContextKeyExpr.or(
-			ContextKeyExpr.and(
-				ChatContextKeys.Setup.hidden.negate(),
-				ChatContextKeys.Setup.disabledInWorkspace.negate(),
-			),
-			ChatContextKeys.panelParticipantRegistered,
-			ChatContextKeys.extensionInvalid
-		)
-	)
-};
-Registry.as<IViewsRegistry>(ViewExtensions.ViewsRegistry).registerViews([chatViewDescriptor], chatViewContainer);`;
-		const newBlock = `}, ViewContainerLocation.AuxiliaryBar, { isDefault: false, doNotRegisterOpenCommand: true });
-
-const chatViewDescriptor: IViewDescriptor = {
-	id: ChatViewId,
-	containerIcon: chatViewContainer.icon,
-	containerTitle: chatViewContainer.title.value,
-	singleViewPaneContainerTitle: chatViewContainer.title.value,
-	name: localize2('chat.viewContainer.label', "Chat"),
-	canToggleVisibility: false,
-	canMoveView: true,
-	openCommandActionDescriptor: {
-		id: ChatViewContainerId,
-		title: chatViewContainer.title,
-		mnemonicTitle: localize({ key: 'miToggleChat', comment: ['&& denotes a mnemonic'] }, "&&Chat"),
-		keybindings: {
-			primary: KeyMod.CtrlCmd | KeyMod.Alt | KeyCode.KeyI,
-			mac: {
-				primary: KeyMod.CtrlCmd | KeyMod.WinCtrl | KeyCode.KeyI
-			}
-		},
-		order: 1
-	},
-	ctorDescriptor: new SyncDescriptor(ChatViewPane),
-	// CodeForge: hide built-in Chat; we ship codeforge ("AI") instead.
-	when: ContextKeyExpr.false(),
-};
-// CodeForge: do not register the built-in Chat view into the Auxiliary Bar.
-// Registry.as<IViewsRegistry>(ViewExtensions.ViewsRegistry).registerViews([chatViewDescriptor], chatViewContainer);`;
-		if (!chatSrc.includes(oldBlock)) {
-			console.warn('Could not find Chat view registration block to patch — upstream may have changed');
-		} else {
-			chatSrc = chatSrc.replace(oldBlock, newBlock);
-			fs.writeFileSync(chatParticipantPath, chatSrc, 'utf8');
-			console.log('Patched chatParticipant.contribution.ts to hide built-in Chat');
-		}
+		console.log(`${done} already applied`);
 	}
 }
 

@@ -4,8 +4,8 @@
 import {
 	formatPlanForPrompt,
 	hashTask,
-	looksLikeBareContinue,
 	looksLikeScaffoldTask,
+	parsePlanChecklist,
 	parseScaffoldPlanJson,
 	pathAllowedByPlan,
 	type InternalPlan,
@@ -23,9 +23,11 @@ assert(
 	'scaffold PT'
 );
 assert(!looksLikeScaffoldTask('onde está o Cart?'), 'not scaffold');
-assert(looksLikeBareContinue('continue'), 'bare continue');
-assert(looksLikeBareContinue('continua'), 'bare continua');
-assert(!looksLikeBareContinue('continua o login'), 'not bare');
+const checklist = parsePlanChecklist('Intro\n- [x] one\n- [ ] two\n1. [-] three\nnot an item');
+assert(
+	checklist.map(i => i.status).join(',') === 'done,pending,skipped' && checklist[1].title === 'two',
+	'checklist boxes map to statuses'
+);
 assert(hashTask('Hello World') === hashTask('  hello   world  '), 'hash normalize');
 
 const plan: InternalPlan = {

@@ -263,14 +263,14 @@ export function getChatViewHtml(assets: ChatViewAssets): string {
   }
   .step-row summary { cursor: pointer; }
   .step-row summary::-webkit-details-marker { display: none; }
-  .harness-group { margin: 2px 0; }
-  .harness-group > summary {
+  .harness-group, .done-group { margin: 2px 0; }
+  .harness-group > summary, .done-group > summary {
     cursor: pointer; list-style: none; font-size: 0.8em; padding: 2px 2px;
     color: var(--vscode-descriptionForeground); opacity: 0.8;
   }
-  .harness-group > summary::-webkit-details-marker { display: none; }
-  .harness-group > summary::before { content: '▸ '; }
-  .harness-group[open] > summary::before { content: '▾ '; }
+  .harness-group > summary::-webkit-details-marker, .done-group > summary::-webkit-details-marker { display: none; }
+  .harness-group > summary::before, .done-group > summary::before { content: '▸ '; }
+  .harness-group[open] > summary::before, .done-group[open] > summary::before { content: '▾ '; }
   .step-row .chev {
     opacity: 0.55; flex-shrink: 0; width: 0.9em; text-align: center;
     display: inline-flex; align-items: center; justify-content: center;
@@ -327,7 +327,9 @@ export function getChatViewHtml(assets: ChatViewAssets): string {
     background: var(--vscode-sideBar-background);
   }
   .changes-bar-wrap.visible { display: flex; }
-  .changes-file-list { display: flex; flex-direction: column; gap: 2px; max-height: 140px; overflow: auto; }
+  .changes-file-list { display: none; flex-direction: column; gap: 2px; max-height: 140px; overflow: auto; }
+  .changes-file-list.open { display: flex; }
+  #changesSummary { cursor: pointer; }
   .changes-file {
     display: flex; align-items: center; gap: 6px;
     font-size: 12px; color: var(--vscode-foreground);
@@ -392,6 +394,9 @@ export function getChatViewHtml(assets: ChatViewAssets): string {
     display: inline-flex; align-items: center; gap: 4px; max-width: 100%;
   }
   .attach-chip .kind { opacity: 0.7; }
+  .msg-chips { margin: 4px 0 0; }
+  .msg-chip.clickable { cursor: pointer; }
+  .msg-chip.clickable:hover { color: var(--vscode-textLink-foreground); }
   .attach-chip button {
     border: 0; background: transparent; color: inherit; cursor: pointer;
     padding: 0 2px; font: inherit; line-height: 1;
@@ -900,6 +905,12 @@ export function getChatViewHtml(assets: ChatViewAssets): string {
     thrashBadge.classList.add('visible');
   }
 
+  var changesListOpen = false;
+  changesSummary.addEventListener('click', function () {
+    changesListOpen = !changesListOpen;
+    syncChangesBar();
+  });
+
   function syncChangesBar() {
     var fileCount = editSummary
       ? (editSummary.fileCount || editSummary.files || (editSummary.paths && editSummary.paths.length) || 0)
@@ -910,7 +921,10 @@ export function getChatViewHtml(assets: ChatViewAssets): string {
       return;
     }
     changesBarWrap.classList.add('visible');
+    changesFileList.classList.toggle('open', changesListOpen);
+    changesSummary.setAttribute('aria-expanded', changesListOpen ? 'true' : 'false');
     changesSummary.innerHTML =
+      (changesListOpen ? '▾ ' : '▸ ') +
       fileCount + ' file' + (fileCount === 1 ? '' : 's') + ' · ' +
       '<span class="plus">+' + (editSummary.added || 0) + '</span> ' +
       '<span class="minus">−' + (editSummary.removed || 0) + '</span>';
@@ -1680,13 +1694,38 @@ export function getChatViewHtml(assets: ChatViewAssets): string {
    */
   function turnToolsHtml(items, opts) {
     var harnessRows = groupTurnItems(items.filter(function (t) { return t.harness; }), opts);
-    var visibleRows = groupTurnItems(items.filter(function (t) { return !t.harness; }), opts);
     var out = '';
     if (harnessRows.length) {
       out += '<details class="harness-group"><summary>Harness · ' + harnessRows.length +
         (harnessRows.length === 1 ? ' step' : ' steps') + '</summary>' + stepRowsHtml(harnessRows) + '</details>';
     }
+    if (opts && opts.foldDone) {
+      // Running turn: finished steps fold into one closed group; attention rows stay visible.
+      var doneRows = groupTurnItems(items.filter(function (t) { return !t.harness && !t.attention; }), opts);
+      var attentionRows = groupTurnItems(items.filter(function (t) { return !t.harness && t.attention; }), opts);
+      if (doneRows.length) {
+        out += '<details class="done-group"><summary>' + doneRows.length +
+          (doneRows.length === 1 ? ' step' : ' steps') + '</summary>' + stepRowsHtml(doneRows) + '</details>';
+      }
+      return out + stepRowsHtml(attentionRows);
+    }
+    var visibleRows = groupTurnItems(items.filter(function (t) { return !t.harness; }), opts);
     return out + stepRowsHtml(visibleRows);
+  }
+
+  function isRunningItem(t) {
+    return t.toolStatus === 'running';
+  }
+
+  /** Pending turn: the step that is still running is drawn last, under the body. */
+  function runningRowsInner(turnItems) {
+    var rows = groupTurnItems((turnItems || []).filter(function (t) { return isRunningItem(t) && !t.harness; }), { collapse: true });
+    return rows.length ? stepRowsHtml(rows) : '';
+  }
+
+  function runningRowsHtml(turnItems) {
+    var inner = runningRowsInner(turnItems);
+    return inner ? '<div class="turn-live">' + inner + '</div>' : '';
   }
 
   function renderStepRows(items, opts) {
@@ -1811,7 +1850,8 @@ export function getChatViewHtml(assets: ChatViewAssets): string {
 
   function messageSignature(m) {
     return [m.role, m.status || '', m.liveStatus || '', String(m.content || '').length,
-      m.continueAvailable ? '1' : '0', String(m.checkpoint || '').length].join('|');
+      m.continueAvailable ? '1' : '0', String(m.checkpoint || '').length,
+      (m.attachments || []).length].join('|');
   }
 
   function ensureThinkingLive(node, bodyEl, status, hideLive) {
@@ -1851,32 +1891,60 @@ export function getChatViewHtml(assets: ChatViewAssets): string {
   }
 
   function patchTurnTools(node, turnItems, collapse) {
-    var html = turnToolsHtml(turnItems || [], { collapse: collapse });
+    var done = (turnItems || []).filter(function (t) { return !isRunningItem(t); });
+    var html = turnToolsHtml(done, { collapse: collapse, foldDone: true });
     var wrap = node.querySelector('.turn-tools');
     if (!html) {
       if (wrap) wrap.remove();
+    } else {
+      if (!wrap) {
+        wrap = document.createElement('div');
+        wrap.className = 'turn-tools';
+        var bodyEl = node.querySelector('.msg-body');
+        var liveRows = node.querySelector('.turn-live');
+        var live = node.querySelector('.thinking-live');
+        var before = bodyEl || liveRows || live;
+        if (before) node.insertBefore(wrap, before);
+        else node.appendChild(wrap);
+      }
+      if (wrap.innerHTML !== html) {
+        // Re-rendering the rows must not close a group the person opened.
+        var keep = {};
+        ['harness-group', 'done-group'].forEach(function (cls) {
+          var g = wrap.querySelector('details.' + cls);
+          keep[cls] = !!(g && g.open);
+        });
+        wrap.innerHTML = html;
+        Object.keys(keep).forEach(function (cls) {
+          var g = wrap.querySelector('details.' + cls);
+          if (g && keep[cls]) g.open = true;
+        });
+        bindStepTargetClicks(wrap);
+      }
+    }
+    var inner = runningRowsInner(turnItems);
+    var liveWrap = node.querySelector('.turn-live');
+    if (!inner) {
+      if (liveWrap) liveWrap.remove();
       return;
     }
-    if (!wrap) {
-      wrap = document.createElement('div');
-      wrap.className = 'turn-tools';
-      var live = node.querySelector('.thinking-live');
-      var bodyEl = node.querySelector('.msg-body');
-      if (live) node.insertBefore(wrap, live);
-      else if (bodyEl) node.insertBefore(wrap, bodyEl);
-      else node.insertBefore(wrap, node.firstChild);
+    if (!liveWrap) {
+      liveWrap = document.createElement('div');
+      liveWrap.className = 'turn-live';
+      node.appendChild(liveWrap);
     }
-    if (wrap.innerHTML !== html) {
-      // Re-rendering the rows must not close a harness group the person opened.
-      var openGroup = wrap.querySelector('details.harness-group');
-      var keepOpen = !!(openGroup && openGroup.open);
-      wrap.innerHTML = html;
-      if (keepOpen) {
-        var nextGroup = wrap.querySelector('details.harness-group');
-        if (nextGroup) nextGroup.open = true;
-      }
-      bindStepTargetClicks(wrap);
+    if (liveWrap.innerHTML !== inner) {
+      liveWrap.innerHTML = inner;
+      bindStepTargetClicks(liveWrap);
     }
+  }
+
+  /** Pending turn order: finished steps, body, then the running step or the live status. */
+  function keepLiveLast(node) {
+    var liveRows = node.querySelector('.turn-live');
+    if (liveRows && liveRows !== node.lastElementChild) node.appendChild(liveRows);
+    var live = node.querySelector('.thinking-live');
+    if (live && live !== node.lastElementChild) node.appendChild(live);
   }
 
   /** Cheap patch for the common case: only the last assistant bubble is growing. */
@@ -1891,19 +1959,21 @@ export function getChatViewHtml(assets: ChatViewAssets): string {
     var hasBody = !!String(body || '').trim();
     var hideLive = turnHasRunningTool(turnItems);
     var bodyEl = node.querySelector('.msg-body');
-    // Completed reads and shells fold into one closed row while the turn is still running.
-    // The call in progress stays its own open row (groupTurnItems only buffers status ok).
+    // Finished steps fold into one closed group at the top; the call in progress is the last row.
     patchTurnTools(node, turnItems || [], true);
     if (hasBody) {
       if (!bodyEl) {
         bodyEl = document.createElement('div');
         bodyEl.className = 'msg-body md streaming';
-        node.appendChild(bodyEl);
+        var after = node.querySelector('.turn-live') || node.querySelector('.thinking-live');
+        if (after) node.insertBefore(bodyEl, after);
+        else node.appendChild(bodyEl);
       }
       var next = renderMarkdown(normalizeAssistantContent(body));
       if (bodyEl.innerHTML !== next) bodyEl.innerHTML = next;
     }
-    ensureThinkingLive(node, node.querySelector('.msg-body'), last.liveStatus, hideLive);
+    ensureThinkingLive(node, null, last.liveStatus, hideLive);
+    keepLiveLast(node);
     var nearBottom = messagesEl.scrollHeight - messagesEl.scrollTop - messagesEl.clientHeight < 120;
     if (nearBottom) messagesEl.scrollTop = messagesEl.scrollHeight;
     return true;
@@ -1942,7 +2012,8 @@ export function getChatViewHtml(assets: ChatViewAssets): string {
       if (m.role === 'user') {
         var canRestore = !busy;
         html += '<div class="msg user" data-idx="' + idx + '">' +
-          '<div class="bubble"><div class="msg-body">' + escapeHtml(m.content) + '</div></div>' +
+          '<div class="bubble"><div class="msg-body">' + escapeHtml(m.content) + '</div>' +
+          renderUserChips(m.attachments) + '</div>' +
           (canRestore
             ? '<div class="restore-row"><button type="button" class="restore-btn" data-idx="' + idx + '">Restore checkpoint</button></div>'
             : '') +
@@ -1957,8 +2028,14 @@ export function getChatViewHtml(assets: ChatViewAssets): string {
       var hasBody = !!String(body || '').trim();
       var turnItems = timeline.filter(function (t) { return t.turn === userTurnIndex(messages, idx); });
       var hideLive = isPending && turnHasRunningTool(turnItems);
-      var turnRows = isPending || hasBody || reasoning
-        ? renderStepRows(turnItems, { collapse: true })
+      var turnRows = isPending
+        ? renderStepRows(turnItems.filter(function (t) { return !isRunningItem(t); }), { collapse: true, foldDone: true })
+        : hasBody || reasoning
+          ? renderStepRows(turnItems, { collapse: true })
+          : '';
+      var bodyHtml = hasBody
+        ? '<div class="msg-body md' + (isPending ? ' streaming' : '') + '">' +
+          renderMarkdown(normalizeAssistantContent(body)) + '</div>'
         : '';
       html += '<div class="msg assistant ' + (m.status || '') + '" data-idx="' + idx + '">' +
         (isPending ? '' : (
@@ -1968,12 +2045,10 @@ export function getChatViewHtml(assets: ChatViewAssets): string {
           '</div>'
         )) +
         turnRows +
-        renderThinking(reasoning, isPending, m.liveStatus, hasBody, hideLive) +
-        (isPending ? '' : renderCheckpoint(m.checkpoint)) +
-        (hasBody
-          ? '<div class="msg-body md' + (isPending ? ' streaming' : '') + '">' +
-            renderMarkdown(normalizeAssistantContent(body)) + '</div>'
-          : '') +
+        (isPending
+          // Running turn: the body sits above the step in progress, which is the last line.
+          ? bodyHtml + runningRowsHtml(turnItems) + renderThinking(reasoning, true, m.liveStatus, hasBody, hideLive)
+          : renderThinking(reasoning, false, m.liveStatus, hasBody, hideLive) + renderCheckpoint(m.checkpoint) + bodyHtml) +
         (m.continueAvailable && !busy && !isPending
           ? '<div class="continue-row"><button type="button" class="continue-btn" data-continue="1">Continue</button></div>'
           : '') +
@@ -2040,8 +2115,20 @@ export function getChatViewHtml(assets: ChatViewAssets): string {
     messagesEl.scrollTop = messagesEl.scrollHeight;
   }
 
+  function renderUserChips(list) {
+    if (!list || !list.length) return '';
+    return '<div class="attach-row msg-chips">' + list.map(function (c) {
+      var label = escapeHtml(c.label || c.path || '');
+      var attrs = c.path
+        ? ' data-path="' + escapeHtml(c.path) + '" title="' + escapeHtml(c.path) + '"'
+        : ' title="' + label + '"';
+      return '<span class="attach-chip msg-chip' + (c.path ? ' clickable' : '') + '"' + attrs + '>' +
+        '<span class="kind">' + escapeHtml(c.kind || '') + '</span>' + label + '</span>';
+    }).join('') + '</div>';
+  }
+
   function bindStepTargetClicks(root) {
-    root.querySelectorAll('.step-target[data-path]').forEach(function (el) {
+    root.querySelectorAll('.step-target[data-path], .msg-chip[data-path]').forEach(function (el) {
       el.addEventListener('click', function (e) {
         e.preventDefault();
         e.stopPropagation();

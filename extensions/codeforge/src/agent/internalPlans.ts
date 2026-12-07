@@ -32,6 +32,8 @@ export interface InternalPlan {
 	createdAt: string;
 	updatedAt: string;
 	items: InternalPlanItem[];
+	/** Full plan text as the model wrote it (checklist plus anything around it). */
+	body?: string;
 }
 
 /** Heuristic: user asked for a full project / many files in one go. */
@@ -44,14 +46,6 @@ export function looksLikeScaffoldTask(task: string): boolean {
 		) ||
 		(/\b(package\.json|tsconfig|vite\.config)\b/i.test(t) &&
 			/\b(completo|complete|full|inteiro|from scratch|do zero)\b/i.test(t))
-	);
-}
-
-/** Bare continue / resume phrases (EN + PT matchers). */
-export function looksLikeBareContinue(task: string): boolean {
-	const t = String(task || '').trim();
-	return /^(continue|continua(r)?|segue|keep going|go on|prossegue|continua\s+por\s+favor)[\s.!?]*$/i.test(
-		t
 	);
 }
 
@@ -253,10 +247,13 @@ export type PlanResolveOpts = {
 	sessionId?: string | null;
 };
 
+function sameOwner(plan: InternalPlan, sessionId?: string | null): boolean {
+	return !sessionId || !plan.sessionId || sessionId === plan.sessionId;
+}
+
 /**
- * Return the current plan only when it belongs to this session/task.
- * Archives stale plans that belong to another task (unless this is a bare continue
- * in the same session with pending items).
+ * The current plan while it has pending items and belongs to this session, whatever the
+ * new message says. Finished plans and plans of another session are archived.
  */
 export async function resolveCurrentPlan(
 	workspaceRoot: string,
@@ -264,29 +261,66 @@ export async function resolveCurrentPlan(
 ): Promise<InternalPlan | undefined> {
 	const plan = await readCurrentPlan(workspaceRoot);
 	if (!plan) return undefined;
-
-	const pending = plan.items.some(i => i.status === 'pending');
-	const bare = looksLikeBareContinue(opts.task);
-	const sameSession =
-		!opts.sessionId || !plan.sessionId || opts.sessionId === plan.sessionId;
-	const sameTask = plan.taskHash === hashTask(opts.task);
-
-	if (!sameSession && !bare) {
-		await archiveCurrentPlan(workspaceRoot);
-		return undefined;
-	}
-	if (bare && pending && sameSession) return plan;
-	if (sameTask && pending) return plan;
-	if (!pending) {
-		await archiveCurrentPlan(workspaceRoot);
-		return undefined;
-	}
-	// Unrelated new task: archive stale plan so it does not leak into context.
-	if (!bare && !sameTask) {
+	if (!sameOwner(plan, opts.sessionId) || !plan.items.some(i => i.status === 'pending')) {
 		await archiveCurrentPlan(workspaceRoot);
 		return undefined;
 	}
 	return plan;
+}
+
+const MAX_PLAN_ITEMS = 100;
+const MAX_ITEM_TITLE = 500;
+
+function toItems(items: Array<{ title: string; paths?: string[]; status?: InternalPlanItemStatus }>): InternalPlanItem[] {
+	return items.slice(0, MAX_PLAN_ITEMS).map((item, i) => ({
+		id: String(i + 1),
+		title: item.title.slice(0, MAX_ITEM_TITLE),
+		status: item.status ?? 'pending',
+		paths: item.paths?.map(p => p.replace(/\\/g, '/')).filter(Boolean),
+	}));
+}
+
+/** `- [ ] title`, `- [x] title`, `- [-] title` (or `1. [ ] title`) lines of a checklist. */
+export function parsePlanChecklist(content: string): Array<{ title: string; status: InternalPlanItemStatus }> {
+	const out: Array<{ title: string; status: InternalPlanItemStatus }> = [];
+	for (const line of String(content || '').split(/\r?\n/)) {
+		const m = /^\s*(?:[-*]|\d+[.)])\s+\[([ xX-])\]\s+(.+)$/.exec(line);
+		if (!m) continue;
+		const box = m[1].toLowerCase();
+		out.push({ title: m[2].trim(), status: box === 'x' ? 'done' : box === '-' ? 'skipped' : 'pending' });
+	}
+	return out;
+}
+
+/**
+ * Save the task plan written by the model. The current plan of the same session is updated
+ * in place (same id, same file); otherwise the old plan is archived and a new one starts.
+ */
+export async function upsertTaskPlan(
+	workspaceRoot: string,
+	opts: { task: string; sessionId?: string | null; content: string }
+): Promise<{ plan: InternalPlan; updated: boolean }> {
+	const checklist = parsePlanChecklist(opts.content);
+	const items = checklist.length ? checklist : [{ title: opts.task || 'Plan', status: 'pending' as const }];
+	const current = await readCurrentPlan(workspaceRoot);
+	if (current && sameOwner(current, opts.sessionId)) {
+		const plan: InternalPlan = {
+			...current,
+			task: opts.task.slice(0, 500) || current.task,
+			body: opts.content,
+			items: toItems(items),
+		};
+		await writeInternalPlan(workspaceRoot, plan);
+		return { plan, updated: true };
+	}
+	if (current) await archiveCurrentPlan(workspaceRoot);
+	const plan = await createInternalPlan(workspaceRoot, {
+		task: opts.task,
+		sessionId: opts.sessionId,
+		items,
+		body: opts.content,
+	});
+	return { plan, updated: false };
 }
 
 /** Create a plan from model-generated or harness items (no hard-coded stack seed). */
@@ -295,15 +329,11 @@ export async function createInternalPlan(
 	opts: {
 		task: string;
 		sessionId?: string | null;
-		items: Array<{ title: string; paths?: string[] }>;
+		items: Array<{ title: string; paths?: string[]; status?: InternalPlanItemStatus }>;
+		body?: string;
 	}
 ): Promise<InternalPlan> {
-	const items: InternalPlanItem[] = opts.items.slice(0, 8).map((item, i) => ({
-		id: String(i + 1),
-		title: item.title.slice(0, 200),
-		status: 'pending' as const,
-		paths: item.paths?.map(p => p.replace(/\\/g, '/')).filter(Boolean),
-	}));
+	const items = toItems(opts.items);
 	if (!items.length) {
 		items.push({ id: '1', title: 'Implement the requested scaffold', status: 'pending' });
 	}
@@ -316,6 +346,7 @@ export async function createInternalPlan(
 		createdAt: new Date().toISOString(),
 		updatedAt: new Date().toISOString(),
 		items,
+		...(opts.body ? { body: opts.body } : {}),
 	};
 	await writeInternalPlan(workspaceRoot, plan);
 	return plan;
@@ -353,21 +384,32 @@ export async function ensureScaffoldPlan(
 
 export function formatPlanForPrompt(plan: InternalPlan): string {
 	const current = plan.items.find(i => i.status === 'pending') ?? plan.items[plan.items.length - 1];
-	const upcoming = plan.items.filter(i => i.status === 'pending').slice(0, 3);
+	const box = (s: InternalPlanItemStatus) => (s === 'done' ? 'x' : s === 'skipped' ? '-' : ' ');
 	const lines = [
 		'### Internal build plan (model-only; do not narrate this file to the user)',
 		`Plan id: ${plan.id}`,
 		`Focus now: [${current?.id}] ${current?.title ?? '(done)'}`,
 		current?.paths?.length ? `Preferred paths: ${current.paths.join(', ')}` : '',
-		'Upcoming:',
-		...upcoming.map(i => `- [${i.id}] ${i.title}${i.paths?.length ? ` (${i.paths.join(', ')})` : ''}`),
-		'Mark progress by finishing the focused item before starting the next. Prefer write/edit on the listed paths.',
+		'Checklist:',
+		...plan.items.map(i => `- [${box(i.status)}] ${i.title}${i.paths?.length ? ` (${i.paths.join(', ')})` : ''}`),
+		'This plan is the authorization for every item on it. When the focused item is done, call wiki_write id=task-plan with this checklist and that item ticked `- [x]` (`- [-]` to skip it), then start the next item in the same turn. Do not ask the user to confirm between items.',
 	];
 	return lines.filter(Boolean).join('\n');
 }
 
 export function currentPlanItem(plan: InternalPlan): InternalPlanItem | undefined {
 	return plan.items.find(i => i.status === 'pending');
+}
+
+function samePlanPath(filePath: string, target: string): boolean {
+	const norm = filePath.replace(/\\/g, '/').replace(/^\.\//, '').toLowerCase();
+	const t = target.replace(/\\/g, '/').replace(/^\.\//, '').toLowerCase();
+	return norm === t || norm.endsWith('/' + t);
+}
+
+/** True when any item of the plan lists this path. */
+export function planListsPath(plan: InternalPlan, filePath: string): boolean {
+	return plan.items.some(i => i.paths?.some(t => samePlanPath(filePath, t)));
 }
 
 /** True when mutate path is allowed by the current item's path gate (or gate is off). */
@@ -383,7 +425,11 @@ export function pathAllowedByPlan(plan: InternalPlan | undefined, filePath: stri
 	});
 }
 
-/** Mark pending item done when all listed paths were written (or any write if no paths). */
+/**
+ * Mark the pending item done when all its listed paths were written. Items without paths
+ * are marked by the model (wiki_write task-plan with `- [x]`), never by an unrelated write.
+ * Returns the plan only when an item changed.
+ */
 export async function advancePlanAfterWrites(
 	workspaceRoot: string,
 	writtenPaths: Iterable<string>,
@@ -403,12 +449,9 @@ export async function advancePlanAfterWrites(
 	);
 	const targets = (pending.paths ?? []).map(p => p.replace(/\\/g, '/').toLowerCase());
 	const hit =
-		targets.length === 0
-			? written.size > 0
-			: targets.every(t =>
-					[...written].some(w => w === t || w.endsWith('/' + t) || w.endsWith(t))
-				);
-	if (!hit) return plan;
+		targets.length > 0 &&
+		targets.every(t => [...written].some(w => w === t || w.endsWith('/' + t) || w.endsWith(t)));
+	if (!hit) return undefined;
 	pending.status = 'done';
 	const owner = opts?.sessionId || plan.sessionId;
 	if (stateDbEnabled() && owner) {

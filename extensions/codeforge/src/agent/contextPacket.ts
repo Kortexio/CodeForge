@@ -29,6 +29,7 @@ import { getSessionWikiStore } from '../memory/sessionWiki';
 import { getProjectWikiStore } from '../memory/projectWiki';
 import { emptyStatusPrompt, formatStatusForPrompt, loadProjectStatus, parseRepoSnapshot } from './projectStatus';
 import { clipData } from './clip';
+import { detectWorkspaceStacks } from './stackMarkers';
 import { execFile } from 'child_process';
 import { promisify } from 'util';
 
@@ -338,36 +339,17 @@ async function gatherWorkspacePrefetch(workspaceRoot?: string): Promise<string> 
 	} catch {
 		return '';
 	}
-	const markers = [
-		'package.json',
-		'README.md',
-		'README',
-		'*.csproj',
-		'*.sln',
-		'Cargo.toml',
-		'pyproject.toml',
-		'go.mod',
-	];
 	const found: string[] = [];
-	for (const m of markers) {
-		if (m.includes('*')) {
-			try {
-				const hits = await vscode.workspace.findFiles(m, '**/node_modules/**', 4);
-				for (const u of hits) {
-					found.push(vscode.workspace.asRelativePath(u));
-				}
-			} catch {
-				/* ignore */
-			}
-		} else {
-			try {
-				await fs.access(path.join(folder, m));
-				found.push(m);
-			} catch {
-				/* missing */
-			}
+	for (const readme of ['README.md', 'README']) {
+		try {
+			await fs.access(path.join(folder, readme));
+			found.push(readme);
+		} catch {
+			/* missing */
 		}
 	}
+	const stacks = await detectWorkspaceStacks(folder);
+	found.push(...stacks.hints.map(h => h.slice(h.lastIndexOf(': ') + 2)));
 	if (found.length) {
 		lines.push(`- Markers: ${[...new Set(found)].slice(0, 12).join(', ')}`);
 	}

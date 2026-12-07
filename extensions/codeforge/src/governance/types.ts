@@ -58,7 +58,6 @@ export interface GuardrailRuntimeConfig {
 	preserveBuildErrorsOnCompact: boolean;
 	blockMassRewrite: boolean;
 	maxConsecutiveFileWrites: number;
-	oneStackDotnet: boolean;
 	antiExploreLoop: boolean;
 	/** Soft: still nudge; hard block explore tools while build is red. */
 	blockExploreWhileBuildRed: boolean;

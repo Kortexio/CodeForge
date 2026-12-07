@@ -28,7 +28,7 @@ function plainText(content: ToolHistoryMessage['content']): string {
 
 function isUsefulOrphanNote(text: string): boolean {
 	if (!text || text.length < 40) return false;
-	return /exit\s+\d+|error|FAIL|passed|build|test|CS\d+|dotnet/i.test(text);
+	return /exit\s+\d+|error|FAIL|passed|build|test/i.test(text);
 }
 
 /**

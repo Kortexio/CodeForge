@@ -3,8 +3,10 @@
  * Pure — no vscode.
  *
  * No explore-step soft/hard caps: like Cursor/Claude Code, reads are unlimited within the
- * turn step budget. Stall = identical repeats or browser UI unchanged.
+ * turn step budget. Stall = identical repeats, the same failure line in a row, or browser UI unchanged.
  */
+
+import { extractBuildErrorLines } from './buildSignals';
 
 export const EXPLORE_TOOL_NAMES = [
 	'read',
@@ -43,8 +45,34 @@ export function isEffectfulToolName(name: string): boolean {
 	return (EFFECTFUL_TOOL_NAMES as readonly string[]).includes(name);
 }
 
+/** First error line of a failed tool result with paths, times and standalone numbers masked. */
+export function failureSignature(output: string): { key: string; line: string } | undefined {
+	const text = String(output ?? '');
+	const line =
+		extractBuildErrorLines(text, 1)[0] ??
+		text
+			.split(/\r?\n/)
+			.map(l => l.trim())
+			.find(Boolean);
+	if (!line) return undefined;
+	const key = line
+		.replace(/[A-Za-z]:[\\/][^\s:'"()]+/g, '<path>')
+		.replace(/(?:\.{1,2}[\\/])?(?:[\w.-]+[\\/])+[\w.-]+/g, '<path>')
+		.replace(/\b\d{1,2}:\d{2}(?::\d{2})?(?:\.\d+)?\b/g, '<time>')
+		.replace(/\b\d+(?:\.\d+)?\b/g, '<n>')
+		.replace(/\s+/g, ' ')
+		.trim()
+		.toLowerCase()
+		.slice(0, 200);
+	return key ? { key, line: line.slice(0, 200) } : undefined;
+}
+
 export interface LoopDetector {
 	recordCall(fingerprint: string, resultHash: string): { note?: string };
+	/** A failed tool call. The same masked error line in a row is a stall, whatever the command. */
+	recordFailure(output: string): void;
+	/** A successful edit, write or apply_patch ends the failure streak. */
+	recordSuccessfulWrite(): void;
 	endStep(): void;
 	shouldStop(): boolean;
 	cause(): string;
@@ -53,7 +81,7 @@ export interface LoopDetector {
 	/** Consecutive steps where every call repeated a prior fingerprint+result. */
 	getConsecutiveIdenticalSteps(): number;
 	/** Which stall is active, if shouldStop() is true. */
-	stallKind(): 'identical' | 'unchanged' | null;
+	stallKind(): 'identical' | 'failure' | 'unchanged' | null;
 	/** Clear the identical-call streak so one recovery round can run. */
 	resetIdenticalStreak(): void;
 }
@@ -71,9 +99,13 @@ export function hashResult(text: string): string {
 
 export function createLoopDetector(opts?: { stallThreshold?: number }): LoopDetector {
 	const stallThreshold = Math.max(2, Math.floor(opts?.stallThreshold ?? 3));
+	const failureThreshold = Math.max(4, stallThreshold);
 	let currentStep = 1;
 	let consecutiveIdenticalSteps = 0;
 	let unchangedStreak = 0;
+	let failureKey = '';
+	let failureLine = '';
+	let failureStreak = 0;
 	/** fingerprint\0resultHash → step number when first seen */
 	const firstSeen = new Map<string, number>();
 	let stepCalls: Array<{ isRepeat: boolean }> = [];
@@ -91,6 +123,24 @@ export function createLoopDetector(opts?: { stallThreshold?: number }): LoopDete
 			return {};
 		},
 
+		recordFailure(output: string): void {
+			const sig = failureSignature(output);
+			if (!sig) return;
+			if (sig.key === failureKey) {
+				failureStreak += 1;
+			} else {
+				failureKey = sig.key;
+				failureStreak = 1;
+			}
+			failureLine = sig.line;
+		},
+
+		recordSuccessfulWrite(): void {
+			failureKey = '';
+			failureLine = '';
+			failureStreak = 0;
+		},
+
 		endStep(): void {
 			if (stepCalls.length > 0 && stepCalls.every(c => c.isRepeat)) {
 				consecutiveIdenticalSteps += 1;
@@ -102,12 +152,19 @@ export function createLoopDetector(opts?: { stallThreshold?: number }): LoopDete
 		},
 
 		shouldStop(): boolean {
-			return consecutiveIdenticalSteps >= stallThreshold || unchangedStreak >= 3;
+			return (
+				consecutiveIdenticalSteps >= stallThreshold ||
+				failureStreak >= failureThreshold ||
+				unchangedStreak >= 3
+			);
 		},
 
 		cause(): string {
 			if (consecutiveIdenticalSteps >= stallThreshold) {
 				return `identical tool calls and results for ${stallThreshold} consecutive steps`;
+			}
+			if (failureStreak >= failureThreshold) {
+				return `the same failure ${failureStreak} times in a row with no successful edit in between: ${failureLine}`;
 			}
 			if (unchangedStreak >= 3) {
 				return 'browser UI UNCHANGED for 3 consecutive actions';
@@ -127,8 +184,9 @@ export function createLoopDetector(opts?: { stallThreshold?: number }): LoopDete
 			return consecutiveIdenticalSteps;
 		},
 
-		stallKind(): 'identical' | 'unchanged' | null {
+		stallKind(): 'identical' | 'failure' | 'unchanged' | null {
 			if (consecutiveIdenticalSteps >= stallThreshold) return 'identical';
+			if (failureStreak >= failureThreshold) return 'failure';
 			if (unchangedStreak >= 3) return 'unchanged';
 			return null;
 		},

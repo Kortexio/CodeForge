@@ -23,37 +23,18 @@ export function builtinSkills(): SkillItem[] {
 			id: 'skill.agent-workflow',
 			kind: 'skill',
 			title: 'Agent workflow',
-			description: 'Understand → edit one concern → verify only when Oracle-after-writes is on',
+			description: 'Understand → edit one concern at a time → verify only when Oracle-after-writes is on',
 			triggers: ['agent', 'implement', 'fix', 'build', 'criar', 'implementar'],
 			enabled: true,
 			builtin: true,
 			updatedAt: now(),
 			content: [
-				'Loop: understand the target → change one concern (`edit` for existing files, `write` for new files). When the Oracle-after-writes guardrail is on, the IDE runs the recorded verification; fix the errors it reports. When it is off, do not run the build or test suite unless the user asked.',
+				'Loop: understand the target → change one concern at a time (`edit` for existing files, `write` for new files) → move on to the next concern. When the Oracle-after-writes guardrail is on, the IDE runs the recorded verification; fix the errors it reports. When it is off, do not run the build or test suite unless the user asked.',
+				'A saved plan or a document that lists the steps authorizes all of them: when one step is done, start the next in the same turn. Do not ask for approval or confirmation to continue.',
 				'Confirm that the types, methods and routes you use exist (search/symbols) before calling them.',
 				'After a failed build/test, fix the listed errors first; unrelated refactors can wait.',
 				'When the Oracle-after-writes guardrail is on, the task is done when that verification is green; the IDE runs it after writes and before you finish. When it is off, finish without running the build or test suite unless the user asked. If you cannot finish, reply with `blocked: <reason>`.',
 				'Final reply: what changed and how to run it.',
-			].join('\n'),
-		},
-		{
-			id: 'skill.dotnet-razor',
-			kind: 'skill',
-			title: 'ASP.NET Razor / MVC / EF',
-			description: 'Conventions for ASP.NET Core web UI and EF Core',
-			triggers: ['razor', 'cshtml', 'blazor', 'aspnet', 'asp.net', 'mvc', 'ef core', 'entityframework', 'entity framework'],
-			enabled: true,
-			builtin: true,
-			updatedAt: now(),
-			content: [
-				'Keep the stack the repo already uses:',
-				'- Razor Pages: Pages/*.cshtml with @page on the first line, PageModel in *.cshtml.cs.',
-				'- MVC: Controllers + Views/ (Views have no @page).',
-				'Models in Models/, services in Services/, DI registration in Program.cs.',
-				'Blazor WebAssembly package: Microsoft.AspNetCore.Components.WebAssembly.',
-				'EF Core: package versions match the project TFM; add one package at a time.',
-				'Validation helpers: asp-validation-for / ValidationMessageFor.',
-				'RZ3906 → @page belongs on line 1 of a Razor Page, and never in MVC Views.',
 			].join('\n'),
 		},
 		{
@@ -66,7 +47,7 @@ export function builtinSkills(): SkillItem[] {
 			builtin: true,
 			updatedAt: now(),
 			content: [
-				'1. One file and one concern per turn. Existing files: `edit` with an exact old_string. New files: `write`.',
+				'1. One file and one concern at a time, then the next, until the listed steps are done or the step budget runs out. Existing files: `edit` with an exact old_string. New files: `write`.',
 				'2. Confirm API signatures with retrieve (then read); use search only with a concrete pattern from a tool result.',
 				'3. Read slices with startLine+limit. Content already in this chat does not need to be read again.',
 				'4. After two or three edits, build or test.',
@@ -250,18 +231,6 @@ export function builtinGuardrails(): GuardrailItem[] {
 				'Weak profile: `write` over an existing file with more than N lines is refused; the agent uses `edit` instead.',
 		},
 		{
-			id: 'guard.one-stack-dotnet',
-			kind: 'guardrail',
-			gateId: 'one_stack_dotnet',
-			title: 'One-stack .NET check',
-			description: 'Warn on @page inside Views/',
-			enabled: true,
-			builtin: true,
-			updatedAt: now(),
-			content:
-				'If a write targets Views/** and contains @page, the tool result carries a stack warning (the tool still runs).',
-		},
-		{
 			id: 'guard.anti-explore-loop',
 			kind: 'guardrail',
 			gateId: 'anti_explore_loop',
@@ -277,7 +246,7 @@ export function builtinGuardrails(): GuardrailItem[] {
 
 export function builtinGovernanceState(): GovernanceState {
 	return {
-		version: 5,
+		version: 7,
 		skills: builtinSkills(),
 		rules: builtinRules(),
 		policies: builtinPolicies(),

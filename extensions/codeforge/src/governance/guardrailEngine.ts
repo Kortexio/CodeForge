@@ -6,40 +6,12 @@ import { GuardrailRuntimeConfig } from './types';
 import { getGovernanceStore } from './governanceStore';
 import { getProjectWikiStore } from '../memory/projectWiki';
 
+import { extractBuildErrorLines, isBuildOrTestCommand, isTestCommand } from '../agent/buildSignals';
+
+export { extractBuildErrorLines, isBuildOrTestCommand, isTestCommand };
+
 const BROAD_EXPLORE = new Set(['list', 'glob']);
 const MUTATING_FILE = new Set(['write', 'edit', 'apply_patch', 'delete', 'rename']);
-
-export function isBuildOrTestCommand(command: unknown): boolean {
-	const c = String(command ?? '').toLowerCase();
-	return (
-		/\bdotnet\s+build\b/.test(c) ||
-		/\bdotnet\s+test\b/.test(c) ||
-		/\bnpm\s+run\s+build\b/.test(c) ||
-		/\bnpm\s+(test|run\s+test)\b/.test(c) ||
-		/\bpytest\b/.test(c) ||
-		/\bmvn\s+(-B\s+)?(package|test|verify)\b/.test(c) ||
-		/\bgradlew?\s+(build|test)\b/.test(c) ||
-		/\bcargo\s+(build|test)\b/.test(c) ||
-		/\bgo\s+test\b/.test(c) ||
-		/\byarn\s+(build|test)\b/.test(c) ||
-		/\bpnpm\s+(run\s+)?(build|test)\b/.test(c)
-	);
-}
-
-export function isTestCommand(command: unknown): boolean {
-	const c = String(command ?? '').toLowerCase();
-	return (
-		/\bdotnet\s+test\b/.test(c) ||
-		/\bnpm\s+(test|run\s+test)\b/.test(c) ||
-		/\bpytest\b/.test(c) ||
-		/\bmvn\s+(-B\s+)?test\b/.test(c) ||
-		/\bgradlew?\s+test\b/.test(c) ||
-		/\bcargo\s+test\b/.test(c) ||
-		/\bgo\s+test\b/.test(c) ||
-		/\byarn\s+test\b/.test(c) ||
-		/\bpnpm\s+(run\s+)?test\b/.test(c)
-	);
-}
 
 export function isTestFilePath(pathArg: unknown): boolean {
 	const p = String(pathArg ?? '').replace(/\\/g, '/');
@@ -49,26 +21,6 @@ export function isTestFilePath(pathArg: unknown): boolean {
 		/[\\/][^/]*Tests?[\\/]/i.test(p) ||
 		/[\\/][^/]*Test\.[^/]+$/i.test(p)
 	);
-}
-
-export function extractBuildErrorLines(output: string, limit = 20): string[] {
-	const lines = output
-		.split(/\r?\n/)
-		.map(l => l.trim().replace(/\s+\[[^\]]+\.(cs|fs|vb)proj\]$/i, ''))
-		.filter(
-			l =>
-				/error\s+(CS|RZ|MSB|NU|NETSDK)\d+/i.test(l) ||
-				/: error /i.test(l) ||
-				/^Failed\s+\S+\s*\[/.test(l) ||
-				/^not ok \d+/.test(l)
-		);
-	const generic = lines.length
-		? []
-		: output
-				.split(/\r?\n/)
-				.map(l => l.trim())
-				.filter(l => /\berror\b/i.test(l));
-	return [...new Set([...lines, ...generic])].slice(0, limit);
 }
 
 function hasTaskPlan(): boolean {
@@ -206,17 +158,6 @@ export class GuardrailSession {
 		}
 
 		// Build-after-writes and mass-rewrite are enforced by the oracle and the large-file gate, not by text.
-		if (tool === 'write') {
-			if (this.cfg.oneStackDotnet) {
-				const path = String(args.path ?? '').replace(/\\/g, '/');
-				const content = String(args.content ?? '');
-				if (/\/Views\//i.test(path) && /(^|\n)\s*@page\b/.test(content)) {
-					tips.push(
-						`Stack warning: @page inside Views/ (${path}). Prefer Pages/ for Razor Pages, or remove @page for MVC Views.`
-					);
-				}
-			}
-		}
 
 		if (!tips.length) return null;
 		return tips.map(t => `(note: ${t})`).join('\n');

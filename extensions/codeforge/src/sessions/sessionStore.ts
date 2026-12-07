@@ -40,6 +40,10 @@ export interface SessionMessage {
 	timings?: MessageTimings;
 	/** Structured checkpoint hidden in the chat, still sent to the model. */
 	checkpoint?: string;
+	/** Attachment chips shown under the user bubble. */
+	attachments?: Array<{ label: string; path?: string; kind: string }>;
+	/** What the model saw for this user turn (attachment paths, pasted text) when it differs from content. */
+	llmContent?: string;
 }
 
 export interface ToolTraceEntry {
@@ -208,7 +212,13 @@ export class SessionStore {
 		id: string,
 		role: 'user' | 'assistant',
 		content: string,
-		extra?: { reasoning?: string; timings?: MessageTimings; checkpoint?: string }
+		extra?: {
+			reasoning?: string;
+			timings?: MessageTimings;
+			checkpoint?: string;
+			attachments?: SessionMessage['attachments'];
+			llmContent?: string;
+		}
 	): Promise<ChatSession | undefined> {
 		await this.ensureReady();
 		const all = this.list();
@@ -223,6 +233,8 @@ export class SessionStore {
 		if (extra?.reasoning) message.reasoning = extra.reasoning;
 		if (extra?.timings) message.timings = extra.timings;
 		if (extra?.checkpoint) message.checkpoint = extra.checkpoint;
+		if (extra?.attachments?.length) message.attachments = extra.attachments;
+		if (extra?.llmContent && extra.llmContent !== content) message.llmContent = extra.llmContent;
 		session.messages.push(message);
 		session.updatedAt = new Date().toISOString();
 		if (role === 'user' && session.messages.filter(m => m.role === 'user').length === 1) {

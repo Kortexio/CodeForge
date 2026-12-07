@@ -76,7 +76,7 @@ export function buildToolSystemContract(
 
 	const commands: string[] = [];
 	if (has('shell')) commands.push('shell (cmd.exe)');
-	if (has('dotnet')) commands.push('dotnet for .NET');
+	if (has('dotnet')) commands.push('dotnet');
 	if (has('web_search') || has('web_fetch')) {
 		commands.push('web_search/web_fetch for docs the repo does not contain');
 	}
@@ -166,7 +166,7 @@ export const TOOL_DESCRIPTIONS = {
 	read:
 		'Read a file slice (numbered lines). Use before edit so old_string matches disk. Do not re-read the same span after it is already in tool results — call edit/shell/browser instead. path required; startLine/limit optional (default ~120 lines, max 400).',
 	write:
-		'Create a new file or replace an entire file body. Prefer a short body: for large new files write a minimal skeleton (<60 lines) then grow with edit; for .NET projects prefer the dotnet tool. For small changes to an existing file use edit instead. After a short diagnosis, call write/edit to apply — do not stop at a bug list. Requires path and full content.',
+		'Create a new file or replace an entire file body. Prefer a short body: for large new files write a minimal skeleton (<60 lines) then grow with edit. For small changes to an existing file use edit instead. After a short diagnosis, call write/edit to apply — do not stop at a bug list. Requires path and full content.',
 	edit: [
 		'Surgical replace in an existing file (old_string → new_string).',
 		'Contract: (1) read that path this turn around the change, (2) copy a short unique old_string from the read output without line-number prefixes, (3) set new_string to the replacement.',
@@ -175,7 +175,7 @@ export const TOOL_DESCRIPTIONS = {
 	apply_patch:
 		'Apply a *** Begin Patch *** … *** End Patch *** block (exposed only for gpt-* non-OSS models). Prefer for multi-hunk updates; keep patches focused. Requires patch (or patchText); optional path if the body omits Update File.',
 	dotnet:
-		'.NET CLI structured actions: new | sln_add | add_reference | add_package | build | test. Prefer this over raw shell for dotnet commands. Requires action; other fields depend on action.',
+		'.NET CLI structured actions: new | sln_add | add_reference | add_package | build | test. Prefer this over raw shell for dotnet commands, and prefer new / sln_add / add_reference / add_package over hand-writing .csproj/.sln bodies. Requires action; other fields depend on action.',
 	set_verify_command: [
 		'Record how this workspace is verified: the shell commands that build and test it, run in order from the workspace root (saved to .CodeForge/oracle.json).',
 		'Find them in the project first (README, CI config, build/manifest files, task runners). The harness runs them right away and returns the result. When the Oracle-after-writes guardrail is on, it reruns them after writes and before you finish. A command the shell cannot find is not recorded. Exit code 0 is green. If the project has no build or test at all, pass `none` with the reason instead of commands.',

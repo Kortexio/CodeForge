@@ -156,6 +156,7 @@ import { toolActivityPath, toolActivityTarget } from './activityUi';
 import {
 	NO_VERIFICATION_NOTE,
 	DIAG_ONLY_FINISH_NOTE,
+	planKeepGoingNote,
 	ACK_ECHO_NOTE,
 	EMPTY_TURN_NOTE,
 	finalReplyNote,
@@ -177,6 +178,7 @@ import {
 	countsAsRuntimeObserve,
 	isEffectfulTool,
 	shouldRefuseDiagFinish,
+	shouldRefusePlanFinish,
 	resolveEffectfulTools,
 	shouldRequestRuntimeVerify,
 	shouldRequestSpecSelfCheck,
@@ -199,7 +201,10 @@ import {
 	formatPlanForPrompt,
 	looksLikeScaffoldTask,
 	parseScaffoldPlanJson,
+	planListsPath,
+	readCurrentPlan,
 	resolveCurrentPlan,
+	upsertTaskPlan,
 	type InternalPlan,
 } from './internalPlans';
 import { clipData, clipToolOutput } from './clip';
@@ -242,6 +247,7 @@ import {
 } from './oracle';
 import { appendKindLine } from './toolFailureKind';
 import { createExploreCap, EXPLORE_CAP_REFUSAL, exploreCapEnabled } from './exploreCap';
+import { detectWorkspaceStacks, filterToolsForStacks } from './stackMarkers';
 import {
 	ASK_ALLOWED_TOOLS,
 	buildDotnetCommand,
@@ -1812,13 +1818,13 @@ export const AGENT_TOOLS = [
 
 const AGENT_TOOL_NAMES = new Set(AGENT_TOOLS.map(t => t.function.name));
 
-function allAgentToolNames(mode?: AgentModeDefinition): string[] {
+function allAgentToolNames(mode: AgentModeDefinition | undefined, stacks: ReadonlySet<string>): string[] {
 	const registry = getToolRegistry();
 	const ext = registry
 		.list()
 		.filter(t => toolVisibleInMode(t, mode))
 		.map(t => t.name);
-	return [...new Set([...AGENT_TOOL_NAMES, ...ext])];
+	return filterToolsForStacks([...new Set([...AGENT_TOOL_NAMES, ...ext])], stacks);
 }
 
 function includeHistorySearch(historyRoot: string | undefined): boolean {
@@ -2194,7 +2200,6 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 		notes: [],
 	};
 
-	const openPaths = collectOpenFilePaths(opts.workspaceRoot);
 	const hintedSkillIds = agentMode?.skillHints?.length
 		? skillsMatchingHints(governance.getState().skills, agentMode.skillHints).map(s => s.id)
 		: [];
@@ -2202,7 +2207,6 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 		...(weakProfile && modelProfile.prompt.forcedWeakSkill
 			? ['skill.harness-weak-models']
 			: []),
-		...(openPaths.some(p => /\.cshtml$|\.razor$|\/(Pages|Views)\//i.test(p)) ? ['skill.dotnet-razor'] : []),
 		...hintedSkillIds,
 	];
 	const forcedSkillSection = buildForcedSkillSection(forceSkills);
@@ -2238,16 +2242,32 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 	const mcpAvailableEarly = mcpTools.length > 0;
 	const seedPhase: AgentPhase =
 		opts.basePhase ?? currentPhase(opts.task, { buildRed: false });
-	const seedActiveTools = toolNamesFor(seedPhase, opts.task, {
-		weakProfile,
-		allNames: allAgentToolNames(agentMode),
-		planMode: opts.planMode,
-		coachMode: opts.coachMode,
-		askMode: opts.askMode,
-		exploreOnly: opts.exploreOnly,
-		mcpAvailable: mcpAvailableEarly,
-		toolGroups: enabledToolGroups,
-	});
+	const workspaceStacks = await detectWorkspaceStacks(opts.workspaceRoot);
+	const savedPlanTurn =
+		!!opts.workspaceRoot && !opts.planMode && !opts.askMode && !opts.exploreOnly && !opts.isolated;
+	/** A saved plan is ticked with wiki_write id=task-plan, so the tool comes with the plan. */
+	const withPlanTool = (names: Set<string>, plan: InternalPlan | undefined): Set<string> => {
+		if (plan && savedPlanTurn) names.add('wiki_write');
+		return names;
+	};
+	const earlyPlan = savedPlanTurn
+		? await resolveCurrentPlan(opts.workspaceRoot!, { task: opts.task, sessionId: opts.sessionId }).catch(
+				() => undefined
+			)
+		: undefined;
+	const seedActiveTools = withPlanTool(
+		toolNamesFor(seedPhase, opts.task, {
+			weakProfile,
+			allNames: allAgentToolNames(agentMode, workspaceStacks.stacks),
+			planMode: opts.planMode,
+			coachMode: opts.coachMode,
+			askMode: opts.askMode,
+			exploreOnly: opts.exploreOnly,
+			mcpAvailable: mcpAvailableEarly,
+			toolGroups: enabledToolGroups,
+		}),
+		earlyPlan
+	);
 	const toolContract = buildToolSystemContract(seedActiveTools, {
 		renameSearchRule: modelProfile.prompt.renameSearchRule,
 		shellCmdExeHints: modelProfile.prompt.shellCmdExeHints,
@@ -2283,11 +2303,11 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 		? [
 				'### PLAN MODE (active)',
 				seedActiveTools.has('wiki_write')
-					? 'Explore the repo and write the plan with wiki_write id=task-plan (checklist + Definition of Done). That saves .CodeForge/plans/<id>.plan.md.'
+					? 'Explore the repo and write the plan with wiki_write id=task-plan (checklist + Definition of Done). That saves .CodeForge/plans/<id>.plan.md; calling it again in this session updates the same plan.'
 					: 'Explore the repo and draft a plan (checklist + Definition of Done).',
 				'Draft the feature checks as test files and/or files under .CodeForge/loop/ (production app code stays read-only).',
 				'When you finish, the harness locks those check paths automatically for the next build turn — you do not write checks.lock yourself.',
-				'When the plan is saved, reply with a summary of it and the checks you wrote.',
+				'When the plan is saved, reply with a summary of it and the checks you wrote. That summary ends the turn: implementation starts when the user leaves Plan mode, so do not ask for permission to implement.',
 			].join('\n')
 		: '';
 	const systemBase = [
@@ -2384,6 +2404,8 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 	if (opts.workspaceRoot) {
 		facts = mergeStableFacts(facts, { projectRoots: [opts.workspaceRoot] });
 	}
+	// Stack hints come only from marker files on disk; saved hints may predate that rule.
+	facts = { ...facts, stackHints: workspaceStacks.hints };
 
 	opts.subRuns ??= [];
 	const sm = new AgentStateMachine();
@@ -2811,6 +2833,10 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 	// Scoped to session/task — never inject a stale plan from an unrelated task.
 	let activeInternalPlan: InternalPlan | undefined;
 	let pendingPlanAdvance: Promise<InternalPlan | undefined> | undefined;
+	/** An item status changed or a plan path was written in this turn. */
+	let planWorkThisTurn = false;
+	let planFinishNudges = 0;
+	let askedUserThisTurn = false;
 	let frozenSystem = systemWithMemory;
 	if (
 		opts.workspaceRoot &&
@@ -3130,17 +3156,20 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 				exploreOnly: opts.exploreOnly,
 			});
 			toolCap = toolResultCharCap(contextBudget, toolProfile === 'explore' || toolProfile === 'ask');
-			activeToolNames = toolNamesFor(phase, opts.task, {
-				weakProfile,
-				allNames: allAgentToolNames(agentMode),
-				planMode: opts.planMode,
-				coachMode: opts.coachMode,
-				askMode: opts.askMode,
-				exploreOnly: opts.exploreOnly,
-				mcpAvailable,
-				exploreSubagent: exploreSubagentOn,
-				toolGroups: enabledToolGroups,
-			});
+			activeToolNames = withPlanTool(
+				toolNamesFor(phase, opts.task, {
+					weakProfile,
+					allNames: allAgentToolNames(agentMode, workspaceStacks.stacks),
+					planMode: opts.planMode,
+					coachMode: opts.coachMode,
+					askMode: opts.askMode,
+					exploreOnly: opts.exploreOnly,
+					mcpAvailable,
+					exploreSubagent: exploreSubagentOn,
+					toolGroups: enabledToolGroups,
+				}),
+				activeInternalPlan
+			);
 			if (phase !== lastPhase) {
 				opts.onActivity?.({
 					kind: 'context',
@@ -3749,6 +3778,38 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 					opts.onStatus?.('Continue: apply a change with tools, or reply blocked:…');
 					continue;
 				}
+				const openPlanItems = activeInternalPlan?.items.filter(i => i.status === 'pending') ?? [];
+				if (
+					shouldRefusePlanFinish({
+						planMode: opts.planMode,
+						askMode: opts.askMode,
+						exploreOnly: opts.exploreOnly,
+						coachMode: opts.coachMode,
+						statusQuestion,
+						blocked: !!blocked,
+						askedUser: askedUserThisTurn,
+						pendingItems: openPlanItems.length,
+						planWorkThisTurn,
+						planFinishNudges,
+					}) &&
+					step + 1 < stepBudget
+				) {
+					planFinishNudges += 1;
+					const note = planKeepGoingNote(openPlanItems[0], openPlanItems.length);
+					trace?.info('harness', String(note.length));
+					if (summary.trim()) {
+						proseSoFar = proseSoFar ? `${proseSoFar}\n\n${summary.trim()}` : summary.trim();
+					}
+					messages.push({ role: 'assistant', content: summary });
+					messages.push({ role: 'user', content: note });
+					opts.onActivity?.({
+						kind: 'checkpoint',
+						label: 'Plan has open items — continuing',
+						detail: `[${openPlanItems[0].id}] ${openPlanItems[0].title}`,
+					});
+					opts.onStatus?.(`Continue plan: [${openPlanItems[0].id}] ${openPlanItems[0].title}`);
+					continue;
+				}
 				const changedFiles = successfulWriteCount > 0;
 				let doneNote = '';
 				let loggedExperimentRound = false;
@@ -4238,6 +4299,7 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 				let success: boolean;
 				if (ran.threw) {
 					success = false;
+					loopDetector.recordFailure(output);
 					failedFingerprints.set(fingerprint, priorFails + 1);
 					const threwContent = noteIdenticalCall(fingerprint, output.slice(0, toolCap));
 					messages.push({
@@ -4260,6 +4322,8 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 					return;
 				}
 				success = isToolSuccess(name, output);
+				if (!success) loopDetector.recordFailure(output);
+				else if (name === 'write' || name === 'edit' || name === 'apply_patch') loopDetector.recordSuccessfulWrite();
 				anyToolCount += 1;
 				{
 					const cmdForCap =
@@ -4452,13 +4516,29 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 						const pk = canonicalizePathKey(wp);
 						if (pk) readThisTurn.add(pk);
 					}
-					if (opts.workspaceRoot && writtenPaths.size) {
+					if (activeInternalPlan && typeof args.path === 'string' && planListsPath(activeInternalPlan, args.path)) {
+						planWorkThisTurn = true;
+					}
+					if (opts.workspaceRoot && writtenPaths.size && !opts.isolated) {
 						pendingPlanAdvance = advancePlanAfterWrites(opts.workspaceRoot, writtenPaths, {
 							task: opts.task,
 							sessionId: opts.sessionId,
 						});
 					}
 				}
+				if (
+					name === 'wiki_write' &&
+					success &&
+					String(args.id) === 'task-plan' &&
+					opts.workspaceRoot &&
+					!opts.isolated &&
+					!opts.planMode &&
+					/\bUpdated plan \S+ in \.CodeForge\/plans\//.test(output)
+				) {
+					activeInternalPlan = (await readCurrentPlan(opts.workspaceRoot)) ?? activeInternalPlan;
+					planWorkThisTurn = true;
+				}
+				if (name === 'ask_user' && success) askedUserThisTurn = true;
 				if (name === 'read' && success) {
 					const pk = canonicalizePathKey(String(args.path ?? ''));
 					if (pk) readThisTurn.add(pk);
@@ -4876,7 +4956,7 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 					const contentLines = String(args.content ?? '').split(/\r?\n/).length;
 					if (writeMaxLines > 0 && contentLines > writeMaxLines) {
 						await refuse(
-							`Not written: content is ${contentLines} lines (limit ${writeMaxLines} on weak profile). Write a minimal skeleton (<${largeFileLines} lines), then grow the file with edit one method/block at a time. For .NET projects prefer the dotnet tool (new / sln_add / add_reference).`,
+							`Not written: content is ${contentLines} lines (limit ${writeMaxLines} on weak profile). Write a minimal skeleton (<${largeFileLines} lines), then grow the file with edit one method/block at a time.`,
 							'large write'
 						);
 						continue;
@@ -5378,7 +5458,11 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 							continue;
 						}
 					}
-				} else if (agentToolNeedsUserApproval(name) && !gateApproved) {
+				} else if (
+					agentToolNeedsUserApproval(name) &&
+					!gateApproved &&
+					!(name === 'wiki_write' && String(args.id) === 'task-plan' && !opts.isolated)
+				) {
 					const policy = getApprovalPolicy();
 					if (policy.isAutoApproved(name)) {
 						/* Allow all / auto-approve — no HITL checkpoint */
@@ -5567,6 +5651,7 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 				pendingPlanAdvance = undefined;
 				if (advanced) {
 					activeInternalPlan = advanced;
+					planWorkThisTurn = true;
 					if (advanced.items.some(i => i.status === 'pending')) {
 						messages.push({
 							role: 'user',
@@ -6009,20 +6094,23 @@ async function executeToolCall(
 					.join('\n\n');
 			}
 		case 'wiki_write': {
-				if (String(args.id) === 'task-plan' && opts.planMode && opts.workspaceRoot) {
-					const content = String(args.content ?? '');
-					const items = content
-						.split(/\r?\n/)
-						.map(line => /^\s*[-*]\s+\[[ xX-]\]\s+(.+)$/.exec(line)?.[1]?.trim())
-						.filter((title): title is string => Boolean(title))
-						.slice(0, 8)
-						.map(title => ({ title }));
-					const plan = await createInternalPlan(opts.workspaceRoot, {
-						task: String(args.title || opts.task || 'Plan'),
-						sessionId: opts.sessionId,
-						items: items.length ? items : [{ title: String(args.title || 'Plan') }],
-					});
-					return `Saved plan ${plan.id} to .CodeForge/plans/${plan.id}.plan.md`;
+				if (String(args.id) === 'task-plan' && opts.workspaceRoot && !opts.isolated) {
+					const current = opts.planMode ? undefined : await readCurrentPlan(opts.workspaceRoot);
+					const ownsCurrent =
+						!!current && (!opts.sessionId || !current.sessionId || current.sessionId === opts.sessionId);
+					if (opts.planMode || ownsCurrent) {
+						const { plan, updated } = await upsertTaskPlan(opts.workspaceRoot, {
+							task: String(args.title || current?.task || opts.task || 'Plan'),
+							sessionId: opts.sessionId,
+							content: String(args.content ?? ''),
+						});
+						const done = plan.items.filter(i => i.status !== 'pending').length;
+						const next = plan.items.find(i => i.status === 'pending');
+						return [
+							`${updated ? 'Updated' : 'Saved'} plan ${plan.id} in .CodeForge/plans/${plan.id}.plan.md (${done}/${plan.items.length} items closed).`,
+							next ? `Next item: [${next.id}] ${next.title}` : 'All items are closed.',
+						].join('\n');
+					}
 				}
 				const { ensureProjectWiki } = await import('../memory/projectWiki');
 				await ensureProjectWiki(opts.workspaceRoot);
@@ -8683,18 +8771,4 @@ function defaultBase(provider: string): string {
 	if (provider === 'lmstudio') return 'http://localhost:1234/v1';
 	if (provider === 'vllm') return 'http://localhost:8000/v1';
 	return 'https://api.openai.com/v1';
-}
-
-function collectOpenFilePaths(workspaceRoot?: string): string[] {
-	const paths: string[] = [];
-	const root = workspaceRoot ? workspaceRoot.replace(/\\/g, '/').replace(/\/$/, '') : '';
-	for (const ed of vscode.window.visibleTextEditors) {
-		if (ed.document.uri.scheme !== 'file') continue;
-		const fsPath = ed.document.uri.fsPath.replace(/\\/g, '/');
-		paths.push(fsPath);
-		if (root && fsPath.toLowerCase().startsWith(root.toLowerCase() + '/')) {
-			paths.push(fsPath.slice(root.length + 1));
-		}
-	}
-	return Array.from(new Set(paths));
 }

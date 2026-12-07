@@ -9,7 +9,7 @@ export const LENGTH_CAP_NOTE = [
 	'Do not apologize or repeat yourself. Break the remaining work into smaller pieces.',
 	'Continue with ONE tool call only:',
 	'- For a new large file: write a minimal compilable skeleton (<60 lines), then add pieces with edit.',
-	'- For .NET projects: prefer the dotnet tool (new / sln_add / add_reference) over hand-writing .csproj/.sln.',
+	'- For project scaffolding, prefer the project\'s own CLI generator over hand-writing large config files.',
 	'- Keep tool arguments short; never paste a whole large file in one write/edit.',
 ].join('\n');
 
@@ -101,7 +101,7 @@ export const TRUNCATED_TOOL_JSON_NOTE = [
 	'Retry with ONE native tool call only:',
 	'- Prefer edit with a short unique old_string (3–15 lines) and a short new_string (under ~40 lines).',
 	'- For a new large file: write a minimal skeleton (<60 lines), then grow it with edit one method/block at a time.',
-	'- For .NET solution/project setup: prefer the dotnet tool (new / sln_add / add_reference / add_package) instead of writing large .csproj/.sln bodies.',
+	'- For project scaffolding, prefer the project\'s own CLI generator over writing large config bodies.',
 	'- Arguments must be JSON: {"path":"...","old_string":"...","new_string":"..."}.',
 	'- Do not use XML like <parameter=...> or </new_string>.',
 ].join('\n');
@@ -109,7 +109,7 @@ export const TRUNCATED_TOOL_JSON_NOTE = [
 export const TRUNCATED_TOOL_JSON_FINAL_NOTE = [
 	'Still getting invalid tool JSON from the gateway.',
 	'Read the target file again, then apply one tiny edit (one function or one listener block only).',
-	'If creating projects, switch to the dotnet tool for scaffolding instead of large write payloads.',
+	'If creating projects, use the project\'s own CLI generator for scaffolding instead of large write payloads.',
 	'If you cannot patch safely, reply with a short summary of what is broken and the exact lines to change.',
 ].join('\n');
 
@@ -129,12 +129,12 @@ export function specSelfCheckNote(opts: {
 	const tests = opts.testPaths.slice(0, 8).join(', ') || '(none)';
 	const probeRules = opts.scratchDir
 		? [
-				'Prefer a one-off shell command for these checks. Do not create, edit or delete any file under a test directory (tests/, test/, *.Tests) for these checks.',
+				'Prefer a one-off shell command for these checks. Do not create, edit or delete any file under a test directory (tests/, test/, __tests__/, or the test project) for these checks.',
 				`If you need a script or project, use the scratch directory ${opts.scratchDir}: it is outside the workspace, writes there need no approval, and the harness removes it when this run ends, so there is nothing to clean up.`,
 				'Cover every boundary of every rule in ONE probe: a single scratch program that prints each case (input, expected, actual). Write its files in one response and run it once; do not create one project per rule. For a compiled project, one scratch project that references the changed project is enough. Do not add a project or test file inside the workspace.',
 			]
 		: [
-				'Prefer a one-off shell command for these checks. Do not create, edit or delete any file under a test directory (tests/, test/, *.Tests) for these checks. If you need a temporary file or project, put it outside the workspace (OS temp dir) and delete it before finishing.',
+				'Prefer a one-off shell command for these checks. Do not create, edit or delete any file under a test directory (tests/, test/, __tests__/, or the test project) for these checks. If you need a temporary file or project, put it outside the workspace (OS temp dir) and delete it before finishing.',
 				'If the code cannot be executed with a one-off command (e.g. a compiled project), do not scaffold a new project or test file: the existing test suite is the executable check, and each boundary condition in the source (comparison operator, inclusive/exclusive, date vs date-time) must be re-checked against the spec wording.',
 			];
 	return [
@@ -171,6 +171,15 @@ export const DIAG_ONLY_FINISH_NOTE = [
 	'Call an effectful tool now (edit, write, shell, or browser click/type/navigate) to apply a change, or reply with `blocked: <reason>` if you cannot.',
 	'A bug list or plan alone does not finish the task.',
 ].join('\n');
+
+/** Protocol: the turn worked on a saved plan and tried to stop with items still open (sent once). */
+export function planKeepGoingNote(next: { id: string; title: string }, pendingItems: number): string {
+	return [
+		`The saved plan still has ${pendingItems} open item(s). Next item: [${next.id}] ${next.title}`,
+		'The plan already authorizes every item on it. Start the next item now with tools, in this turn; do not ask for confirmation.',
+		'If that item is already done, tick it with wiki_write id=task-plan (`- [x]`). If it cannot be done, reply with `blocked: <reason>`.',
+	].join('\n');
+}
 
 /**
  * One-shot: build/test green is not enough for runnable apps — launch and observe.

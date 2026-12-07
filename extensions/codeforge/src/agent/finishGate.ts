@@ -119,6 +119,37 @@ export function shouldRefuseDiagFinish(input: DiagFinishGateInput): boolean {
 	return true;
 }
 
+export type PlanFinishGateInput = {
+	planMode?: boolean;
+	askMode?: boolean;
+	exploreOnly?: boolean;
+	coachMode?: boolean;
+	statusQuestion?: boolean;
+	blocked?: boolean;
+	/** ask_user was answered in this turn: the person already steered it. */
+	askedUser?: boolean;
+	/** Open items left in the current saved plan. */
+	pendingItems: number;
+	/** An item status changed or a plan path was written in this turn. */
+	planWorkThisTurn: boolean;
+	/** How many times this refusal already fired in this turn. */
+	planFinishNudges: number;
+};
+
+/**
+ * One refusal per turn when the turn worked on a saved plan and stops with items still open.
+ * The plan is the authorization for all its items, so the next one starts without asking.
+ */
+export function shouldRefusePlanFinish(input: PlanFinishGateInput): boolean {
+	if (input.planMode || input.askMode || input.exploreOnly || input.coachMode || input.statusQuestion) {
+		return false;
+	}
+	if (input.blocked || input.askedUser) return false;
+	if (!input.planWorkThisTurn) return false;
+	if (input.pendingItems < 1) return false;
+	return input.planFinishNudges < 1;
+}
+
 export type SpecSelfCheckInput = {
 	planMode?: boolean;
 	askMode?: boolean;

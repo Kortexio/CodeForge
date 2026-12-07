@@ -57,6 +57,26 @@ export interface PendingAttachment {
 	url?: string;
 	/** Structured payload for custom kinds. */
 	data?: unknown;
+	/** File or folder inside the workspace: the model gets the path and reads it with tools. */
+	onDisk?: boolean;
+	/** onDisk folder (listed with tools, not read). */
+	directory?: boolean;
+}
+
+export interface AttachmentChip {
+	label: string;
+	/** Set only for workspace files and folders (the chip opens them). */
+	path?: string;
+	kind: AttachmentKind;
+}
+
+/** Workspace-relative path when the uri is inside an open workspace folder. */
+function workspaceRelative(uri: vscode.Uri): string | undefined {
+	for (const folder of vscode.workspace.workspaceFolders ?? []) {
+		const rel = path.relative(folder.uri.fsPath, uri.fsPath);
+		if (rel && !rel.startsWith('..') && !path.isAbsolute(rel)) return rel.replace(/\\/g, '/');
+	}
+	return undefined;
 }
 
 const MAX_ATTACHMENTS = 8;
@@ -172,19 +192,21 @@ export async function attachmentsFromUris(
 				continue;
 			}
 			const stat = await vscode.workspace.fs.stat(uri);
+			const inWorkspace = workspaceRelative(uri);
 			if (stat.type & vscode.FileType.Directory) {
 				out.push({
 					id: newId(),
 					kind: 'uri',
 					label: vscode.workspace.asRelativePath(uri) + '/',
-					path: vscode.workspace.asRelativePath(uri),
+					path: inWorkspace ?? vscode.workspace.asRelativePath(uri),
 					url: uri.toString(),
 					text: `(directory) ${vscode.workspace.asRelativePath(uri)}`,
+					...(inWorkspace ? { onDisk: true, directory: true } : {}),
 				});
 				continue;
 			}
 			const bytes = Buffer.from(await vscode.workspace.fs.readFile(uri));
-			const rel = vscode.workspace.asRelativePath(uri);
+			const rel = inWorkspace ?? vscode.workspace.asRelativePath(uri);
 			const ext = path.extname(uri.fsPath).toLowerCase();
 			if (IMAGE_EXT.has(ext) || looksLikeImage(bytes)) {
 				if (!canAttachImages) {
@@ -205,6 +227,7 @@ export async function attachmentsFromUris(
 					path: rel,
 					mime,
 					dataUrl: `data:${mime};base64,${bytes.toString('base64')}`,
+					...(inWorkspace ? { onDisk: true } : {}),
 				});
 				continue;
 			}
@@ -216,7 +239,7 @@ export async function attachmentsFromUris(
 					kind: 'text',
 					label: rel,
 					path: rel,
-					text: text.slice(0, MAX_TEXT_CHARS),
+					...(inWorkspace ? { onDisk: true } : { text: text.slice(0, MAX_TEXT_CHARS) }),
 				});
 			} else {
 				out.push({
@@ -225,6 +248,7 @@ export async function attachmentsFromUris(
 					label: rel,
 					path: rel,
 					text: `(binary file, ${bytes.length} bytes) — use tools to inspect if needed`,
+					...(inWorkspace ? { onDisk: true } : {}),
 				});
 			}
 		} catch (err) {
@@ -301,11 +325,20 @@ export function buildAttachmentPayload(attachments: PendingAttachment[]): {
 	textBlock: string;
 	images: Array<{ mime: string; dataUrl: string; label: string }>;
 	displaySummary: string;
+	chips: AttachmentChip[];
 } {
 	const parts: string[] = [];
 	const images: Array<{ mime: string; dataUrl: string; label: string }> = [];
 	for (const a of attachments) {
-		if (a.kind === 'image' && a.dataUrl) {
+		if (a.onDisk && a.path && a.kind !== 'image') {
+			if (a.directory) {
+				parts.push(`### Attached folder: ${a.path}\nNot inlined. Call list on this path before relying on its contents.`);
+			} else if (a.kind === 'text') {
+				parts.push(`### Attached file: ${a.path}\nNot inlined. Call read on this path before relying on its contents.`);
+			} else {
+				parts.push(`### Attached file: ${a.path}\n${a.text ?? 'Not inlined.'}`);
+			}
+		} else if (a.kind === 'image' && a.dataUrl) {
 			images.push({
 				mime: a.mime || 'image/png',
 				dataUrl: a.dataUrl,
@@ -325,7 +358,31 @@ export function buildAttachmentPayload(attachments: PendingAttachment[]): {
 		textBlock: parts.join('\n\n'),
 		images,
 		displaySummary: attachments.map(a => a.label).join(', '),
+		chips: attachments.map(a => ({ label: a.label, ...(a.onDisk && a.path ? { path: a.path } : {}), kind: a.kind })),
 	};
+}
+
+/**
+ * One user turn: the bubble shows the typed text plus chips; the model (this turn and the
+ * history of later turns) gets the text plus the attachment block.
+ */
+export function composeUserTurn(
+	task: string,
+	attachments: PendingAttachment[]
+): {
+	bubble: string;
+	llmContent: string;
+	agentTask: string;
+	images: Array<{ mime: string; dataUrl: string; label: string }>;
+	chips: AttachmentChip[];
+} {
+	if (!attachments.length) return { bubble: task, llmContent: task, agentTask: task, images: [], chips: [] };
+	const payload = buildAttachmentPayload(attachments);
+	const agentTask = payload.textBlock ? `${task}\n\n${payload.textBlock}` : task;
+	const llmContent = payload.images.length
+		? `${agentTask}\n\n(Attached images: ${payload.images.map(i => i.label || 'image').join(', ')})`
+		: agentTask;
+	return { bubble: task, llmContent, agentTask, images: payload.images, chips: payload.chips };
 }
 
 function hasNul(text: string): boolean {

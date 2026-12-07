@@ -88,18 +88,16 @@ export class TraceService {
 		tokensIn?: number;
 		tokensOut?: number;
 		detail?: string;
+		/** Only from a price the server declares; local servers have none. */
+		costEstimate?: number;
 	}): void {
-		const cost =
-			opts.tokensIn !== undefined && opts.tokensOut !== undefined
-				? opts.tokensIn * 0.000001 + opts.tokensOut * 0.000003
-				: undefined;
 		this.record({
 			type: 'llm',
 			label: opts.label,
 			durationMs: opts.durationMs,
 			tokensIn: opts.tokensIn,
 			tokensOut: opts.tokensOut,
-			costEstimate: cost,
+			costEstimate: opts.costEstimate,
 			detail: opts.detail,
 		});
 	}
@@ -142,7 +140,8 @@ export class TraceService {
 		const tools = this.events.filter(e => e.type === 'tool');
 		const tokensIn = llms.reduce((s, e) => s + (e.tokensIn ?? 0), 0);
 		const tokensOut = llms.reduce((s, e) => s + (e.tokensOut ?? 0), 0);
-		const cost = llms.reduce((s, e) => s + (e.costEstimate ?? 0), 0);
+		const priced = llms.filter(e => e.costEstimate !== undefined);
+		const cost = priced.reduce((s, e) => s + (e.costEstimate ?? 0), 0);
 		const llmMs = llms.reduce((s, e) => s + (e.durationMs ?? 0), 0);
 		const toolMs = tools.reduce((s, e) => s + (e.durationMs ?? 0), 0);
 
@@ -151,7 +150,7 @@ export class TraceService {
 			`Events: ${this.events.length} | LLM calls: ${llms.length} | Tools: ${tools.length}`
 		);
 		this.output.appendLine(
-			`Tokens in/out: ${tokensIn}/${tokensOut} | Est. cost: $${cost.toFixed(4)}`
+			`Tokens in/out: ${tokensIn}/${tokensOut}${priced.length ? ` | Est. cost: $${cost.toFixed(4)}` : ''}`
 		);
 		this.output.appendLine(`LLM time: ${llmMs}ms | Tool time: ${toolMs}ms`);
 		if (this.runFile) {
@@ -176,7 +175,9 @@ export class TraceService {
 			event.costEstimate !== undefined ? `$${event.costEstimate.toFixed(4)}` : undefined,
 		].filter(Boolean);
 		let line = parts.join(' ');
-		if (detailed && event.detail) {
+		if (event.type === 'error' && event.detail) {
+			line += ` | ${event.detail.slice(0, 300)}`;
+		} else if (detailed && event.detail) {
 			line += ` | ${event.detail.slice(0, 200)}`;
 		}
 		return line;
