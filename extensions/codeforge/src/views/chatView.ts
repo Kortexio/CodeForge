@@ -13,6 +13,7 @@ import { VSCodeAIBridge } from '../bridge/vscodeBridge';
 import { AiSettingsStore } from '../settings/aiSettingsStore';
 import { runAgentWithTools, AgentActivityEvent, type AgentLoopOptions } from '../agent/agentLoop';
 import {
+	compactionActivityLabel,
 	isHarnessActivity,
 	isProtocolNoiseLabel,
 	phaseActivityId,
@@ -36,7 +37,7 @@ import {
 } from '../agent/visionRouting';
 import { SessionStore, type MessageTimings, type SessionMessage } from '../sessions/sessionStore';
 import { searchSessions, stateDbEnabled } from '../storage/stateDb';
-import { splitStructuredSummary } from '../agent/structuredCompaction';
+import { splitStructuredSummary, stripCheckpointForChat } from '../agent/structuredCompaction';
 import { getApprovalPolicy, PermissionLevel } from '../policy/approvalPolicy';
 import { ensureWorkspaceIndex, getIndexedCount } from '../intelligence/workspaceIndex';
 import { onWorkspaceIndexReady } from '../intelligence/indexWatcher';
@@ -811,6 +812,9 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
 					await vscode.commands.executeCommand('codeforge.openSettings');
 					this.pushConfig();
 					break;
+				case 'openAgentsWindow':
+					await vscode.commands.executeCommand('codeforge.openAgentsWindow');
+					break;
 				case 'cancel':
 					await this.cancelTask();
 					break;
@@ -1217,11 +1221,11 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
 					continueAvailable: loopExit === 'budget',
 					checkpoint: split.checkpoint,
 				};
-				this.updateLastMessage('assistant', reply, undefined, extra);
+				this.updateLastMessage('assistant', split.prose, undefined, extra);
 				await this._sessions.appendMessage(
 					this._currentSessionId,
 					'assistant',
-					reply,
+					split.prose,
 					{ reasoning: extra.reasoning, timings: extra.timings, checkpoint: split.checkpoint }
 				);
 				await this._sessions.updateState(
@@ -1388,7 +1392,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
 	}
 
 	private async drainQueue(): Promise<void> {
-		const next = this._queue.shiftFollowUp();
+		const next = this._queue.takeNextAfterTurn();
 		this.pushQueue();
 		if (!next) return;
 		await this.handleUserMessage(next.text, next.mode as AgentMode | undefined);
@@ -1557,7 +1561,12 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
 			});
 			this.pushConfig();
 		}
-		return effectiveContextBudget(configured, cachedLlamaSlots(serverId, model));
+		const caps = cachedLlamaSlots(serverId, model);
+		const budget = effectiveContextBudget(configured, caps);
+		if (caps && caps.slotContext >= 2048 && caps.slotContext !== configured) {
+			void this._store.applyServerNumCtx(serverId, caps.slotContext);
+		}
+		return budget;
 	}
 
 	private getModelLabel(): string {
@@ -1752,12 +1761,26 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
 				this._turnReasoning = this._turnReasoning
 					? `${this._turnReasoning}\n\n${event.detail}`
 					: event.detail;
-				const last = this._messages[this._messages.length - 1];
-				if (last?.role === 'assistant') {
-					last.reasoning = this._turnReasoning;
-					this.updateView();
-				}
 			}
+			this.upsertTimelineItem({
+				id: `thought:${this._currentTurn}`,
+				kind: 'thought',
+				label: 'Thought',
+				detail: this._turnReasoning,
+				toolCallId: `thought:${this._currentTurn}`,
+				toolStatus: 'ok',
+			});
+			return;
+		}
+		if (event.kind === 'prose') {
+			this.upsertTimelineItem({
+				id: event.toolCallId || `prose:${this._currentTurn}:${Date.now()}`,
+				kind: 'prose',
+				label: event.label,
+				detail: event.detail,
+				toolCallId: event.toolCallId,
+				toolStatus: 'ok',
+			});
 			return;
 		}
 		if (event.kind === 'protocol') return;
@@ -1768,25 +1791,23 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
 		}
 
 		if (event.kind === 'thinking' || event.kind === 'compact' || event.kind === 'context') {
+			const compactLabel =
+				event.kind === 'compact'
+					? compactionActivityLabel(event.toolStatus, label)
+					: undefined;
 			this.setPendingLiveStatus(
-				label ||
-					(event.kind === 'compact'
-						? 'Compacting…'
-						: event.kind === 'context'
-							? 'Gathering context…'
-							: 'Thinking…')
+				compactLabel ||
+					label ||
+					(event.kind === 'context' ? 'Gathering context…' : 'Thinking…')
 			);
 			this.upsertTimelineItem({
 				id: phaseActivityId(event.kind, event.toolCallId),
 				kind: event.kind,
 				harness: isHarnessActivity(event),
 				label:
+					compactLabel ||
 					label ||
-					(event.kind === 'compact'
-						? 'Compacting…'
-						: event.kind === 'context'
-							? 'Gathering context…'
-							: 'Thinking…'),
+					(event.kind === 'context' ? 'Gathering context…' : 'Thinking…'),
 				detail: event.detail,
 				toolCallId: phaseActivityId(event.kind, event.toolCallId),
 				toolStatus: event.toolStatus || 'ok',
@@ -2861,8 +2882,9 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
 		this._lastStreamPaint = now;
 		const last = this._messages[this._messages.length - 1];
 		if (!last || last.role !== 'assistant' || last.status !== 'pending') return;
-		if (last.content === text) return;
-		last.content = text;
+		const next = stripCheckpointForChat(text);
+		if (last.content === next) return;
+		last.content = next;
 		// Keep liveStatus — prosa must not hide the current step.
 		this.updateView();
 	}

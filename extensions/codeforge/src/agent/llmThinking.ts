@@ -12,7 +12,7 @@
 
 /** Model ids that commonly default thinking ON or honor enable_thinking. */
 const THINKING_MODEL_RE =
-	/\b(qwen3|qwq|deepseek-?r1|r1-|bonsai|gemma-?4|gpt-?oss|hydra|ornith|thinking|reasoner)\b/i;
+	/\b(qwen4|qwen3|qwq|deepseek-?r1|r1-|bonsai|gemma-?4|gpt-?oss|hydra|ornith|thinking|reasoner)\b/i;
 
 /** Name heuristic — fallback for models with no measured `thinking.supported`. */
 export function modelLikelySupportsThinking(model: string | undefined): boolean {
@@ -84,45 +84,60 @@ export function llmThinkingRequestFields(input: ThinkingRoundInput): Record<stri
 	return {};
 }
 
-export type SamplingProfileSlice = {
-	plan: { temperature: number; top_p: number };
-	toolThinking: { temperature: number; top_p: number; presence_penalty: number };
-	toolReasoning?: { temperature: number; top_p: number; presence_penalty: number };
-	plain: { temperature: number; top_p: number };
+/** One sampling mode in a ModelProfile (optional knobs omitted when unset). */
+export type ProfileSamplingFields = {
+	temperature: number;
+	top_p: number;
+	top_k?: number;
+	presence_penalty?: number;
+	repeat_penalty?: number;
+	min_p?: number;
+	dry_multiplier?: number;
 };
+
+export type SamplingProfileSlice = {
+	plan: ProfileSamplingFields;
+	toolThinking: ProfileSamplingFields & { presence_penalty: number };
+	toolReasoning?: ProfileSamplingFields & { presence_penalty: number };
+	plain: ProfileSamplingFields;
+};
+
+export type LlmSamplingOptions = ProfileSamplingFields;
+
+function pickSamplingFields(s: ProfileSamplingFields): LlmSamplingOptions {
+	const out: LlmSamplingOptions = { temperature: s.temperature, top_p: s.top_p };
+	if (typeof s.top_k === 'number') out.top_k = s.top_k;
+	if (typeof s.presence_penalty === 'number') out.presence_penalty = s.presence_penalty;
+	if (typeof s.repeat_penalty === 'number') out.repeat_penalty = s.repeat_penalty;
+	if (typeof s.min_p === 'number') out.min_p = s.min_p;
+	if (typeof s.dry_multiplier === 'number') out.dry_multiplier = s.dry_multiplier;
+	return out;
+}
 
 /** Sampling aligned with Qwen non-thinking vs thinking recommendations (or ModelProfile). */
 export function llmSamplingOptions(
 	input: ThinkingRoundInput,
 	profile?: SamplingProfileSlice
-): {
-	temperature: number;
-	top_p: number;
-	presence_penalty?: number;
-} {
+): LlmSamplingOptions {
 	const samp = profile ?? {
 		plan: { temperature: 0.6, top_p: 0.95 },
 		toolThinking: { temperature: 0.7, top_p: 0.8, presence_penalty: 0 },
 		plain: { temperature: 0.2, top_p: 1 },
 	};
 	if (input.planMode && shouldEnableThinking(input)) {
-		return { temperature: samp.plan.temperature, top_p: samp.plan.top_p };
+		return pickSamplingFields(samp.plan);
 	}
 	if (shouldEnableThinking(input)) {
 		// Tool rounds with thinking: own slice, so enabling thinking does not also widen sampling.
 		const s = samp.toolReasoning ?? samp.toolThinking;
-		return { temperature: s.temperature, top_p: s.top_p, presence_penalty: s.presence_penalty };
+		return pickSamplingFields(s);
 	}
 	if (shouldDisableThinking(input) || supportsThinking(input)) {
 		// Non-thinking / tool rounds. presence_penalty stays 0 by default: tool calls must
 		// repeat tokens (</parameter>, old_string copied into new_string).
-		return {
-			temperature: samp.toolThinking.temperature,
-			top_p: samp.toolThinking.top_p,
-			presence_penalty: samp.toolThinking.presence_penalty,
-		};
+		return pickSamplingFields(samp.toolThinking);
 	}
-	return { temperature: samp.plain.temperature, top_p: samp.plain.top_p };
+	return pickSamplingFields(samp.plain);
 }
 
 /**
@@ -206,6 +221,22 @@ export function splitThinkContent(raw: string): { content: string; reasoning: st
 
 export function stripThinkBlocks(raw: string): string {
 	return splitThinkContent(raw).content;
+}
+
+/**
+ * Cursor / Claude Focus: the user reads `content` only on a round with no tools (the answer).
+ * A tool round's `content` is planning — fold it into `thought` so it is not the chat body.
+ */
+export function visibleToolRoundText(input: {
+	content: string;
+	thought: string;
+	hasToolCalls: boolean;
+}): { content: string; thought: string } {
+	const content = String(input.content ?? '').trim();
+	const thought = String(input.thought ?? '').trim();
+	if (!input.hasToolCalls) return { content, thought };
+	const folded = [thought, content].filter(Boolean).join('\n\n');
+	return { content: '', thought: folded };
 }
 
 type MsgLike = {

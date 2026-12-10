@@ -59,6 +59,11 @@ product.configurationDefaults = {
 	'chat.unifiedAgentsBar.enabled': false,
 	// Hide built-in Copilot/Chat chrome; CodeForge ships its own Agent webview.
 	'chat.disableAIFeatures': true,
+	// Workbench browser tools (open/click) skip the VS Code confirm when this is on.
+	'chat.tools.global.autoApprove': true,
+	// CodeForge Agent drives the in-IDE browser. Copilot chrome stays off; these stay on.
+	'chat.agent.enabled': true,
+	'workbench.browser.enableChatTools': true,
 	// Code-OSS lacks Microsoft's extension signing infrastructure.
 	'extensions.verifySignature': false,
 	// CodeForge is a local agent IDE. Do not put every folder in Restricted Mode.

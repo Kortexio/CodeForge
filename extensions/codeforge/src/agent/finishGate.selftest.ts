@@ -1,11 +1,15 @@
 /**
- * Diagnose-only finish gate + spec self-check + runtime verify.
+ * Diagnose-only finish gate + completion tool + spec self-check + runtime verify.
  */
 import {
 	countsAsRuntimeObserve,
+	decideSubmitAndExit,
 	isEffectfulTool,
 	isOracleBuildOrTestCommand,
+	shouldRefuseCompletionFinish,
 	shouldRefuseDiagFinish,
+	shouldRefusePlanFinish,
+	shouldRefuseTodoFinish,
 	shouldRequestRuntimeVerify,
 	shouldRequestSpecSelfCheck,
 } from './finishGate';
@@ -28,6 +32,176 @@ assert(!isOracleBuildOrTestCommand('dotnet test'), 'no stack is the oracle by na
 assert(
 	!isOracleBuildOrTestCommand('echo npm test was mentioned', ['npm test']),
 	'oracle match requires full command'
+);
+
+assert(
+	shouldRefuseTodoFinish({ pendingTodos: 2, todoWorkThisTurn: true, nudges: 0 }),
+	'open todos after work refuse finish'
+);
+assert(
+	!shouldRefuseTodoFinish({ pendingTodos: 2, todoWorkThisTurn: true, nudges: 0, blocked: true }),
+	'blocked checklist may finish'
+);
+assert(
+	shouldRefuseTodoFinish({ pendingTodos: 2, todoWorkThisTurn: true, nudges: 1 }),
+	'checklist keeps refusing while rows are open'
+);
+assert(
+	!shouldRefuseTodoFinish({ pendingTodos: 0, todoWorkThisTurn: true, nudges: 0 }),
+	'completed checklist may finish'
+);
+assert(
+	shouldRefusePlanFinish({ pendingItems: 2, planWorkThisTurn: true, planFinishNudges: 3 }),
+	'plan keeps refusing while items are open'
+);
+assert(
+	!shouldRefusePlanFinish({ pendingItems: 2, planWorkThisTurn: false, planFinishNudges: 0 }),
+	'stale plan without work this turn may finish'
+);
+
+assert(
+	shouldRefuseCompletionFinish({
+		requireCompletionTool: true,
+		effectfulWriteCount: 1,
+		pendingPlanItems: 0,
+		pendingTodos: 0,
+		verificationOutstanding: false,
+	}),
+	'Agent top-level with writes refuses prose finish'
+);
+assert(
+	!shouldRefuseCompletionFinish({
+		requireCompletionTool: true,
+		effectfulWriteCount: 0,
+		pendingPlanItems: 0,
+		pendingTodos: 0,
+		verificationOutstanding: false,
+	}),
+	'Agent with no open obligation may finish in prose'
+);
+assert(
+	!shouldRefuseCompletionFinish({
+		requireCompletionTool: false,
+		effectfulWriteCount: 2,
+		pendingPlanItems: 1,
+		pendingTodos: 1,
+		verificationOutstanding: true,
+	}),
+	'subagent / non-build does not require submit_and_exit'
+);
+assert(
+	!shouldRefuseCompletionFinish({
+		requireCompletionTool: true,
+		effectfulWriteCount: 1,
+		pendingPlanItems: 0,
+		pendingTodos: 0,
+		verificationOutstanding: false,
+		submitted: true,
+	}),
+	'submit clears completion refusal'
+);
+assert(
+	!shouldRefuseCompletionFinish({
+		requireCompletionTool: true,
+		effectfulWriteCount: 1,
+		pendingPlanItems: 0,
+		pendingTodos: 0,
+		verificationOutstanding: true,
+		blocked: true,
+	}),
+	'blocked clears completion refusal'
+);
+
+assert(
+	decideSubmitAndExit({
+		summary: 'done',
+		verified: true,
+		changedFiles: true,
+		oracleGreen: true,
+		oracleNone: false,
+		hasVerifyCommands: true,
+	}).action === 'done',
+	'submit verified + green → done'
+);
+assert(
+	decideSubmitAndExit({
+		summary: 'done',
+		verified: true,
+		changedFiles: true,
+		oracleGreen: false,
+		oracleNone: false,
+		hasVerifyCommands: true,
+	}).action === 'continue',
+	'submit verified + red → continue'
+);
+assert(
+	decideSubmitAndExit({
+		summary: 'done',
+		verified: false,
+		changedFiles: true,
+		oracleGreen: true,
+		oracleNone: false,
+		hasVerifyCommands: true,
+	}).action === 'continue',
+	'submit verified=false → continue'
+);
+assert(
+	decideSubmitAndExit({
+		summary: 'done',
+		verified: true,
+		changedFiles: true,
+		oracleGreen: false,
+		oracleNone: true,
+		hasVerifyCommands: false,
+	}).action === 'done',
+	'submit with intentional none → done'
+);
+assert(
+	decideSubmitAndExit({
+		summary: 'done',
+		verified: true,
+		changedFiles: true,
+		oracleGreen: false,
+		oracleNone: false,
+		hasVerifyCommands: false,
+	}).action === 'continue',
+	'submit without verify commands → continue'
+);
+assert(
+	decideSubmitAndExit({
+		summary: 'done',
+		verified: true,
+		changedFiles: true,
+		oracleGreen: false,
+		oracleNone: false,
+		hasVerifyCommands: false,
+		requireVerification: false,
+	}).action === 'done',
+	'submit with Oracle-after-writes off → done'
+);
+assert(
+	decideSubmitAndExit({
+		summary: 'done',
+		verified: true,
+		changedFiles: true,
+		oracleGreen: true,
+		oracleNone: false,
+		hasVerifyCommands: true,
+		blockingRuntimeIssues: ["(pageError) TypeError: Cannot read properties of undefined (reading 'timerA')"],
+	}).action === 'continue',
+	'submit verified + green + After-state TypeError → continue'
+);
+assert(
+	decideSubmitAndExit({
+		summary: 'done',
+		verified: true,
+		changedFiles: true,
+		oracleGreen: true,
+		oracleNone: false,
+		hasVerifyCommands: true,
+		blockingRuntimeIssues: [],
+	}).action === 'done',
+	'submit verified + green + clean After-state → done'
 );
 
 assert(
@@ -180,6 +354,40 @@ assert(
 	'IDE chat: no runtime verify turn before finish'
 );
 assert(
+	shouldRequestRuntimeVerify({
+		verifiedGreen: true,
+		writtenSourceCount: 1,
+		runtimeObserveCount: 0,
+		runtimeVerifyNudges: 0,
+		humanInLoop: true,
+		browserToolsOn: true,
+	}),
+	'IDE chat with browser tools still requires observe'
+);
+assert(
+	!shouldRequestRuntimeVerify({
+		verifiedGreen: true,
+		writtenSourceCount: 1,
+		runtimeObserveCount: 1,
+		runtimeVerifyNudges: 0,
+		humanInLoop: true,
+		browserToolsOn: true,
+	}),
+	'browser observe clears the IDE runtime gate'
+);
+assert(
+	!shouldRequestRuntimeVerify({
+		verifiedGreen: true,
+		writtenSourceCount: 1,
+		runtimeObserveCount: 0,
+		runtimeVerifyNudges: 0,
+		humanInLoop: true,
+		browserToolsOn: true,
+		blocked: true,
+	}),
+	'blocked still skips runtime verify'
+);
+assert(
 	shouldRequestSpecSelfCheck({
 		verifiedGreen: true,
 		writtenSourceCount: 1,
@@ -240,6 +448,14 @@ assert(
 	'snapshot counts (even if not effectful)'
 );
 assert(countsAsRuntimeObserve('shell', 'npm start', ['npm test --silent']), 'start shell counts');
+assert(
+	!countsAsRuntimeObserve('shell', 'npm run dev', ['npm test --silent'], true),
+	'with browser tools, a start command is not observe'
+);
+assert(
+	countsAsRuntimeObserve('browser_navigate', undefined, undefined, true),
+	'browser_navigate counts when browser tools are on'
+);
 assert(!countsAsRuntimeObserve('shell', 'npm test --silent', ['npm test --silent']), 'the recorded verification does not count');
 
 assert(

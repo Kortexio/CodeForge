@@ -1,7 +1,7 @@
 /**
  * CodeForge AI - Approval Dialog
  *
- * Cursor-like HITL: Accept once, Allow all file edits (session/always), Deny.
+ * Cursor-like HITL: Accept once, Allow all file edits / browser (session/always), Deny.
  */
 
 import * as vscode from 'vscode';
@@ -18,7 +18,14 @@ export interface ApprovalRequest {
 
 export interface ApprovalResult {
 	approved: boolean;
-	scope: 'once' | 'session' | 'always' | 'edits-session' | 'edits-always';
+	scope:
+		| 'once'
+		| 'session'
+		| 'always'
+		| 'edits-session'
+		| 'edits-always'
+		| 'browser-session'
+		| 'browser-always';
 }
 
 let approvalDialogDepth = 0;
@@ -44,9 +51,12 @@ export class ApprovalDialog {
 			const titled: ApprovalRequest = request.sessionTitle
 				? { ...request, reason: `Session "${request.sessionTitle}": ${request.reason}` }
 				: request;
-			const isEdit = EDIT_TOOLS.has(request.tool.toLowerCase());
-			if (isEdit) {
+			const toolKey = request.tool.toLowerCase();
+			if (EDIT_TOOLS.has(toolKey)) {
 				return await ApprovalDialog.showForEdits(titled);
+			}
+			if (getApprovalPolicy().isBrowserTool(toolKey)) {
+				return await ApprovalDialog.showForBrowser(titled);
 			}
 			return await ApprovalDialog.showGeneric(titled);
 		} finally {
@@ -116,6 +126,67 @@ export class ApprovalDialog {
 				4000
 			);
 			return { approved: true, scope: 'edits-session' };
+		}
+
+		return { approved: true, scope: 'once' };
+	}
+
+	/** Cursor-style prompts for in-IDE browser_* tools (one grant covers the family). */
+	private static async showForBrowser(request: ApprovalRequest): Promise<ApprovalResult> {
+		const policy = getApprovalPolicy();
+		const url = typeof request.arguments.url === 'string' ? request.arguments.url : '';
+		const message = [
+			request.reason,
+			`Tool: ${request.tool}`,
+			url ? `URL: ${url}` : '',
+			'',
+			'Allow the in-IDE browser? One grant covers navigate, click, type, and related browser tools. Desktop computer_* stays separate.',
+		]
+			.filter(Boolean)
+			.join('\n');
+
+		const accept: vscode.MessageItem = { title: 'Accept' };
+		const allowSession: vscode.MessageItem = { title: 'Allow Browser (Session)' };
+		const allowAlways: vscode.MessageItem = { title: 'Allow Browser (Always)' };
+		const allowAll: vscode.MessageItem = { title: 'Allow All' };
+		const deny: vscode.MessageItem = { title: 'Reject', isCloseAffordance: true };
+
+		const result = await vscode.window.showInformationMessage(
+			message,
+			{ modal: true },
+			accept,
+			allowSession,
+			allowAlways,
+			allowAll,
+			deny
+		);
+
+		if (!result || result === deny || result.title === 'Reject') {
+			return { approved: false, scope: 'once' };
+		}
+
+		if (result === allowAll || result.title === 'Allow All') {
+			await policy.setGlobalAllowAll(true);
+			void vscode.window.setStatusBarMessage('CodeForge: Allow all tools enabled', 4000);
+			return { approved: true, scope: 'always' };
+		}
+
+		if (result === allowAlways || result.title === 'Allow Browser (Always)') {
+			await policy.allowAllBrowser('always');
+			void vscode.window.setStatusBarMessage(
+				'CodeForge: browser tools allowed (always)',
+				4000
+			);
+			return { approved: true, scope: 'browser-always' };
+		}
+
+		if (result === allowSession || result.title === 'Allow Browser (Session)') {
+			await policy.allowAllBrowser('session');
+			void vscode.window.setStatusBarMessage(
+				'CodeForge: browser tools allowed (this session)',
+				4000
+			);
+			return { approved: true, scope: 'browser-session' };
 		}
 
 		return { approved: true, scope: 'once' };

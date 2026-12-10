@@ -8,6 +8,10 @@ import * as path from 'path';
 import { modelProfileDir, modelProfilesRoot } from '../storage/paths';
 import { applyOnlineHysteresis } from './profileHysteresis';
 import { EFFECTFUL_TOOLS } from './finishGate';
+import type { ProfileSamplingFields } from './llmThinking';
+
+/** Re-export for callers that only touch model profiles. */
+export type ProfileSamplingSlice = ProfileSamplingFields;
 
 export type ModelProfileRef = {
 	serverId: string;
@@ -121,17 +125,9 @@ export function applyProfileEditorPatch(
 		}
 	}
 	const samp = patch.sampling;
-	if (samp?.plan) {
-		if (samp.plan.temperature !== undefined) {
-			next.sampling.plan.temperature = clampNumber(samp.plan.temperature, next.sampling.plan.temperature, 0, 2);
-		}
-		if (samp.plan.top_p !== undefined) {
-			next.sampling.plan.top_p = clampNumber(samp.plan.top_p, next.sampling.plan.top_p, 0, 1);
-		}
-	}
 	const patchSlice = (
-		target: { temperature: number; top_p: number; presence_penalty?: number },
-		src: Partial<{ temperature: number; top_p: number; presence_penalty: number }> | undefined
+		target: ProfileSamplingFields,
+		src: Partial<ProfileSamplingFields> | undefined
 	) => {
 		if (!src) return;
 		if (src.temperature !== undefined) {
@@ -140,7 +136,10 @@ export function applyProfileEditorPatch(
 		if (src.top_p !== undefined) {
 			target.top_p = clampNumber(src.top_p, target.top_p, 0, 1);
 		}
-		if (src.presence_penalty !== undefined && 'presence_penalty' in target) {
+		if (src.top_k !== undefined) {
+			target.top_k = Math.round(clampNumber(src.top_k, target.top_k ?? 20, 0, 1000));
+		}
+		if (src.presence_penalty !== undefined) {
 			target.presence_penalty = clampNumber(
 				src.presence_penalty,
 				target.presence_penalty ?? 0,
@@ -148,23 +147,31 @@ export function applyProfileEditorPatch(
 				2
 			);
 		}
+		if (src.repeat_penalty !== undefined) {
+			target.repeat_penalty = clampNumber(
+				src.repeat_penalty,
+				target.repeat_penalty ?? 1,
+				0,
+				2
+			);
+		}
+		if (src.min_p !== undefined) {
+			target.min_p = clampNumber(src.min_p, target.min_p ?? 0, 0, 1);
+		}
+		if (src.dry_multiplier !== undefined) {
+			target.dry_multiplier = clampNumber(
+				src.dry_multiplier,
+				target.dry_multiplier ?? 0,
+				0,
+				5
+			);
+		}
 	};
 	if (samp) {
+		patchSlice(next.sampling.plan, samp.plan);
 		patchSlice(next.sampling.toolThinking, samp.toolThinking);
 		patchSlice(next.sampling.toolReasoning, samp.toolReasoning);
-		if (samp.plain) {
-			if (samp.plain.temperature !== undefined) {
-				next.sampling.plain.temperature = clampNumber(
-					samp.plain.temperature,
-					next.sampling.plain.temperature,
-					0,
-					2
-				);
-			}
-			if (samp.plain.top_p !== undefined) {
-				next.sampling.plain.top_p = clampNumber(samp.plain.top_p, next.sampling.plain.top_p, 0, 1);
-			}
-		}
+		patchSlice(next.sampling.plain, samp.plain);
 	}
 	if (patch.completion) {
 		if (patch.completion.mutatingMaxTokens !== undefined) {
@@ -193,12 +200,12 @@ export type ModelProfile = {
 	serverId: string;
 	model: string;
 	sampling: {
-		plan: { temperature: number; top_p: number };
+		plan: ProfileSamplingFields;
 		/** Tool rounds with thinking off (the name predates `toolReasoning`). */
-		toolThinking: { temperature: number; top_p: number; presence_penalty: number };
+		toolThinking: ProfileSamplingFields & { presence_penalty: number };
 		/** Tool rounds with `thinking.toolRounds` on. Defaults to the tool sampling. */
-		toolReasoning: { temperature: number; top_p: number; presence_penalty: number };
-		plain: { temperature: number; top_p: number };
+		toolReasoning: ProfileSamplingFields & { presence_penalty: number };
+		plain: ProfileSamplingFields;
 	};
 	completion: { mutatingMaxTokens: number; readOnlyMaxTokens: number };
 	thinking: {
@@ -232,11 +239,18 @@ export type ModelProfile = {
 	};
 	loop: {
 		/**
-		 * Consecutive steps of identical tool call + result before the stuck-wrap fires.
-		 * Default 3 (unchanged). Calibrate-only experiment knob — raising it lets a weak
+		 * Consecutive steps of identical tool call + result, or of already-read /
+		 * same-path search refusals, before the stuck-wrap fires. Default 3.
+		 * Calibrate compares 3 vs 5 and keeps the winner. Raising it lets a weak
 		 * model re-read a file a couple more times before the turn is forced to stop.
 		 */
 		stallThreshold: number;
+		/**
+		 * Hard ceiling for identical repeats, same-failure streaks, and closed-explore
+		 * refusals before stuck-wrap. Default 6. Soft stallThreshold still triggers
+		 * one recovery; tools stay on until this limit.
+		 */
+		consecutiveMistakeLimit: number;
 		/**
 		 * Cap consecutive explore-only tools (escalate at 8, refuse after 12) outside the weak
 		 * harness too. The weak harness always caps. Set by calibrate when the capped arm ties on
@@ -314,6 +328,7 @@ export function defaultModelProfile(serverId = '', model = ''): ModelProfile {
 		},
 		loop: {
 			stallThreshold: 3,
+			consecutiveMistakeLimit: 6,
 			exploreCap: false,
 		},
 		finish: {
@@ -425,22 +440,26 @@ export function loadModelProfile(
 export function resolveProfileForRun(
 	serverId: string,
 	model: string,
-	serverSampling?: {
-		temperature?: number;
-		top_p?: number;
-		presence_penalty?: number;
-	},
+	serverSampling?: Partial<ProfileSamplingFields>,
 	opts?: LoadModelProfileOpts
 ): ModelProfile {
 	const profile = loadModelProfile(serverId, model, opts);
 	if (!serverSampling) return profile;
 	const patch: Partial<ModelProfile> = { sampling: { ...profile.sampling } };
-	const withServer = (slice: ModelProfile['sampling']['toolThinking']) => {
+	const withServer = <T extends ProfileSamplingFields>(slice: T): T => {
 		const out = { ...slice };
 		if (typeof serverSampling.temperature === 'number') out.temperature = serverSampling.temperature;
 		if (typeof serverSampling.top_p === 'number') out.top_p = serverSampling.top_p;
+		if (typeof serverSampling.top_k === 'number') out.top_k = serverSampling.top_k;
 		if (typeof serverSampling.presence_penalty === 'number') {
 			out.presence_penalty = serverSampling.presence_penalty;
+		}
+		if (typeof serverSampling.repeat_penalty === 'number') {
+			out.repeat_penalty = serverSampling.repeat_penalty;
+		}
+		if (typeof serverSampling.min_p === 'number') out.min_p = serverSampling.min_p;
+		if (typeof serverSampling.dry_multiplier === 'number') {
+			out.dry_multiplier = serverSampling.dry_multiplier;
 		}
 		return out;
 	};
@@ -448,13 +467,8 @@ export function resolveProfileForRun(
 		...profile.sampling,
 		toolThinking: withServer(profile.sampling.toolThinking),
 		toolReasoning: withServer(profile.sampling.toolReasoning),
-		plain: {
-			...profile.sampling.plain,
-			...(typeof serverSampling.temperature === 'number'
-				? { temperature: serverSampling.temperature }
-				: {}),
-			...(typeof serverSampling.top_p === 'number' ? { top_p: serverSampling.top_p } : {}),
-		},
+		plain: withServer(profile.sampling.plain),
+		plan: withServer(profile.sampling.plan),
 	};
 	return mergeModelProfile(profile, patch);
 }

@@ -20,7 +20,7 @@ const BUILTIN: SlashCommand[] = [
 	{ name: 'explore', description: 'Switch to Explore mode (find in repo — no edits/shell/oracle)' },
 	{ name: 'plan', description: 'Switch to Plan mode (explore + wiki plan only)' },
 	{ name: 'agent', description: 'Switch to Agent mode' },
-	{ name: 'auto', description: 'Allow all edits + shell this session (Agent mode)' },
+	{ name: 'auto', description: 'Allow all edits + browser + shell this session (Agent mode)' },
 	{ name: 'permissions', description: 'Cycle Default → Assisted → Allow all' },
 	{ name: 'instructions', description: 'Generate AGENTS.md for this workspace' },
 	{ name: 'cards', description: 'Implement docs/C*.md cards one by one (optional: C01-C05)' },

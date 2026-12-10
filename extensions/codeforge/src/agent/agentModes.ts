@@ -13,9 +13,9 @@ export interface AgentModeDefinition {
 	/** Skill ids / trigger hints preferred in this mode. */
 	skillHints?: string[];
 	/**
-	 * Optional tool groups to enable on top of CORE in Agent (build) profile
-	 * (git | wiki | media | notebook | navigation | files).
-	 * Web, browser, and computer are already in CORE for Agent.
+	 * Optional tool groups on top of CORE in the Agent (build) profile.
+	 * Web and computer stay off unless listed. An empty list on Agent build
+	 * still adds `browser` (see agentToolGroups). Ask, Explore, and Plan do not.
 	 */
 	toolGroups?: string[];
 }

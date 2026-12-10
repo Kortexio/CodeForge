@@ -148,25 +148,37 @@ export const EXPLORE_ALLOWED_TOOLS = [
 const EXPLORE_ALLOWED = EXPLORE_ALLOWED_TOOLS;
 
 /**
- * Default Agent surface: CORE (web, browser, and computer are always on for build).
- * Optional groups come from `codeforge.ai.toolGroups` and mode toolGroups.
+ * Default Agent surface is CORE. web, browser, and computer are not in CORE;
+ * they are optional groups from `codeforge.ai.toolGroups` (default empty) and mode toolGroups.
  */
 export const WEB_CORE = ['web_search', 'web_fetch', 'web_download'] as const;
 
+/** In-IDE browser tools the workbench already implements (CDP). */
 export const BROWSER_CORE = [
 	'browser_navigate',
 	'browser_snapshot',
 	'browser_click',
 	'browser_type',
 	'browser_screenshot',
-	'browser_scroll',
-	'browser_press_key',
 	'browser_hover',
-	'browser_select_option',
-	'browser_wait',
 	'browser_tabs',
-	'browser_close',
 ] as const;
+
+/**
+ * Agent build with no explicit groups gets the in-IDE browser.
+ * An explicit list that omits `browser` is the opt-out (for example `['git']`).
+ */
+export function agentToolGroups(
+	configured: readonly string[] | undefined,
+	opts: { agentBuild: boolean }
+): string[] {
+	const groups = [
+		...new Set((configured ?? []).map(group => String(group).trim()).filter(Boolean)),
+	];
+	if (!opts.agentBuild) return groups;
+	if (groups.length === 0) return ['browser'];
+	return groups;
+}
 
 /** Desktop control. Always listed on build; each turn still needs a grant. */
 export const COMPUTER_CORE = [
@@ -208,6 +220,7 @@ export const CORE = [
 	'read',
 	'edit',
 	'write',
+	'delete',
 	'apply_patch',
 	'list',
 	'search',
@@ -219,6 +232,7 @@ export const CORE = [
 	'set_verify_command',
 	'diagnostics',
 	'todo_write',
+	'submit_and_exit',
 	'delegate_task',
 	'think',
 	'update_status',

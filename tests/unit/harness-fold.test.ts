@@ -8,10 +8,19 @@ import { isHarnessActivity } from '../../extensions/codeforge/src/agent/activity
 import { getChatViewHtml } from '../../extensions/codeforge/src/views/chatViewHtml';
 
 describe('isHarnessActivity', () => {
-	it('folds phase, context, thinking, compaction and thoughts', () => {
-		for (const kind of ['context', 'thinking', 'compact', 'thought', 'protocol']) {
+	it('folds phase, context, thinking and protocol', () => {
+		for (const kind of ['context', 'thinking', 'protocol']) {
 			expect(isHarnessActivity({ kind })).toBe(true);
 		}
+	});
+
+	it('keeps compaction as a visible divider (Codex/Cline), not folded into Harness', () => {
+		expect(isHarnessActivity({ kind: 'compact' })).toBe(false);
+	});
+
+	it('keeps thought and user-facing prose visible (Cursor timeline)', () => {
+		expect(isHarnessActivity({ kind: 'thought' })).toBe(false);
+		expect(isHarnessActivity({ kind: 'prose' })).toBe(false);
 	});
 
 	it('folds plain checkpoints, keeps tool rows visible', () => {
@@ -118,6 +127,41 @@ describe('webview: harness fold', () => {
 		);
 		expect(out).not.toContain('harness-group');
 		expect(out).toContain('a.ts');
+	});
+
+	it('renders compaction as a Context compacted divider outside the harness group', () => {
+		const w = loadPageScript(mainJs);
+		const out: string = w.turnToolsHtml(
+			[
+				{ id: 'phase-1', kind: 'thinking', label: 'Thinking…', harness: true, toolStatus: 'ok', turn: 0 },
+				{
+					id: 'phase:compact',
+					kind: 'compact',
+					label: 'Context compacted',
+					harness: false,
+					toolStatus: 'ok',
+					turn: 0,
+				},
+				{
+					id: 'tool-1',
+					kind: 'tool',
+					tool: 'read',
+					label: 'Reading src/a.ts',
+					target: 'a.ts',
+					harness: false,
+					toolStatus: 'ok',
+					turn: 0,
+				},
+			],
+			{ collapse: true }
+		);
+		expect(out).toContain('harness-group');
+		expect(out).toContain('compact-divider');
+		expect(out).toContain('Context compacted');
+		expect(out).not.toMatch(/Hard compact|Mid compact|Soft compact|Prior context/i);
+		const dividerAt = out.indexOf('compact-divider');
+		const harnessClose = out.indexOf('</details>');
+		expect(dividerAt).toBeGreaterThan(harnessClose);
 	});
 
 	it('hides a plain noise checkpoint but never an attention one with the same label', () => {

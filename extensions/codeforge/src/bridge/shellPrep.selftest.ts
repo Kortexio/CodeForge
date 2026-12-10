@@ -4,7 +4,7 @@
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
-import { isPathInsideWorkspace, prepareWindowsCommand } from './shellPrep';
+import { inspectFlagRefusal, isPathInsideWorkspace, prepareWindowsCommand } from './shellPrep';
 
 function assert(cond: boolean, msg: string): void {
 	if (!cond) throw new Error(msg);
@@ -29,6 +29,11 @@ assert(
 
 const outside = prepareWindowsCommand('cd .. && echo hi', root);
 assert('notRun' in outside && outside.notRun === true, 'outside workspace cd does not run');
+
+const brk = prepareWindowsCommand('node --inspect-brk caution.test.ts', root);
+assert('notRun' in brk && brk.notRun === true, 'inspect-brk does not run');
+assert(inspectFlagRefusal('node --inspect=9229 app.js')?.includes('no debugger') === true, 'inspect flag refused');
+assert(inspectFlagRefusal('node -e "console.log(1)"') === null, 'plain node still runs');
 
 assert(isPathInsideWorkspace(root, sub), 'sub inside workspace');
 assert(!isPathInsideWorkspace(root, path.dirname(root)), 'parent outside workspace');

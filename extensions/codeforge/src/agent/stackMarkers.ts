@@ -52,6 +52,12 @@ export interface WorkspaceStacks {
 	projectDirs: string[];
 }
 
+/** True when the workspace has a build/test marker (package.json, csproj, Cargo.toml, …). */
+export async function workspaceHasBuildMarkers(workspaceRoot: string | undefined): Promise<boolean> {
+	const found = await detectWorkspaceStacks(workspaceRoot);
+	return found.stacks.size > 0;
+}
+
 export function markerForFile(fileName: string): StackMarker | undefined {
 	return STACK_MARKERS.find(m => m.test.test(fileName));
 }

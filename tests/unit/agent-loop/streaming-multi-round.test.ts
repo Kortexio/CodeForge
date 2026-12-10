@@ -1,6 +1,6 @@
 /**
- * Multi-round prose: text from a round that ended in a tool call must stay visible
- * while the next round streams, instead of being replaced.
+ * Cursor / Claude Focus: tool-round planning is not concatenated into the next stream.
+ * The bubble shows the current answer round only.
  */
 jest.mock('vscode', () => require('../../support/vscodeFsMock'));
 
@@ -16,11 +16,12 @@ describe('agent streaming across tool rounds', () => {
 			? { content: 'It declares x.', streamPieces: ['It ', 'declares x.'] }
 			: {
 					content: 'Reading the file first.',
+					reasoning_content: 'Open a.ts before summarizing.',
 					tool_calls: [{ name: 'read', arguments: { path: 'a.ts' } }],
 				};
 	};
 
-	it('keeps earlier prose above the streamed text of the next round', async () => {
+	it('does not concatenate tool-round planning into the streamed answer', async () => {
 		const result = await runLoop({
 			files: { 'a.ts': 'const x = 1;\n' },
 			task: 'Read a.ts and summarize.',
@@ -32,13 +33,12 @@ describe('agent streaming across tool rounds', () => {
 			],
 			maxSteps: 6,
 			weakProfile: false,
+			humanInLoop: true,
 		});
-		const combined = result.streamed.find(
-			t => t.includes('Reading the file first.') && t.includes('It declares x.')
-		);
-		expect(combined).toBeTruthy();
-		expect(combined!.indexOf('Reading the file first.')).toBeLessThan(
-			combined!.indexOf('It declares x.')
+		const answer = result.streamed.filter(t => t.includes('It declares x.'));
+		expect(answer.length).toBeGreaterThan(0);
+		expect(answer.some(t => t.includes('Reading the file first.') && t.includes('It declares x.'))).toBe(
+			false
 		);
 	}, 60_000);
 });

@@ -10,6 +10,7 @@ import {
 	shouldEnableThinking,
 	splitThinkContent,
 	stripReasoningFromMessages,
+	visibleToolRoundText,
 	supportsThinking,
 	thinkingProbeObserved,
 	thinkingProbeRequest,
@@ -124,17 +125,23 @@ assert(
 const sliced = llmSamplingOptions(thinkTools, {
 	plan: { temperature: 0.6, top_p: 0.95 },
 	toolThinking: { temperature: 0.3, top_p: 0.8, presence_penalty: 0 },
-	toolReasoning: { temperature: 0.55, top_p: 0.9, presence_penalty: 0 },
+	toolReasoning: { temperature: 0.55, top_p: 0.9, presence_penalty: 0, top_k: 20, min_p: 0 },
 	plain: { temperature: 0.2, top_p: 1 },
 });
 assert(sliced.temperature === 0.55 && sliced.top_p === 0.9, 'toolRounds uses the toolReasoning slice');
+assert(sliced.top_k === 20 && sliced.min_p === 0, 'toolReasoning forwards top_k and min_p');
 const planSliced = llmSamplingOptions(planRound, {
-	plan: { temperature: 0.6, top_p: 0.95 },
+	plan: { temperature: 0.6, top_p: 0.95, top_k: 20 },
 	toolThinking: { temperature: 0.3, top_p: 0.8, presence_penalty: 0 },
 	toolReasoning: { temperature: 0.55, top_p: 0.9, presence_penalty: 0 },
 	plain: { temperature: 0.2, top_p: 1 },
 });
 assert(planSliced.temperature === 0.6 && planSliced.top_p === 0.95, 'plan mode keeps plan sampling');
+assert(planSliced.top_k === 20, 'plan forwards top_k');
+assert(
+	modelLikelySupportsThinking('qwen4-35b-a3b-ud-q4_k_xl'),
+	'qwen4 name heuristic supports thinking'
+);
 assert(
 	toolAwareMaxTokens(8192, { ...thinkTools, tools: [{ function: { name: 'read' } }] }) === 8192,
 	'toolRounds: reasoning is not starved by the read cap'
@@ -296,5 +303,28 @@ assert(
 		'Use the /no_think switch on tool rounds.',
 	'inline mention of the switch is kept'
 );
+
+const leakedCot = visibleToolRoundText({
+	content: 'Alright, the plan has phases 1-8. I will read main.ts next.',
+	thought: '',
+	hasToolCalls: true,
+});
+assert(leakedCot.content === '', 'tool-round CoT without a think channel is not the chat body');
+assert(leakedCot.thought.includes('phases 1-8'), 'tool-round CoT is the thought');
+const cursorRound = visibleToolRoundText({
+	content: 'Baseline is green. Next I will audit client integration.',
+	thought: 'Need the test counts before listing gaps.',
+	hasToolCalls: true,
+});
+assert(cursorRound.content === '', 'tool-round progress is not the chat body');
+assert(cursorRound.thought.includes('test counts'), 'think-channel stays thought');
+assert(cursorRound.thought.includes('Baseline is green'), 'tool-round content folds into thought');
+const finalAnswer = visibleToolRoundText({
+	content: 'The clone is at phase 4.',
+	thought: 'I compared the plan to main.ts.',
+	hasToolCalls: false,
+});
+assert(finalAnswer.content.includes('phase 4'), 'no-tool round is the answer');
+assert(finalAnswer.thought.includes('compared'), 'final-round thought stays out of content');
 
 console.log('llmThinking.selftest: ok');

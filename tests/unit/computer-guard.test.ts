@@ -29,6 +29,21 @@ describe('computer grant and web fetch guards', () => {
 		expect(policy.isAutoApproved('shell')).toBe(true);
 	});
 
+	it('auto-approves the whole browser family from one grant; computer stays gated', async () => {
+		jest.spyOn(policy, 'globalAllowAllEnabled').mockReturnValue(false);
+		jest.spyOn(policy, 'autoApproveBrowserEnabled').mockReturnValue(false);
+		expect(policy.isAutoApproved('browser_navigate')).toBe(false);
+		await policy.allowAllBrowser('session');
+		expect(policy.isAutoApproved('browser_navigate')).toBe(true);
+		expect(policy.isAutoApproved('browser_click')).toBe(true);
+		expect(policy.isAutoApproved('browser_type')).toBe(true);
+		expect(policy.isAutoApproved('computer_click')).toBe(false);
+		policy.clearSession();
+		jest.spyOn(policy, 'autoApproveBrowserEnabled').mockReturnValue(true);
+		expect(policy.isAutoApproved('browser_hover')).toBe(true);
+		expect(policy.isAutoApproved('computer_type')).toBe(false);
+	});
+
 	it('refuses computer input while an approval dialog is open', () => {
 		expect(isComputerTool('computer_click')).toBe(true);
 		setApprovalDialogOpenForTests(true);

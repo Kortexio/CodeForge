@@ -89,8 +89,6 @@ describe('harness contradictions', () => {
 				callTool('read', { path: 'src/Broken.ts' }),
 				callTool('read', { path: 'src/Helper.ts' }),
 				callTool('shell', { command: 'cmd /c exit 1' }),
-				callTool('read', { path: 'src/Broken.ts' }),
-				callTool('read', { path: 'src/Helper.ts' }),
 				callTool('edit', {
 					path: 'src/Helper.ts',
 					old_string: 'return 1;',
@@ -157,15 +155,15 @@ describe('harness contradictions', () => {
 	}, 90_000);
 
 	it('E2: messages[0] and tools stay identical over a long run', async () => {
+		const files: Record<string, string> = {};
+		for (let i = 0; i < 12; i++) files[`f${i}.ts`] = `const v${i} = ${i};\n`;
 		const script: ScriptedStep[] = [
-			...Array.from({ length: 12 }, (_, i) =>
-				callTool('read', { path: i % 2 === 0 ? 'a.ts' : 'b.ts' })
-			),
+			...Array.from({ length: 12 }, (_, i) => callTool('read', { path: `f${i}.ts` })),
 			reply({ content: 'done after long explore' }),
 		];
 		const result = await runLoop({
-			files: { 'a.ts': 'const x = 1;\n', 'b.ts': 'const y = 2;\n' },
-			task: 'Read a.ts and b.ts many times then summarize.',
+			files,
+			task: 'Read many files then summarize.',
 			script,
 			maxSteps: 20,
 			numCtx: 16384,
@@ -229,11 +227,20 @@ describe('harness contradictions', () => {
 
 	it('H: budget wrap keeps tools and uses MAX_STEPS wording', async () => {
 		const result = await runLoop({
-			files: { 'a.ts': 'const x = 1;\n' },
-			task: 'Keep reading a.ts forever.',
-			script: Array.from({ length: 8 }, () => callTool('read', { path: 'a.ts' })).concat([
+			files: {
+				'a.ts': 'const a = 1;\n',
+				'b.ts': 'const b = 2;\n',
+				'c.ts': 'const c = 3;\n',
+				'd.ts': 'const d = 4;\n',
+			},
+			task: 'Keep reading distinct files forever.',
+			script: [
+				callTool('read', { path: 'a.ts' }),
+				callTool('read', { path: 'b.ts' }),
+				callTool('read', { path: 'c.ts' }),
+				callTool('read', { path: 'd.ts' }),
 				reply({ content: 'Stopped at max steps.' }),
-			]),
+			],
 			maxSteps: 3,
 			hardCap: 3,
 		});
@@ -248,7 +255,127 @@ describe('harness contradictions', () => {
 		expect(userMsgs).toMatch(/MAXIMUM STEPS|maximum steps/i);
 	}, 90_000);
 
-	it('Loop: identical call+result streak restarts the loop instead of ending the turn', async () => {
+	it('Loop: two already-read refusals stop without waiting for stallThreshold', async () => {
+		const result = await runLoop({
+			files: { 'a.ts': 'const x = 1;\n' },
+			task: 'Read a.ts.',
+			modelProfilePatch: {
+				loop: { stallThreshold: 5, consecutiveMistakeLimit: 5, exploreCap: false },
+			},
+			script: [
+				callTool('read', { path: 'a.ts' }),
+				...Array.from({ length: 8 }, () => callTool('read', { path: 'a.ts' })),
+				reply({ content: 'Stopped repeating.' }),
+			],
+			maxSteps: 30,
+		});
+		const closed = result.activities.filter(a => /^Closed explore /.test(a.label ?? ''));
+		expect(closed.map(a => a.label)).toContain('Closed explore 2/5');
+		expect(result.activities.map(a => a.label ?? '')).toContain('Stopped — no effect');
+		expect(closed.some(a => a.label === 'Closed explore 5/5')).toBe(false);
+	}, 90_000);
+
+	it('Continue can re-read a file that was fully read on a previous turn', async () => {
+		const session = {
+			state: 'running',
+			toolTraces: [
+				{
+					success: true,
+					name: 'read',
+					arguments: { path: 'a.ts' },
+					output: 'FILE a.ts lines 1-2/2\n   1|const x = 1;\n',
+				},
+			],
+		};
+		const result = await runLoop({
+			files: { 'a.ts': 'const x = 1;\n' },
+			task: 'Read a.ts again.',
+			isolated: false,
+			sessionId: 'continue-read',
+			sessionStore: {
+				get: () => session,
+				setRollingSummary: async () => undefined,
+				setStableFacts: async () => undefined,
+				appendToolTrace: async () => undefined,
+				updateState: async () => undefined,
+				createCheckpoint: async () => undefined,
+			} as unknown as import('../../../extensions/codeforge/src/sessions/sessionStore').SessionStore,
+			script: [
+				callTool('read', { path: 'a.ts' }),
+				callTool('read', { path: 'a.ts' }),
+				reply({ content: 'ok' }),
+			],
+			maxSteps: 10,
+		});
+		expect(result.activities.some(a => a.tool === 'read')).toBe(true);
+		expect(result.activities.map(a => a.label ?? '')).not.toContain('Stopped tool loop');
+		expect(JSON.stringify(result.requests)).toMatch(/lines 1-2\/2/);
+	}, 90_000);
+
+	it('Loop: re-reading a range still in the prompt stops the turn', async () => {
+		const body = Array.from({ length: 200 }, (_, i) => `line ${i + 1}`).join('\n');
+		const result = await runLoop({
+			files: { 'main.ts': body },
+			task: 'Read main.ts.',
+			modelProfilePatch: {
+				loop: { stallThreshold: 3, consecutiveMistakeLimit: 3, exploreCap: false },
+			},
+			script: [
+				callTool('read', { path: 'main.ts', startLine: 1, limit: 100 }),
+				callTool('read', { path: 'main.ts', startLine: 101, limit: 100 }),
+				callTool('read', { path: 'main.ts', startLine: 1, limit: 100 }),
+				callTool('read', { path: 'main.ts', startLine: 101, limit: 100 }),
+				callTool('read', { path: 'main.ts', startLine: 1, limit: 100 }),
+				reply({ content: 'Stopped repeating.' }),
+			],
+			maxSteps: 12,
+		});
+		const labels = result.activities.map(a => `${a.kind ?? ''}:${a.label ?? ''}:${a.detail ?? ''}`);
+		const lastMsgs = (result.requests.at(-1)?.body.messages ?? []) as Array<{ role?: string; content?: string }>;
+		const toolTexts = lastMsgs
+			.filter(m => m.role === 'tool')
+			.map(m => (m.content ?? '').slice(0, 80));
+		expect(labels.some(l => /Stopped — no effect/i.test(l))).toBe(true);
+		expect(toolTexts.some(t => t.includes('lines 1-100 of main.ts are still in this prompt'))).toBe(true);
+		expect(toolTexts.filter(t => t.includes('lines 1-100/200'))).toHaveLength(1);
+	}, 90_000);
+
+	it('Loop: a status-only update_status is not the chat reply', async () => {
+		const result = await runLoop({
+			files: { 'a.ts': 'const x = 1;\n' },
+			task: 'onde paramos?',
+			script: [
+				callTool('update_status', {
+					objective: 'Report where work stopped',
+					stoppedAt: 'Last edit was a.ts',
+					next: 'Wait for the next user task',
+				}),
+				reply({ content: 'Last stop was the edit to a.ts.' }),
+			],
+			maxSteps: 8,
+		});
+		expect(result.reply).toMatch(/edit to a\.ts/);
+		expect(result.reply).not.toMatch(/^update_status/);
+		expect(result.activities.some(a => a.tool === 'update_status')).toBe(true);
+	}, 60_000);
+
+	it('Loop: analyze documents and say where we are still reads files', async () => {
+		const result = await runLoop({
+			files: { 'plan.md': '# Plan\nPhase 4.\n', 'main.ts': 'export {}\n' },
+			task: 'analise os documentos e o código e me diga em que ponto estamos',
+			script: [
+				callTool('read', { path: 'plan.md' }),
+				callTool('read', { path: 'main.ts' }),
+				...Array.from({ length: 6 }, () => reply({ content: 'Phase 4; main.ts is a stub.' })),
+			],
+			maxSteps: 8,
+		});
+		expect(result.activities.filter(a => a.tool === 'read').length).toBeGreaterThanOrEqual(2);
+		expect(result.reply).toMatch(/Phase 4/);
+		expect(result.reply).not.toMatch(/^update_status/);
+	}, 60_000);
+
+	it('Loop: re-reading a file already returned in full stops the turn', async () => {
 		const result = await runLoop({
 			files: { 'a.ts': 'const x = 1;\n' },
 			task: 'Read a.ts.',
@@ -260,16 +387,13 @@ describe('harness contradictions', () => {
 			maxSteps: 30,
 		});
 		const blob = JSON.stringify(result.requests);
-		expect(blob).toContain('The repeated calls have stopped.');
-		expect(blob).toContain('It was not sent again.');
+		expect(blob).toContain('already in context');
 		const lastMsgs = (result.requests.at(-1)?.body.messages ?? []) as Array<{ role?: string; content?: string }>;
 		const bodies = lastMsgs.filter(m => m.role === 'tool' && /lines 1-2\/2/.test(m.content ?? ''));
 		expect(bodies.length).toBe(1);
 		const labels = result.activities.map(a => a.label ?? '');
-		expect(labels).toContain('Repeated reads stopped');
-		expect(labels).not.toContain('Stopped tool loop');
-		expect(blob).not.toMatch(/Keep verifying/);
-		expect(result.reply).not.toMatch(/tools were repeating without new progress/i);
+		expect(labels).toContain('Stopped — no effect');
+		expect(blob).toMatch(/two rounds with no effect|already-read or same-path search refused/i);
 	}, 90_000);
 
 	it('Ask mode refuses a write before any approval dialog', async () => {

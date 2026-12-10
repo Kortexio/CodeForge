@@ -34,6 +34,7 @@ describe('first request surface (frontier plan §1b)', () => {
 			task: `Where is ${SYMBOL} defined? Reply with the path only.`,
 			script: [callTool('retrieve', { query: SYMBOL }), reply({ content: 'src/pricing.ts' })],
 			maxSteps: 6,
+			humanInLoop: true,
 			config: { 'codeforge.ai.knowledgePrefetch': false },
 		});
 		expect(result.reply).toContain('src/pricing.ts');
@@ -49,7 +50,7 @@ describe('first request surface (frontier plan §1b)', () => {
 		expect(toolNames(second)).toEqual(toolNames(first));
 		expect(toolNames(first)).toContain('retrieve');
 		expect(toolNames(first)).not.toContain('web_search');
-		expect(toolNames(first)).not.toContain('browser_navigate');
+		expect(toolNames(first)).toContain('browser_navigate');
 
 		const retrieveResult = (second.messages ?? []).filter(m => m.role === 'tool').map(contentOf).join('\n');
 		expect(retrieveResult).toContain(BODY_SNIPPET);

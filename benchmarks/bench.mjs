@@ -100,9 +100,8 @@ function benchServer(flags) {
 }
 
 /**
- * Read the live llama.cpp slot before a bench test. The context sent to the
- * server is clamped to that slot so a larger profile numCtx cannot grow the
- * KV cache and take the process down (503 / OOM).
+ * Read the live llama.cpp slot before a bench test. The live n_ctx is the
+ * source of truth for every context field; a stored profile numCtx is ignored.
  */
 async function verifyServerConfig(flags) {
 	const { server, model } = benchServer(flags);
@@ -150,14 +149,14 @@ async function verifyServerConfig(flags) {
 	const speculative = Array.isArray(slots) && slots.some(s => s.speculative);
 	const alias = props?.model_alias || model || '(unset)';
 	const configured = Number(server.numCtx) || 0;
-	const capped = configured > 0 ? Math.min(configured, slotCtx) : slotCtx;
+	const capped = slotCtx;
 	process.env.CODEFORGE_BENCH_NUM_CTX = String(capped);
 	console.log(
-		`Server config: ${root} model=${alias} n_ctx=${slotCtx} slots=${parallel || 1} speculative=${speculative ? 'on' : 'off'} profile numCtx=${configured || 'unset'} → using ${capped}`
+		`Server config: ${root} model=${alias} n_ctx=${slotCtx} slots=${parallel || 1} speculative=${speculative ? 'on' : 'off'} stored numCtx=${configured || 'unset'} → using live ${capped}`
 	);
-	if (configured > slotCtx) {
+	if (configured && configured !== slotCtx) {
 		console.log(
-			`Server config: profile numCtx ${configured} is above the slot. Clamped to ${capped} so the request cannot grow the KV cache.`
+			`Server config: stored numCtx ${configured} ignored; live server n_ctx is ${slotCtx}.`
 		);
 	}
 	return { slotCtx, capped, root, model: alias };
@@ -1459,6 +1458,13 @@ async function cmdCalibrate(flags) {
 		'| Model | Arm | Pass | Mean score | badArgs/native | exploreCapHits | Tool calls/run | Mean min/run |',
 		'|---|---|---:|---:|---:|---:|---:|---:|',
 	];
+	const stallLines = [
+		'',
+		'## Loop stall (loop.stallThreshold)',
+		'',
+		'| Model | Arm | Pass | Mean score | badArgs/native | Mean min/run |',
+		'|---|---|---|---:|---:|---:|',
+	];
 	const armRow = s =>
 		`${s.passes}/${s.runs} | ${s.meanScore.toFixed(1)} | ${s.badArgsRate.toFixed(3)}`;
 	const minPerRun = s => (s.elapsedMs / s.runs / 60000).toFixed(1);
@@ -1473,7 +1479,13 @@ async function cmdCalibrate(flags) {
 			`\nThinking probe ${model}: ${probe.notRun ? `NotRun (${probe.notRun})` : `supported=${probe.supported} (${probe.detail})`}`
 		);
 		const measured = typeof probe.supported === 'boolean' ? { supported: probe.supported } : {};
-		const armOverride = ({ escalate, toolRounds = false, toolTransport, exploreCap = false }) => ({
+		const armOverride = ({
+			escalate,
+			toolRounds = false,
+			toolTransport,
+			exploreCap = false,
+			stallThreshold,
+		}) => ({
 			thinking: {
 				...startProfile.thinking,
 				...measured,
@@ -1481,7 +1493,11 @@ async function cmdCalibrate(flags) {
 				escalate,
 			},
 			toolTransport,
-			loop: { ...startProfile.loop, exploreCap },
+			loop: {
+				...startProfile.loop,
+				exploreCap,
+				...(stallThreshold !== undefined ? { stallThreshold } : {}),
+			},
 		});
 		const offResults = runCalibrateArm(
 			model,
@@ -1613,7 +1629,7 @@ async function cmdCalibrate(flags) {
 			);
 		}
 		const toolTransport = transportSwitch ? candidate : currentTransport;
-		const chosen = transportSwitch ? candStats : thinkingKept;
+		let chosen = transportSwitch ? candStats : thinkingKept;
 		for (const [arm, s] of [[currentTransport, thinkingKept], [candidate, candStats]]) {
 			if (!s) continue;
 			transportLines.push(
@@ -1675,6 +1691,65 @@ async function cmdCalibrate(flags) {
 			capLines.push('', `\`${model}\` explore-cap gate: ${capReason.replace(/\|/g, '/')}`);
 		}
 
+		let stallKept = Math.max(2, Math.floor(Number(startProfile.loop?.stallThreshold) || 3));
+		if (reps < MIN_REPS_FOR_TRANSPORT_CHANGE) {
+			stallLines.push(
+				`| ${model} | ${stallKept} (kept; no stall arm below reps ${MIN_REPS_FOR_TRANSPORT_CHANGE}) | ${armRow(chosen)} | ${minPerRun(chosen)} |`
+			);
+		} else {
+			const baselineStall = stallKept;
+			const stallBaseline = chosen;
+			const candidateStall = baselineStall === 5 ? 3 : 5;
+			const stallLabel = `${transportSwitch ? transportLabel : `${labelBase}${escalateOn ? '-hybrid' : ''}`}-stall${candidateStall}`;
+			const stallResults = runCalibrateArm(
+				model,
+				serverId,
+				suite,
+				reps,
+				flags,
+				stallLabel,
+				armOverride({
+					escalate: escalateOn,
+					toolTransport,
+					exploreCap: exploreCapOn,
+					stallThreshold: candidateStall,
+				})
+			);
+			const stallStats = calibrateArmStats(stallResults);
+			const stallLedger = assertLedger({
+				expected: expectedArmLabels(stallLabel, suite, reps),
+				recorded: stallStats.labels,
+				unscored: stallStats.unscored,
+			});
+			let stallReason;
+			if (!stallLedger.ok) {
+				stallReason = `stall arm NotRun: ${stallLedger.reason}`;
+			} else {
+				const sGate = decideCandidate({
+					byTask: byTaskSides(stallBaseline, stallStats),
+					minRepsPerTask: reps,
+				});
+				if (sGate.decision === 'keep') {
+					stallKept = candidateStall;
+					chosen = stallStats;
+				}
+				stallReason = sGate.reason;
+			}
+			stallLines.push(
+				`| ${model} | ${baselineStall}${stallKept === baselineStall ? ' (kept)' : ''} | ${armRow(stallBaseline)} | ${minPerRun(stallBaseline)} |`
+			);
+			if (stallLedger.ok) {
+				stallLines.push(
+					`| ${model} | ${candidateStall}${stallKept === candidateStall ? ' (kept)' : ''} | ${armRow(stallStats)} | ${minPerRun(stallStats)} |`
+				);
+			} else {
+				stallLines.push(
+					`| ${model} | ${candidateStall} | NotRun (${stallLedger.reason.replace(/\|/g, '/')}) | | |`
+				);
+			}
+			stallLines.push('', `\`${model}\` stall gate: ${stallReason.replace(/\|/g, '/')}`);
+		}
+
 		const passRate = chosen.passes / chosen.runs;
 		let profile = startProfile;
 		profile.calibration = {
@@ -1707,9 +1782,9 @@ async function cmdCalibrate(flags) {
 		};
 		if (toolTransport === 'text') profile.toolTransport = 'text';
 		else delete profile.toolTransport;
-		profile.loop = { ...profile.loop, exploreCap: exploreCapOn };
+		profile.loop = { ...profile.loop, exploreCap: exploreCapOn, stallThreshold: stallKept };
 		saveModelProfile(profile);
-		const capKnob = `exploreCap=${weakMode === 'on' ? 'weak harness' : exploreCapOn ? 'on' : 'off'}`;
+		const capKnob = `exploreCap=${weakMode === 'on' ? 'weak harness' : exploreCapOn ? 'on' : 'off'} stallThreshold=${stallKept}`;
 		const knobs =
 			classification === 'strong'
 				? `strong: writeMax=${profile.mutations.writeMaxContentLines}, massRewrite=${profile.mutations.enforceMassRewriteGate}, weakSkill=${profile.prompt.forcedWeakSkill}, transport=${toolTransport}, thinking=${escalateOn ? 'hybrid' : 'off'}, ${capKnob}`
@@ -1719,11 +1794,12 @@ async function cmdCalibrate(flags) {
 		);
 	}
 
-	lines.push(...thinkingLines, ...transportLines, ...capLines);
+	lines.push(...thinkingLines, ...transportLines, ...capLines, ...stallLines);
 	lines.push(
 		'',
 		'A hybrid thinking arm is kept only when it escalated or called `think`, the run ledger is complete, and `decideCandidate` (stratified bootstrap, no task regression) keeps it. Transport uses the same gate.',
-		`The explore-cap arm runs only with the weak harness off and reps ≥ ${MIN_REPS_FOR_TRANSPORT_CHANGE}. It is kept when the cap fired, the ledger is complete, and \`decideCostCandidate\` keeps it: a score gain, or tied scores with ≥ 10% fewer tool calls per run.`
+		`The explore-cap arm runs only with the weak harness off and reps ≥ ${MIN_REPS_FOR_TRANSPORT_CHANGE}. It is kept when the cap fired, the ledger is complete, and \`decideCostCandidate\` keeps it: a score gain, or tied scores with ≥ 10% fewer tool calls per run.`,
+		`The stall arm compares \`loop.stallThreshold\` ${3} vs ${5} (the value not already on the profile) with the same \`decideCandidate\` gate and reps ≥ ${MIN_REPS_FOR_TRANSPORT_CHANGE}. It also drives the already-read / same-path search wrap.`
 	);
 	lines.push('');
 	lines.push(

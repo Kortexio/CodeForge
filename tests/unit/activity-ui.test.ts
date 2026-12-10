@@ -1,6 +1,9 @@
 import * as fs from 'fs';
 import * as path from 'path';
 import {
+	COMPACTION_DONE_LABEL,
+	COMPACTION_STARTED_LABEL,
+	compactionActivityLabel,
 	isProtocolNoiseLabel,
 	shortenLiveStatusLabel,
 	toolActivityPath,
@@ -34,6 +37,35 @@ describe('activityUi — chat progress helpers', () => {
 		expect(isProtocolNoiseLabel('Oracle: checking build')).toBe(false);
 		expect(isProtocolNoiseLabel('Phase: plan')).toBe(false);
 		expect(isProtocolNoiseLabel('Lean context (step 1)')).toBe(false);
+	});
+
+	it('maps compact labels to the Codex/Cline wording', () => {
+		expect(shortenLiveStatusLabel('Compacting…')).toBe(COMPACTION_STARTED_LABEL);
+		expect(shortenLiveStatusLabel('Hard compact (budget 80000)…')).toBe(COMPACTION_STARTED_LABEL);
+		expect(compactionActivityLabel('running', 'Mid compact…')).toBe(COMPACTION_STARTED_LABEL);
+		expect(compactionActivityLabel('ok', 'Context compacted')).toBe(COMPACTION_DONE_LABEL);
+		expect(compactionActivityLabel('ok')).toBe(COMPACTION_DONE_LABEL);
+	});
+});
+
+describe('chat webview — compaction divider', () => {
+	const html = getChatViewHtml({
+		cspSource: 'vscode-resource:',
+		cspNonce: 'test',
+		markedJs: '',
+		hljsJs: '',
+		dompurifyJs: '',
+		hljsCss: '',
+		katexJs: '',
+		katexCss: '',
+		katexAutoRenderJs: '',
+		mermaidJs: '',
+	});
+
+	it('ships the compact-divider style and label', () => {
+		expect(html).toContain('.compact-divider');
+		expect(html).toContain('Context compacted');
+		expect(html).toContain('Compacting context');
 	});
 });
 
@@ -90,7 +122,8 @@ describe('chatView host — progress contract', () => {
 	it('does not clear liveStatus when prose streams', () => {
 		// Only the body of pushStreamingText: the next method (setPendingLiveStatus) clears liveStatus on purpose.
 		const body = src.match(/private pushStreamingText\([\s\S]*?\r?\n\t\}\r?\n/)?.[0] ?? '';
-		expect(body).toContain('last.content = text;');
+		expect(body).toContain('stripCheckpointForChat(text)');
+		expect(body).toContain('last.content = next;');
 		expect(body).not.toMatch(/delete last\.liveStatus/);
 	});
 

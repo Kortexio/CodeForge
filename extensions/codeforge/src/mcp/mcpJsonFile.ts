@@ -1,10 +1,10 @@
 /**
  * Load MCP servers from Cursor-compatible mcp.json files.
  *
- * Spec aligned with https://cursor.com/docs/mcp :
- * - Global:  ~/.cursor/mcp.json
- * - Project: {workspace}/.cursor/mcp.json  (wins on same server name)
- * - Product mirrors (same schema): ~/.CodeForge/mcp.json, {workspace}/.CodeForge/mcp.json
+ * Spec aligned with VS Code / Claude Code project scope:
+ * - Project (always): {workspace}/.cursor/mcp.json and {workspace}/.CodeForge/mcp.json
+ * - User (opt-in, `codeforge.ai.mcpIncludeUser`): ~/.CodeForge/mcp.json
+ * Another app's global file (~/.cursor/mcp.json) is never loaded.
  *
  * Schema fields: type, command, args, env, envFile, url, headers, auth, disabled/enabled
  * Interpolation: ${env:NAME}, ${userHome}, ${workspaceFolder}, ${workspaceFolderBasename},
@@ -50,12 +50,23 @@ export function codeforgeMcpJsonFile(): string {
 	return path.join(homeRoot(), 'mcp.json');
 }
 
+export interface McpJsonPathOptions {
+	/** When true, also read ~/.CodeForge/mcp.json. Default false: this workspace only. */
+	includeUser?: boolean;
+}
+
 /**
- * Cursor merge order: global then project (project wins).
- * CodeForge mirrors use the same schema and slot beside Cursor paths.
+ * Project files first. The user catalog is appended only when opted in, so a
+ * later project entry still wins on the same server id.
  */
-export function resolveMcpJsonPaths(workspaceFolder?: string): string[] {
-	const paths = [path.join(os.homedir(), '.cursor', 'mcp.json'), codeforgeMcpJsonFile()];
+export function resolveMcpJsonPaths(
+	workspaceFolder?: string,
+	options?: McpJsonPathOptions
+): string[] {
+	const paths: string[] = [];
+	if (options?.includeUser) {
+		paths.push(codeforgeMcpJsonFile());
+	}
 	if (workspaceFolder) {
 		paths.push(
 			path.join(workspaceFolder, '.cursor', 'mcp.json'),
@@ -231,11 +242,12 @@ function readOneFile(
 /** Load Cursor-format mcp.json from standard locations (later path wins on same id). */
 export function loadMcpServersFromJsonFiles(
 	workspaceFolder?: string,
-	log?: (line: string) => void
+	log?: (line: string) => void,
+	options?: McpJsonPathOptions
 ): McpServerConfig[] {
 	const ctx: McpJsonInterpContext = { workspaceFolder };
 	const byId = new Map<string, McpServerConfig>();
-	for (const file of resolveMcpJsonPaths(workspaceFolder)) {
+	for (const file of resolveMcpJsonPaths(workspaceFolder, options)) {
 		for (const s of readOneFile(file, ctx, log)) {
 			byId.set(s.id, s);
 		}

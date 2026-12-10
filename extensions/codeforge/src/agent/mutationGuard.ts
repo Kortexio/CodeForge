@@ -9,6 +9,9 @@
 
 import * as fs from 'fs';
 import * as path from 'path';
+import { isTestFilePath } from '../governance/guardrailEngine';
+
+const WALK_SKIP = new Set(['node_modules', '.git', 'bin', 'obj', 'dist', 'out', 'coverage', '.codeforge']);
 
 const MUTATING = new Set(['write', 'edit', 'delete', 'rename', 'apply_patch']);
 
@@ -166,6 +169,63 @@ export function missingAssertions(before: string, after: string, renamed: readon
 		added.splice(i, 1);
 		return false;
 	});
+}
+
+/**
+ * Test files on disk under `root`, relative, `/` separators. Skips dependency and build dirs.
+ * Used as a snapshot before shell: any path that is gone afterwards was removed by the command.
+ */
+export function listExistingTestPaths(root: string | undefined, maxDepth = 6): string[] {
+	if (!root) return [];
+	const out: string[] = [];
+	const walk = (dir: string, rel: string, depth: number): void => {
+		if (depth > maxDepth) return;
+		let entries: fs.Dirent[];
+		try {
+			entries = fs.readdirSync(dir, { withFileTypes: true });
+		} catch {
+			return;
+		}
+		for (const entry of entries) {
+			const childRel = rel ? `${rel}/${entry.name}` : entry.name;
+			if (entry.isDirectory()) {
+				if (WALK_SKIP.has(entry.name.toLowerCase())) continue;
+				walk(path.join(dir, entry.name), childRel, depth + 1);
+				continue;
+			}
+			if (!entry.isFile()) continue;
+			if (isTestFilePath(childRel) || isTestFilePath(`/${childRel}`)) out.push(childRel);
+		}
+	};
+	try {
+		if (!fs.statSync(root).isDirectory()) return [];
+	} catch {
+		return [];
+	}
+	walk(root, '', 0);
+	return out.sort();
+}
+
+/** Paths from a pre-shell snapshot that are no longer files. */
+export function missingTestPaths(root: string | undefined, before: readonly string[]): string[] {
+	if (!root || !before.length) return [];
+	return before.filter(rel => {
+		try {
+			return !fs.statSync(path.resolve(root, rel)).isFile();
+		} catch {
+			return true;
+		}
+	});
+}
+
+export function shellRemovedTestsRefusal(paths: readonly string[]): string {
+	const shown = paths.slice(0, 8).map(p => `  ${p}`).join('\n');
+	const more = paths.length > 8 ? `\n  …${paths.length - 8} more` : '';
+	return [
+		'Not applied: this shell removed test files that were on disk:',
+		shown + more,
+		'Keep them. Fix the source so the tests pass. To remove a test this turn created, use the delete tool, not shell.',
+	].join('\n');
 }
 
 export function assertionEditRefusal(path: string, missing: string[]): string | undefined {

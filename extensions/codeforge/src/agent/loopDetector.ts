@@ -97,9 +97,27 @@ export function hashResult(text: string): string {
 	return (h >>> 0).toString(16).padStart(8, '0');
 }
 
-export function createLoopDetector(opts?: { stallThreshold?: number }): LoopDetector {
-	const stallThreshold = Math.max(2, Math.floor(opts?.stallThreshold ?? 3));
-	const failureThreshold = Math.max(4, stallThreshold);
+/** Soft identical / closed-explore streak before one recovery. Floor 2. */
+export function resolveStallThreshold(n?: number): number {
+	return Math.max(2, Math.floor(n ?? 3));
+}
+
+/** Hard ceiling before stuck-wrap. At least the soft stall threshold. */
+export function resolveConsecutiveMistakeLimit(n?: number, stallThreshold?: number): number {
+	const soft = resolveStallThreshold(stallThreshold);
+	return Math.max(soft, Math.floor(n ?? 6));
+}
+
+export function createLoopDetector(opts?: {
+	stallThreshold?: number;
+	consecutiveMistakeLimit?: number;
+}): LoopDetector {
+	const stallThreshold = resolveStallThreshold(opts?.stallThreshold);
+	const mistakeLimit = resolveConsecutiveMistakeLimit(
+		opts?.consecutiveMistakeLimit,
+		stallThreshold
+	);
+	const failureThreshold = mistakeLimit;
 	let currentStep = 1;
 	let consecutiveIdenticalSteps = 0;
 	let unchangedStreak = 0;
@@ -153,15 +171,15 @@ export function createLoopDetector(opts?: { stallThreshold?: number }): LoopDete
 
 		shouldStop(): boolean {
 			return (
-				consecutiveIdenticalSteps >= stallThreshold ||
+				consecutiveIdenticalSteps >= mistakeLimit ||
 				failureStreak >= failureThreshold ||
 				unchangedStreak >= 3
 			);
 		},
 
 		cause(): string {
-			if (consecutiveIdenticalSteps >= stallThreshold) {
-				return `identical tool calls and results for ${stallThreshold} consecutive steps`;
+			if (consecutiveIdenticalSteps >= mistakeLimit) {
+				return `identical tool calls and results for ${mistakeLimit} consecutive steps`;
 			}
 			if (failureStreak >= failureThreshold) {
 				return `the same failure ${failureStreak} times in a row with no successful edit in between: ${failureLine}`;
@@ -185,7 +203,7 @@ export function createLoopDetector(opts?: { stallThreshold?: number }): LoopDete
 		},
 
 		stallKind(): 'identical' | 'failure' | 'unchanged' | null {
-			if (consecutiveIdenticalSteps >= stallThreshold) return 'identical';
+			if (consecutiveIdenticalSteps >= mistakeLimit) return 'identical';
 			if (failureStreak >= failureThreshold) return 'failure';
 			if (unchangedStreak >= 3) return 'unchanged';
 			return null;
@@ -196,4 +214,62 @@ export function createLoopDetector(opts?: { stallThreshold?: number }): LoopDete
 			stepCalls = [];
 		},
 	};
+}
+
+/** Soft identical streak reached (recovery), before the hard mistake limit. */
+export function shouldRecoverIdenticalStall(input: {
+	identicalSteps: number;
+	stallThreshold: number;
+	mistakeLimit: number;
+}): boolean {
+	return (
+		input.identicalSteps >= input.stallThreshold &&
+		input.identicalSteps < input.mistakeLimit
+	);
+}
+
+function isClosedExploreAction(label: string): boolean {
+	return (
+		label.includes('advised (already-in-context)') ||
+		label.includes('advised (path-repeat)') ||
+		label.includes('advised (query-repeat)')
+	);
+}
+
+function isThinkAction(label: string): boolean {
+	return label === 'think' || /^think\b/.test(label);
+}
+
+/**
+ * A model round that made no progress: no tools, only think, already-refused
+ * explore, or browser actions whose page did not change.
+ */
+export function isNoEffectRound(input: {
+	toolNames: string[];
+	closedExploreOnly: boolean;
+	hadUiChange: boolean;
+	hadUiUnchanged: boolean;
+	/** Batch action labels (e.g. `think`, `read advised (already-in-context)`). */
+	actionLabels?: string[];
+}): boolean {
+	if (input.toolNames.length === 0) return true;
+	if (input.toolNames.every(name => name === 'think')) return true;
+	if (input.closedExploreOnly) return true;
+	const labels = input.actionLabels ?? [];
+	if (
+		labels.length > 0 &&
+		labels.every(label => isThinkAction(label) || isClosedExploreAction(label))
+	) {
+		return true;
+	}
+	const onlyBrowserOrThink = input.toolNames.every(
+		name => name === 'think' || name.startsWith('browser_')
+	);
+	if (onlyBrowserOrThink && input.hadUiUnchanged && !input.hadUiChange) return true;
+	return false;
+}
+
+/** Two no-effect rounds in a row: end the turn (market pattern). */
+export function shouldStopNoEffect(noEffectRounds: number): boolean {
+	return noEffectRounds >= 2;
 }

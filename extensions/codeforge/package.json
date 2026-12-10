@@ -93,6 +93,12 @@
         "icon": "$(comment-discussion)"
       },
       {
+        "command": "codeforge.openAgentsWindow",
+        "title": "Open Agents Window",
+        "category": "CodeForge AI",
+        "icon": "$(window)"
+      },
+      {
         "command": "codeforge.newChat",
         "title": "New Chat",
         "category": "CodeForge AI",
@@ -365,6 +371,11 @@
           "default": false,
           "description": "Automatically apply all file edits (write/rename/delete) without asking"
         },
+        "codeforge.ai.autoApproveBrowser": {
+          "type": "boolean",
+          "default": true,
+          "markdownDescription": "Auto-approve in-IDE **browser_*** tools (navigate, click, type, …) without per-action prompts, like Cursor. Desktop **computer_*** tools still always ask. Turn off to get an Allow Browser (Session/Always) dialog instead."
+        },
         "codeforge.ai.allowAll": {
           "type": "boolean",
           "default": false,
@@ -410,7 +421,7 @@
         "codeforge.ai.fullAgentFreedom": {
           "type": "boolean",
           "default": false,
-          "markdownDescription": "Maximum autonomy: unrestricted shell sandbox, **Allow all** (`codeforge.ai.allowAll`), auto-approve file edits, and session shell auto-approve. Use only on trusted machines and workspaces."
+          "markdownDescription": "Maximum autonomy: unrestricted shell sandbox, **Allow all** (`codeforge.ai.allowAll`), auto-approve file edits and browser tools, and session shell auto-approve. Desktop computer_* still asks. Use only on trusted machines and workspaces."
         },
         "codeforge.ai.traceLevel": {
           "type": "string",
@@ -444,13 +455,8 @@
         "codeforge.ai.contextBudget": {
           "type": "number",
           "default": 32768,
-          "enum": [
-            8192,
-            16384,
-            32768,
-            65536
-          ],
-          "description": "Fallback context window (tokens) when the active server has no num_ctx. Prefer setting num_ctx per server in CodeForge AI Settings."
+          "minimum": 2048,
+          "description": "Mirror of the active server's reported context window (n_ctx / max_model_len). Written by the live probe. Not a user cap."
         },
         "codeforge.ai.embeddingBaseUrl": {
           "type": "string",
@@ -485,6 +491,11 @@
           "type": "boolean",
           "default": false,
           "description": "Allow delegating broad exploration questions to a read-only explore subagent."
+        },
+        "codeforge.ai.mcpIncludeUser": {
+          "type": "boolean",
+          "default": false,
+          "markdownDescription": "Also start MCP servers from the user catalog (`~/.CodeForge/mcp.json` and AI Settings). Off by default: only this workspace's `.CodeForge/mcp.json` and `.cursor/mcp.json` are loaded. Another app's global `~/.cursor/mcp.json` is never loaded."
         },
         "codeforge.ai.toolGroups": {
           "type": "array",
@@ -584,10 +595,17 @@
       "chat.commandCenter.enabled": false,
       "chat.agentsControl.enabled": "hidden",
       "chat.unifiedAgentsBar.enabled": false,
-      "chat.disableAIFeatures": true
+      "chat.disableAIFeatures": true,
+      "chat.agent.enabled": true,
+      "workbench.browser.enableChatTools": true
     },
     "menus": {
       "view/title": [
+        {
+          "command": "codeforge.openAgentsWindow",
+          "when": "view == codeforge.chat",
+          "group": "navigation@0"
+        },
         {
           "command": "codeforge.chatHistory",
           "when": "view == codeforge.chat",

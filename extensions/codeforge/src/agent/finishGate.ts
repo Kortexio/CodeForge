@@ -17,10 +17,7 @@ export const EFFECTFUL_TOOLS = new Set([
 	'browser_navigate',
 	'browser_click',
 	'browser_type',
-	'browser_scroll',
-	'browser_press_key',
 	'browser_hover',
-	'browser_select_option',
 	'computer_click',
 	'computer_type',
 	'computer_key',
@@ -137,7 +134,8 @@ export type PlanFinishGateInput = {
 };
 
 /**
- * One refusal per turn when the turn worked on a saved plan and stops with items still open.
+ * Refuse finish while the turn worked on a saved plan and items remain open.
+ * One reminder per step (caller increments planFinishNudges); no single-refusal cap.
  * The plan is the authorization for all its items, so the next one starts without asking.
  */
 export function shouldRefusePlanFinish(input: PlanFinishGateInput): boolean {
@@ -147,7 +145,140 @@ export function shouldRefusePlanFinish(input: PlanFinishGateInput): boolean {
 	if (input.blocked || input.askedUser) return false;
 	if (!input.planWorkThisTurn) return false;
 	if (input.pendingItems < 1) return false;
-	return input.planFinishNudges < 1;
+	return true;
+}
+
+export type TodoFinishGateInput = {
+	planMode?: boolean;
+	askMode?: boolean;
+	exploreOnly?: boolean;
+	coachMode?: boolean;
+	statusQuestion?: boolean;
+	blocked?: boolean;
+	askedUser?: boolean;
+	/** Pending or in-progress checklist rows. */
+	pendingTodos: number;
+	/** A file was written or todo_write ran in this turn. */
+	todoWorkThisTurn: boolean;
+	/** Shared with the plan gate so the two never stack. */
+	nudges: number;
+};
+
+/**
+ * Refuse finish while the checklist still has open rows after work.
+ * Shared nudge counter with the plan gate so the two never stack in one step.
+ * Does not look at humanInLoop: the IDE must not finish a turn that left items open.
+ */
+export function shouldRefuseTodoFinish(input: TodoFinishGateInput): boolean {
+	if (input.planMode || input.askMode || input.exploreOnly || input.coachMode || input.statusQuestion) {
+		return false;
+	}
+	if (input.blocked || input.askedUser) return false;
+	if (!input.todoWorkThisTurn) return false;
+	if (input.pendingTodos < 1) return false;
+	return true;
+}
+
+export type CompletionFinishGateInput = {
+	/** Top-level Agent build only (depth === 0 and not Ask/Explore/Plan/Coach/status). */
+	requireCompletionTool: boolean;
+	/** Model claimed blocked: <reason>. */
+	blocked?: boolean;
+	/** ask_user was answered in this turn. */
+	askedUser?: boolean;
+	/** Successful effectful writes/edits this turn. */
+	effectfulWriteCount: number;
+	/** Open plan items (pending). */
+	pendingPlanItems: number;
+	/** Open checklist rows (pending or in_progress). */
+	pendingTodos: number;
+	/** Files changed and oracle is not yet green (and not an intentional none). */
+	verificationOutstanding: boolean;
+	/** submit_and_exit ran successfully in this batch. */
+	submitted?: boolean;
+};
+
+/**
+ * True when a top-level Agent turn still has open obligation and must not
+ * finish on prose (or a batch without submit_and_exit).
+ * Independent of shouldRefuseDiagFinish / humanInLoop.
+ */
+export function hasOpenCompletionObligation(input: CompletionFinishGateInput): boolean {
+	if (!input.requireCompletionTool) return false;
+	if (input.blocked || input.askedUser) return false;
+	if (input.submitted) return false;
+	return (
+		input.effectfulWriteCount > 0 ||
+		input.pendingPlanItems > 0 ||
+		input.pendingTodos > 0 ||
+		input.verificationOutstanding
+	);
+}
+
+/** Refuse prose finish when an open obligation remains. */
+export function shouldRefuseCompletionFinish(input: CompletionFinishGateInput): boolean {
+	return hasOpenCompletionObligation(input);
+}
+
+export type SubmitExitDecision =
+	| { action: 'done'; summary: string }
+	| { action: 'continue'; detail: string }
+	| { action: 'blocked'; reason: string };
+
+/**
+ * Decide whether submit_and_exit closes the turn.
+ * verified:true needs oracle green, intentional none, or no writes to verify.
+ * Local browser After-state console/pageerror (Copilot/Cursor verify criteria) also blocks.
+ */
+export function decideSubmitAndExit(input: {
+	summary: string;
+	verified: boolean;
+	changedFiles: boolean;
+	oracleGreen: boolean;
+	oracleNone: boolean;
+	hasVerifyCommands: boolean;
+	/** When false (Oracle-after-writes off), verified submit may finish without commands. */
+	requireVerification?: boolean;
+	/** Last local in-IDE After-state errors (pageerror, console error, requestfailed). */
+	blockingRuntimeIssues?: string[];
+}): SubmitExitDecision {
+	const summary = String(input.summary || '').trim() || '(no summary)';
+	if (!input.verified) {
+		return {
+			action: 'continue',
+			detail: 'verified=false — keep working until requirements are met, then call submit_and_exit with verified=true',
+		};
+	}
+	if (!input.changedFiles) {
+		return { action: 'done', summary };
+	}
+	const runtimeIssues = (input.blockingRuntimeIssues ?? []).filter(Boolean);
+	if (runtimeIssues.length) {
+		const listed = runtimeIssues.slice(0, 8).join('\n');
+		return {
+			action: 'continue',
+			detail: `verified=true but the in-IDE browser After-state has local app errors:\n${listed}`,
+		};
+	}
+	if (input.oracleNone) {
+		return { action: 'done', summary };
+	}
+	if (input.requireVerification === false) {
+		return { action: 'done', summary };
+	}
+	if (!input.hasVerifyCommands) {
+		return {
+			action: 'continue',
+			detail: 'files changed and no verification command is recorded — call set_verify_command first',
+		};
+	}
+	if (!input.oracleGreen) {
+		return {
+			action: 'continue',
+			detail: 'verified=true but build/test is not green',
+		};
+	}
+	return { action: 'done', summary };
 }
 
 export type SpecSelfCheckInput = {
@@ -208,11 +339,7 @@ export const RUNTIME_OBSERVE_TOOLS = new Set([
 	'browser_screenshot',
 	'browser_click',
 	'browser_type',
-	'browser_scroll',
-	'browser_press_key',
 	'browser_hover',
-	'browser_select_option',
-	'browser_wait',
 	'browser_tabs',
 ]);
 
@@ -251,8 +378,10 @@ export function isOracleBuildOrTestCommand(
 export function countsAsRuntimeObserve(
 	name: string,
 	command?: string,
-	oracleCommands?: string[]
+	oracleCommands?: string[],
+	browserToolsOn?: boolean
 ): boolean {
+	if (browserToolsOn) return isRuntimeObserveTool(name);
 	if (isRuntimeObserveTool(name)) return true;
 	if (name === 'shell' || name === 'dotnet') {
 		const cmd = String(command || '');
@@ -284,6 +413,8 @@ export type RuntimeVerifyInput = {
 	runtimeVerifyEnabled?: boolean;
 	/** IDE chat: the person reads the reply; no coaching turn before finish. */
 	humanInLoop?: boolean;
+	/** In-IDE browser is on the tool surface. Shell start does not count as observe. */
+	browserToolsOn?: boolean;
 };
 
 /**
@@ -301,7 +432,7 @@ export function shouldRequestRuntimeVerify(input: RuntimeVerifyInput): boolean {
 		return false;
 	}
 	if (input.blocked) return false;
-	if (input.humanInLoop) return false;
+	if (input.humanInLoop && !input.browserToolsOn) return false;
 	if (input.runtimeVerifyEnabled === false) return false;
 	if (!input.verifiedGreen) return false;
 	if (input.writtenSourceCount < 1) return false;

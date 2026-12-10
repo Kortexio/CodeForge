@@ -30,7 +30,15 @@ export type PreparedShellCommand =
  * Prefer running under the right cwd instead of `cd path && …`.
  * Keeps && for cmd.exe chaining on Windows.
  */
+/** Agent shell has no attached debugger; these flags wait until the timeout. */
+export function inspectFlagRefusal(command: string): string | null {
+	if (!/(?:^|[\s"'=])--inspect(?:-brk)?(?:=|\s|$)/i.test(command)) return null;
+	return 'Not run: --inspect and --inspect-brk pause until a debugger attaches. The agent shell has no debugger. Drop the flag and run the command again.';
+}
+
 export function prepareWindowsCommand(command: string, workspaceRoot: string): PreparedShellCommand {
+	const blocked = inspectFlagRefusal(command);
+	if (blocked) return { notRun: true, message: blocked };
 	const pipeStripped = command
 		.replace(/\s*\|\s*(tail|head|grep)\b[^|&;]*/gi, '')
 		.trim();

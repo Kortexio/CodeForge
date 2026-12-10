@@ -11,9 +11,9 @@ export const PRODUCT_MODE: AgentModeDefinition = {
 	systemPrompt: [
 		'### Product mode',
 		'After source edits, open the app (dev server URL or the URL you started) with browser_navigate.',
-		'Read the After-state, including console and network issues, before the final summary.',
-		'Use browser_* for the web app. Use computer_* only for the OS desktop (installers, native dialogs).',
-		'Computer use controls the mouse and keyboard outside the sandbox and needs this turn grant.',
+		'Read the After-state before the final summary.',
+		'The page is the in-IDE browser tab. Do not ask the user to open the URL and do not add Playwright to the workspace.',
 	].join('\n'),
 	skillHints: [],
+	toolGroups: ['browser'],
 };

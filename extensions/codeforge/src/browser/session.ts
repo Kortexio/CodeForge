@@ -1,6 +1,6 @@
 /**
- * Single Playwright session. The headed Chromium window is the page the user sees.
- * The editor panel only mirrors URL + last screenshot (it does not navigate a second browser).
+ * Legacy Playwright helpers still used by desktop vision handoff.
+ * The Agent browser does not launch Chromium; it uses the in-IDE tab.
  */
 
 import { formatPageState, type PageState } from './observe';
@@ -149,17 +149,8 @@ export function activePage(): PageLike | null {
 	return pages.get(activeId) ?? null;
 }
 
-export async function ensurePage(headless: boolean): Promise<PageLike> {
-	const existing = activePage();
-	if (existing) return existing;
-	const pw = await loadPlaywright();
-	browser = await pw.chromium.launch({ headless });
-	const page = await browser.newPage();
-	attachListeners(page);
-	tabSeq += 1;
-	activeId = `tab-${tabSeq}`;
-	pages.set(activeId, page);
-	return page;
+export async function ensurePage(_headless: boolean): Promise<PageLike> {
+	throw new Error('The in-IDE browser is driven by vscode.lm.invokeTool. Do not launch Chromium.');
 }
 
 export async function resetBrowserSession(): Promise<void> {

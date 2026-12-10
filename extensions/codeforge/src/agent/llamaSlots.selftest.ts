@@ -59,9 +59,13 @@ const fromModels = parseModelStatusArgs(
 );
 assert(fromModels?.parallel === 2 && fromModels.slotContext === 65536, 'model status args');
 
-assert(effectiveContextBudget(65536, { parallel: 2, slotContext: 32768, kvUnified: false }) === 32768, 'clamp');
-assert(effectiveContextBudget(8192, { parallel: 2, slotContext: 32768, kvUnified: false }) === 8192, 'keep smaller config');
+assert(effectiveContextBudget(65536, { parallel: 2, slotContext: 32768, kvUnified: false }) === 32768, 'server wins over a larger stored value');
+assert(effectiveContextBudget(8192, { parallel: 2, slotContext: 32768, kvUnified: false }) === 32768, 'server wins over a smaller stored value');
 assert(effectiveContextBudget(65536, undefined) === 65536, 'no caps');
+assert(
+	effectiveContextBudget(undefined, { parallel: 1, slotContext: 80000, kvUnified: false }) === 80000,
+	'empty config uses the live slot'
+);
 
 assert(
 	contextWindowFromModelsList({

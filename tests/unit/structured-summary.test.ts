@@ -1,4 +1,7 @@
-import { splitStructuredSummary } from '../../extensions/codeforge/src/agent/structuredCompaction';
+import {
+	splitStructuredSummary,
+	stripCheckpointForChat,
+} from '../../extensions/codeforge/src/agent/structuredCompaction';
 
 const TEMPLATE = `Intro the user should see.
 
@@ -45,9 +48,38 @@ describe('structured summary collapse', () => {
 		expect(split.checkpoint).toBeUndefined();
 	});
 
-	it('keeps the next move visible when the reply is only the template', () => {
+	it('hides a template-only reply from the chat body', () => {
 		const split = splitStructuredSummary(TEMPLATE.replace('Intro the user should see.\n\n', ''));
-		expect(split.prose).toBe('Write the core loop');
+		expect(split.prose).toBe('');
 		expect(split.checkpoint).toContain('## Next Move');
+	});
+
+	it('hides a compact dump even when the model omits ## on the headings', () => {
+		const dump = [
+			'Objective',
+			'Produzir um plano para as pendências.',
+			'Requirements',
+			'Plano em markdown.',
+			'Work State',
+			'Active',
+			'Escrita do plano.',
+			'Next Move',
+			'Escrever o plano em fases.',
+			'Relevant Files',
+			'main.ts: orquestração',
+		].join('\n');
+		const split = splitStructuredSummary(dump);
+		expect(split.prose).toBe('');
+		expect(split.checkpoint).toContain('Objective');
+		expect(split.checkpoint).toContain('Next Move');
+		expect(stripCheckpointForChat(dump)).toBe('');
+	});
+
+	it('hides a streaming Objective heading before the rest of the template arrives', () => {
+		expect(stripCheckpointForChat('Objective\nProduzir um plano para as pendências.')).toBe('');
+	});
+
+	it('keeps a normal reply that is not the template', () => {
+		expect(stripCheckpointForChat('The clone is at phase 4.')).toBe('The clone is at phase 4.');
 	});
 });
