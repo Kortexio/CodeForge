@@ -11,6 +11,8 @@ export type ScriptedToolCall = {
 
 export type ScriptedStepResult = {
 	content?: string;
+	/** Think-channel text; tool-round `content` folds into Thought, not the bubble. */
+	reasoning_content?: string;
 	tool_calls?: ScriptedToolCall[];
 	finish_reason?: string;
 	prompt_tokens?: number;
@@ -66,6 +68,7 @@ function buildMessage(step: ScriptedStepResult) {
 	return {
 		role: 'assistant',
 		content: step.content ?? (tool_calls.length ? '' : ''),
+		...(step.reasoning_content ? { reasoning_content: step.reasoning_content } : {}),
 		...(tool_calls.length ? { tool_calls } : {}),
 	};
 }

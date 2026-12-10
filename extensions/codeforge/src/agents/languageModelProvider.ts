@@ -9,6 +9,7 @@
 
 import * as vscode from 'vscode';
 import type { AiServer, AiSettingsStore } from '../settings/aiSettingsStore';
+import { cachedLlamaSlots } from '../agent/llamaSlots';
 import { CODEFORGE_LM_VENDOR, modelIdFor, parseModelId } from './agentsBridge';
 
 const DEFAULT_MAX_INPUT_TOKENS = 32768;
@@ -59,7 +60,9 @@ export function modelInformation(store: Pick<AiSettingsStore, 'getState'>): vsco
 				detail: server.name,
 				tooltip: `${server.name} · ${model}`,
 				version: '1',
-				maxInputTokens: server.numCtx && server.numCtx > 0 ? server.numCtx : DEFAULT_MAX_INPUT_TOKENS,
+				maxInputTokens:
+					cachedLlamaSlots(server.id, model)?.slotContext ??
+					(server.numCtx && server.numCtx > 0 ? server.numCtx : DEFAULT_MAX_INPUT_TOKENS),
 				maxOutputTokens: MAX_OUTPUT_TOKENS,
 				capabilities: { toolCalling: true, imageInput: false },
 			});

@@ -5,6 +5,7 @@
 
 import * as fs from 'fs/promises';
 import * as path from 'path';
+import { extractBuildErrorLines, isTestCommand } from '../agent/buildSignals';
 import { ensureDir, projectMemoryDir, workspaceHash, homeRoot } from '../storage/paths';
 
 export type LessonKind = 'shell' | 'tool' | 'platform';
@@ -31,6 +32,8 @@ export interface MemoryLesson {
 	commandSignature?: string;
 	/** Inactive when match quality is too weak (kept on disk). */
 	inactive?: boolean;
+	/** What cleared this lesson after a later success. */
+	resolution?: string;
 }
 
 interface LessonsFile {
@@ -199,6 +202,10 @@ export interface ShellLessonResult {
  * Learn from a failed command. The lesson id comes from the error text, so the same
  * failure reinforces one record. Previously saved lessons match by their stored regex.
  */
+/** Load/config failures. These stay as lessons; a red assertion suite does not. */
+const INFRA_TEST_FAILURE =
+	/no test suite found|failed to access its internal state|CACError|unknown option|cannot find module|failed to load|describe is not defined|it is not defined|expect is not defined/i;
+
 /** Failing test runs should not produce a "do not run again" lesson. */
 export function isRedTestFailure(command: string, output: string): boolean {
 	const cmd = command.trim().toLowerCase();
@@ -216,6 +223,40 @@ export function isRedTestFailure(command: string, output: string): boolean {
 	);
 }
 
+/** A collected suite with failing assertions — not a runner that failed to load. */
+export function isOrdinaryRedSuite(command: string, output: string): boolean {
+	if (!isTestCommand(command)) return false;
+	if (INFRA_TEST_FAILURE.test(output)) return false;
+	return (
+		/Test Files\s+\d+\s+failed/i.test(output) ||
+		/\bTests\s+\d+\s+failed/i.test(output) ||
+		/\bFailed:\s*\d+/i.test(output) ||
+		/^\s*FAIL\s+\S+/m.test(output) ||
+		/\b\d+\s+failed\b/i.test(output)
+	);
+}
+
+/** Runner banner with no error line (vitest `RUN v…`). */
+function isBannerOnlyFailure(command: string, output: string): boolean {
+	if (!isTestCommand(command)) return false;
+	const lines = output
+		.split(/\r?\n/)
+		.map(l => l.trim())
+		.filter(Boolean);
+	if (!lines.length) return false;
+	return lines.every(
+		l =>
+			/^\s*RUN\s+/i.test(l) ||
+			/^(exit\s+\d+|cwd:|sandbox:|\[shell\])/i.test(l) ||
+			/^Duration\b/i.test(l)
+	);
+}
+
+function isInfraLesson(lesson: MemoryLesson): boolean {
+	const cmd = `${lesson.commandSignature ?? ''} ${lesson.pattern}`;
+	return isTestCommand(cmd) && INFRA_TEST_FAILURE.test(`${lesson.title}\n${lesson.advice}`);
+}
+
 export async function learnFromShellFailure(
 	workspaceFolder: string | undefined,
 	command: string,
@@ -224,7 +265,7 @@ export async function learnFromShellFailure(
 	const cmd = command.trim();
 	const out = output || '';
 	if (!cmd && !out.trim()) return null;
-	if (isRedTestFailure(cmd, out)) return null;
+	if (isOrdinaryRedSuite(cmd, out) || isBannerOnlyFailure(cmd, out)) return null;
 
 	const derived = lessonFromFailure(cmd, out);
 	const known = (await load(workspaceFolder)).lessons.find(
@@ -267,6 +308,19 @@ export async function learnFromShellSuccess(
 		l => l.commandSignature === sig || normalizeCommandSignature(l.pattern) === sig
 	);
 	if (idx < 0) return null;
+	const found = data.lessons[idx];
+	if (found && isInfraLesson(found)) {
+		const kept: MemoryLesson = {
+			...found,
+			inactive: true,
+			hits: 0,
+			resolution: clipText(`Later exited 0. Earlier: ${found.title}`, 240),
+			lastSeen: new Date().toISOString(),
+		};
+		data.lessons[idx] = kept;
+		await save(workspaceFolder, data);
+		return kept;
+	}
 	const [removed] = data.lessons.splice(idx, 1);
 	await save(workspaceFolder, data);
 	return removed ?? null;
@@ -316,12 +370,20 @@ export function classifyShellFailure(
 }
 
 export function formatLessonsForPrompt(lessons: MemoryLesson[], max = 8): string {
-	const top = lessons.filter(l => l.hits > 0).slice(0, max);
-	if (!top.length) return '';
-	return [
-		'### Known issues from earlier errors',
-		...top.map(formatLessonItem),
-	].join('\n');
+	const top = lessons.filter(l => l.hits > 0 && !l.inactive).slice(0, max);
+	const resolved = lessons.filter(l => l.resolution?.trim()).slice(0, 3);
+	if (!top.length && !resolved.length) return '';
+	const lines: string[] = [];
+	if (top.length) {
+		lines.push('### Known issues from earlier errors', ...top.map(formatLessonItem));
+	}
+	if (resolved.length) {
+		lines.push(
+			'### Fixes that cleared an earlier failure',
+			...resolved.map(l => `- [${l.id}] ${l.resolution}`)
+		);
+	}
+	return lines.join('\n');
 }
 
 /** One lesson as a context item (no heading). */
@@ -376,16 +438,21 @@ function lessonHitsText(lesson: MemoryLesson, text: string): boolean {
 }
 
 function firstErrorLine(output: string): string {
+	const fromBuild = extractBuildErrorLines(output, 8).find(l => !/^\s*RUN\s+/i.test(l));
+	if (fromBuild) return fromBuild;
 	const lines = output
 		.split(/\r?\n/)
 		.map(l => l.trim())
 		.filter(Boolean);
-	const skip = /^(exit\s+\d+|cwd:|sandbox:|\[shell\])/i;
-	const preferred = lines.find(l =>
-		/fatal:|error:|is not recognized|not recognized|exception|failed/i.test(l)
+	const skip = /^(exit\s+\d+|cwd:|sandbox:|\[shell\]|RUN\s+)/i;
+	const preferred = lines.find(
+		l =>
+			!skip.test(l) &&
+			/fatal:|error:|is not recognized|not recognized|exception|failed|no test suite|unknown option|CACError/i.test(
+				l
+			)
 	);
-	if (preferred) return preferred;
-	return lines.find(l => !skip.test(l)) || '';
+	return preferred || lines.find(l => !skip.test(l)) || '';
 }
 
 function normalizeSignature(line: string): string {

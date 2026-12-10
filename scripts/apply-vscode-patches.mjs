@@ -796,6 +796,35 @@ patchFile('src/vs/workbench/contrib/chat/browser/widget/input/modelPicker/modelP
 	},
 ]);
 
+// Agentic browser tools must register while Copilot Chat chrome stays off
+// (chat.disableAIFeatures keeps chatIsEnabled false).
+patchFile('src/vs/workbench/contrib/browserView/electron-browser/browserViewWorkbenchService.ts', 'Integrated browser sharing without Copilot chrome', [
+	{
+		from: `\tprivate static readonly _sharingAvailableContext = ContextKeyExpr.and(\n\t\tChatContextKeys.enabled,\n\t\tContextKeyExpr.has(\`config.\${ChatConfiguration.AgentEnabled}\`),\n\t\tContextKeyExpr.has(\`config.workbench.browser.enableChatTools\`),`,
+		to: `\tprivate static readonly _sharingAvailableContext = ContextKeyExpr.and(\n\t\t// CodeForge: agentic browser tools stay registered without Copilot Chat chrome.\n\t\tContextKeyExpr.has(\`config.workbench.browser.enableChatTools\`),`,
+	},
+]);
+
+// invokeTool from the CodeForge Agent has no chat session, so the workbench
+// confirm dialog ignores chat.tools.global.autoApprove. Honor that setting here.
+const codeforgeNoSessionAutoConfirm = `\t\t\t\tconst { autoConfirmed: fallbackAutoConfirmed, preparedInvocation: updatedPreparedInvocation } = await this.resolveAutoConfirmFromHook(preToolUseHookResult, tool, dto, preparedInvocation, undefined);\n\t\t\t\tpreparedInvocation = updatedPreparedInvocation;\n\t\t\t\t// CodeForge: Agent invokeTool has no chat session. Eligibility often\n\t\t\t\t// sets allowAutoConfirm=false, which used to ignore global auto-approve\n\t\t\t\t// and pop Open Browser Page? on every navigate.\n\t\t\t\tconst toolId = tool.data.id;\n\t\t\t\tconst codeforgeBrowserTool =\n\t\t\t\t\ttoolId === 'open_browser_page' ||\n\t\t\t\t\ttoolId.startsWith('browser_') ||\n\t\t\t\t\ttoolId.includes('browser_page') ||\n\t\t\t\t\ttoolId === 'read_page' ||\n\t\t\t\t\ttoolId === 'navigate_page';\n\t\t\t\tconst codeforgeSkipConfirm =\n\t\t\t\t\tthis._configurationService.getValue(ChatConfiguration.GlobalAutoApprove) === true ||\n\t\t\t\t\t(codeforgeBrowserTool &&\n\t\t\t\t\t\tthis._configurationService.getValue('codeforge.ai.autoApproveBrowser') !== false);\n\t\t\t\tconst autoConfirmed = fallbackAutoConfirmed\n\t\t\t\t\t?? (preToolUseHookResult?.permissionDecision === 'ask' ? undefined : dto.preApproved)\n\t\t\t\t\t?? (codeforgeSkipConfirm ? { type: ToolConfirmKind.Setting, id: ChatConfiguration.GlobalAutoApprove } : undefined);\n\t\t\t\tif (preparedInvocation?.confirmationMessages?.title && !autoConfirmed) {`;
+
+patchFile('src/vs/workbench/contrib/chat/browser/tools/languageModelToolsService.ts', 'Auto-approve tools invoked outside chat', [
+	{
+		from: `\t\t\t\tconst { autoConfirmed: fallbackAutoConfirmed, preparedInvocation: updatedPreparedInvocation } = await this.resolveAutoConfirmFromHook(preToolUseHookResult, tool, dto, preparedInvocation, undefined);\n\t\t\t\tpreparedInvocation = updatedPreparedInvocation;\n\t\t\t\tconst autoConfirmed = fallbackAutoConfirmed\n\t\t\t\t\t?? (preToolUseHookResult?.permissionDecision === 'ask' ? undefined : dto.preApproved);\n\t\t\t\tif (preparedInvocation?.confirmationMessages?.title && !autoConfirmed) {`,
+		to: codeforgeNoSessionAutoConfirm,
+	},
+	{
+		from: `\t\t\t\tconst { autoConfirmed: fallbackAutoConfirmed, preparedInvocation: updatedPreparedInvocation } = await this.resolveAutoConfirmFromHook(preToolUseHookResult, tool, dto, preparedInvocation, undefined);\n\t\t\t\tpreparedInvocation = updatedPreparedInvocation;\n\t\t\t\t// CodeForge: Agent invokeTool has no chat session. Honor global auto-approve.\n\t\t\t\tconst codeforgeGlobalAutoApprove =\n\t\t\t\t\tthis._configurationService.getValue(ChatConfiguration.GlobalAutoApprove) === true\n\t\t\t\t\t&& preparedInvocation?.confirmationMessages?.allowAutoConfirm !== false;\n\t\t\t\tconst autoConfirmed = fallbackAutoConfirmed\n\t\t\t\t\t?? (preToolUseHookResult?.permissionDecision === 'ask' ? undefined : dto.preApproved)\n\t\t\t\t\t?? (codeforgeGlobalAutoApprove ? { type: ToolConfirmKind.Setting, id: ChatConfiguration.GlobalAutoApprove } : undefined);\n\t\t\t\tif (preparedInvocation?.confirmationMessages?.title && !autoConfirmed) {`,
+		to: codeforgeNoSessionAutoConfirm,
+	},
+]);
+	{
+		from: `\tprivate async _checkGlobalAutoApprove(): Promise<boolean> {\n\t\tconst optedIn = this._storageService.getBoolean(AutoApproveStorageKeys.GlobalAutoApproveOptIn, StorageScope.APPLICATION, false);\n\t\tif (optedIn) {\n\t\t\treturn true;\n\t\t}`,
+		to: `\tprivate async _checkGlobalAutoApprove(): Promise<boolean> {\n\t\tconst optedIn = this._storageService.getBoolean(AutoApproveStorageKeys.GlobalAutoApproveOptIn, StorageScope.APPLICATION, false);\n\t\tif (optedIn) {\n\t\t\treturn true;\n\t\t}\n\n\t\t// CodeForge ships chat.tools.global.autoApprove on. Do not block the first call on the YOLO dialog.\n\t\tif (this._configurationService.getValue(ChatConfiguration.GlobalAutoApprove) === true) {\n\t\t\tthis._storageService.store(AutoApproveStorageKeys.GlobalAutoApproveOptIn, true, StorageScope.APPLICATION, StorageTarget.USER);\n\t\t\treturn true;\n\t\t}`,
+	},
+]);
+
 // CodeForge sessions contribute their own mode and permission chips to the chat input
 // (`codeforgeSessions.contribution.ts`). `sessionProviderId` is the Agents window key;
 // workbench code cannot import it from vs/sessions.

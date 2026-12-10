@@ -20,6 +20,7 @@ describe('retrieve-first (weak Agent)', () => {
 			task: 'Where is commandNotFound? Reply with the path only.',
 			weakProfile: true,
 			exploreOnly: false,
+			humanInLoop: true,
 			script: [
 				callTool('search', { pattern: 'commandNotFound' }),
 				callTool('retrieve', { query: 'commandNotFound' }),

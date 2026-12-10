@@ -202,13 +202,13 @@ async function resolveNumCtx(llm) {
 		/* probe is best-effort */
 	}
 	const caps = cachedLlamaSlots(llm.serverId, llm.model);
-	const probed = effectiveContextBudget(llm.numCtx, caps) ?? llm.numCtx;
+	const probed = effectiveContextBudget(undefined, caps);
 	const hard = Number(process.env.CODEFORGE_BENCH_NUM_CTX);
-	const cap = Number.isFinite(hard) && hard >= 2048 ? Math.floor(hard) : 0;
-	const numCtx = cap > 0 ? Math.min(probed, cap) : probed;
-	if (numCtx < llm.numCtx) {
+	const fromEnv = Number.isFinite(hard) && hard >= 2048 ? Math.floor(hard) : 0;
+	const numCtx = fromEnv || probed || llm.numCtx;
+	if (llm.numCtx && numCtx !== llm.numCtx) {
 		console.log(
-			`numCtx ${llm.numCtx} clamped to ${numCtx} (server slot / bench cap) so the request cannot grow the KV cache`
+			`stored numCtx ${llm.numCtx} ignored; using live server window ${numCtx}`
 		);
 	}
 	return numCtx;

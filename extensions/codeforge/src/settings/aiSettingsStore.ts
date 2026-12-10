@@ -38,6 +38,7 @@ export interface AiServerSampling {
 	top_k?: number;
 	presence_penalty?: number;
 	repeat_penalty?: number;
+	min_p?: number;
 	dry_multiplier?: number;
 }
 
@@ -56,9 +57,8 @@ export interface AiServer {
 	 */
 	visionModels?: string[];
 	/**
-	 * Context window for this server (tokens). UI label: "Context window".
-	 * Filled by Refresh from API when the server reports n_ctx / max_model_len.
-	 * Sent as options.num_ctx when supported; also drives client compact/caps.
+	 * Context window for this server (tokens). Always the live server value
+	 * (/models or llama.cpp /slots). Compact, caps, and the UI mirror this.
 	 */
 	numCtx?: number;
 	/**
@@ -370,12 +370,10 @@ export class AiSettingsStore {
 	}
 
 	private normalizeState(state: AiSettingsState): AiSettingsState {
-		const cfgBudget =
-			vscode.workspace.getConfiguration('codeforge.ai').get<number>('contextBudget') ?? 32768;
 		const next: AiSettingsState = {
 			servers: (state.servers ?? []).map(s => ({
 				...s,
-				numCtx: typeof s.numCtx === 'number' && s.numCtx > 0 ? s.numCtx : cfgBudget,
+				numCtx: typeof s.numCtx === 'number' && s.numCtx >= 2048 ? s.numCtx : undefined,
 				forceJson: s.forceJson === true,
 			})),
 			activeServerId: state.activeServerId ?? null,
@@ -499,9 +497,25 @@ export class AiSettingsStore {
 		await this.save(state);
 	}
 
+	/** Persist n_ctx reported by the live server (/models or llama.cpp /slots). */
+	async applyServerNumCtx(serverId: string, numCtx: number): Promise<void> {
+		const n = Math.floor(numCtx);
+		if (!Number.isFinite(n) || n < 2048) return;
+		const state = this.getState();
+		const server = state.servers.find(s => s.id === serverId);
+		if (!server) return;
+		if (server.numCtx !== n) {
+			server.numCtx = n;
+			await this.save(state);
+			return;
+		}
+		const cfg = vscode.workspace.getConfiguration('codeforge.ai');
+		if (cfg.get<number>('contextBudget') !== n) {
+			await cfg.update('contextBudget', n, vscode.ConfigurationTarget.Global);
+		}
+	}
+
 	createServerDraft(kind: ServerKind = 'openai'): AiServer {
-		const cfgBudget =
-			vscode.workspace.getConfiguration('codeforge.ai').get<number>('contextBudget') ?? 32768;
 		return {
 			id: randomUUID(),
 			name: kindLabel(kind),
@@ -510,7 +524,6 @@ export class AiSettingsStore {
 			apiKey: '',
 			// Start empty — user fetches models or types ids after adding a real server.
 			models: [],
-			numCtx: cfgBudget,
 			forceJson: false,
 			enabled: true,
 		};
@@ -723,7 +736,6 @@ export class AiSettingsStore {
 		}
 
 		const model = (cfg.get<string>('model') ?? '').trim();
-		const numCtx = cfg.get<number>('contextBudget') ?? 32768;
 		const server: AiServer = {
 			id: randomUUID(),
 			name: kindLabel(kind),
@@ -731,7 +743,6 @@ export class AiSettingsStore {
 			baseUrl: baseUrl || DEFAULT_BASE_URL[kind] || '',
 			apiKey,
 			models: model ? [model] : [],
-			numCtx,
 			forceJson: false,
 			enabled: true,
 		};
@@ -785,14 +796,16 @@ export class AiSettingsStore {
 			]);
 			return;
 		}
-		const numCtx = server.numCtx && server.numCtx > 0 ? server.numCtx : 32768;
-		await Promise.all([
+		const updates: Thenable<unknown>[] = [
 			cfg.update('provider', server.kind, vscode.ConfigurationTarget.Global),
 			cfg.update('baseUrl', server.baseUrl, vscode.ConfigurationTarget.Global),
 			cfg.update('apiKey', '', vscode.ConfigurationTarget.Global),
 			cfg.update('model', state.activeModel ?? server.models[0] ?? '', vscode.ConfigurationTarget.Global),
-			cfg.update('contextBudget', numCtx, vscode.ConfigurationTarget.Global),
-		]);
+		];
+		if (server.numCtx && server.numCtx >= 2048) {
+			updates.push(cfg.update('contextBudget', server.numCtx, vscode.ConfigurationTarget.Global));
+		}
+		await Promise.all(updates);
 	}
 }
 

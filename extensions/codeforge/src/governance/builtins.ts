@@ -49,7 +49,7 @@ export function builtinSkills(): SkillItem[] {
 			content: [
 				'1. One file and one concern at a time, then the next, until the listed steps are done or the step budget runs out. Existing files: `edit` with an exact old_string. New files: `write`.',
 				'2. Confirm API signatures with retrieve (then read); use search only with a concrete pattern from a tool result.',
-				'3. Read slices with startLine+limit. Content already in this chat does not need to be read again.',
+				'3. Read each file once, in full. Use startLine+limit only when read says the file exceeds the character cap. Do not read a file again after it is in the chat.',
 				'4. After two or three edits, build or test.',
 				'5. When the task comes from a card (docs/C*.md), its acceptance criteria are the plan.',
 			].join('\n'),

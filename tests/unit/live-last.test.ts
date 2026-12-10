@@ -1,6 +1,7 @@
 /**
- * Running turn: finished steps fold into one closed group, the step in progress is drawn on its
- * own (last) row, and user bubbles show attachment chips. The changes file list starts closed.
+ * Running turn: finished tools stay grouped in order (Read N completed), the step in progress
+ * is drawn on its own (last) row, and user bubbles show attachment chips. The changes file list
+ * starts closed.
  */
 import * as vm from 'vm';
 import { getChatViewHtml } from '../../extensions/codeforge/src/views/chatViewHtml';
@@ -75,14 +76,50 @@ const done = [
 const running = { id: 't4', kind: 'tool', tool: 'shell', label: 'Running npm run build', target: 'npm run build', toolStatus: 'running', turn: 0 };
 
 describe('webview: running turn', () => {
-	it('folds finished steps (writes and failures too) into one closed group', () => {
+	it('keeps finished tool groups in order (no one bag of N steps)', () => {
 		const w = page();
 		const out: string = w.turnToolsHtml(done, { collapse: true, foldDone: true });
-		expect(out.startsWith('<details class="done-group">')).toBe(true);
-		expect(out).not.toMatch(/<details class="done-group"[^>]*open/);
-		expect(out).toContain('3 steps');
-		const closeAt = out.lastIndexOf('</details>');
-		for (const label of ['a.ts', 'b.ts', 'npm test']) expect(out.indexOf(label)).toBeLessThan(closeAt);
+		expect(out).not.toContain('done-group');
+		expect(out).toContain('a.ts');
+		expect(out).toContain('b.ts');
+		expect(out).toContain('npm test');
+	});
+
+	it('interleaves a collapsed thought, grouped reads, and a user-facing line', () => {
+		const w = page();
+		const out: string = w.turnToolsHtml(
+			[
+				{ id: 'th1', kind: 'thought', label: 'Thought', detail: 'Check the plan phases then read main.ts.', toolStatus: 'ok', turn: 0 },
+				{ id: 'r1', kind: 'tool', tool: 'read', label: 'Reading main.ts', target: 'main.ts', toolStatus: 'ok', turn: 0 },
+				{ id: 'r2', kind: 'tool', tool: 'read', label: 'Reading plan.md', target: 'plan.md', toolStatus: 'ok', turn: 0 },
+				{ id: 'p1', kind: 'prose', label: 'Baseline is green.', detail: 'Baseline is green.', toolStatus: 'ok', turn: 0 },
+			],
+			{ collapse: true, foldDone: true }
+		);
+		expect(out).toContain('Thought');
+		expect(out).toContain('Check the plan phases');
+		expect(out).toContain('Read (2 completed)');
+		expect(out).toContain('step-prose');
+		expect(out).toContain('Baseline is green.');
+		expect(out.indexOf('Thought')).toBeLessThan(out.indexOf('Read (2 completed)'));
+		expect(out.indexOf('Read (2 completed)')).toBeLessThan(out.indexOf('step-prose'));
+	});
+
+	it('folds several thought rows into one collapsed Thought', () => {
+		const w = page();
+		const out: string = w.turnToolsHtml(
+			[
+				{ id: 'th1', kind: 'thought', label: 'Thought', detail: 'First plan.', toolStatus: 'ok', turn: 0 },
+				{ id: 'th2', kind: 'thought', label: 'Thought', detail: 'Second plan.', toolStatus: 'ok', turn: 0 },
+				{ id: 'r1', kind: 'tool', tool: 'read', label: 'Reading main.ts', target: 'main.ts', toolStatus: 'ok', turn: 0 },
+			],
+			{ collapse: true }
+		);
+		expect((out.match(/class="step-row thought"/g) || []).length).toBe(1);
+		expect(out).toContain('First plan.');
+		expect(out).toContain('Second plan.');
+		expect(out).toContain('<details class="step-row thought"');
+		expect(out).not.toMatch(/<details class="step-row thought"[^>]* open/);
 	});
 
 	it('keeps an attention row outside the closed group', () => {

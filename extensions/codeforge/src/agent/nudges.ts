@@ -40,12 +40,24 @@ export const MAX_STEPS_PROMPT = [
 ].join('\n');
 
 /**
- * Restart after an identical-call streak. The turn keeps going; only that repeat loop ends.
- * Further reads of other paths are still allowed — verification is not a mutation.
+ * Soft recovery after an identical-call streak (tools stay on).
+ * Market pattern (Codex/Cline): stop the repeat and demand an effect or blocked:.
  */
 export const IDENTICAL_STALL_RECOVERY = [
 	'The repeated calls have stopped. Those results are already in this conversation.',
 	'Do not repeat those exact calls.',
+	'Next: call edit, write, shell, or a browser act tool to apply a change, or reply with `blocked: <reason>`.',
+	'Another read/search of the same path is not progress.',
+].join('\n');
+
+/**
+ * Closed-explore streak hit the soft stall threshold: refusals only, no mutation yet.
+ * One shot before the hard mistake limit wraps stuck.
+ */
+export const CLOSED_EXPLORE_EFFECT_NOTE = [
+	'Exploration of paths already in context is not progressing.',
+	'Call an effectful tool now (edit, write, shell, or browser click/type/navigate), or reply with `blocked: <reason>`.',
+	'Do not read or search the same path again.',
 ].join('\n');
 
 /** Tool result when an explore call repeats. The previous body is not sent again. */
@@ -54,7 +66,7 @@ export function repeatedExploreRefusal(note: string): string {
 		note,
 		'This result is already in the conversation. It was not sent again.',
 		'Do not repeat this exact call.',
-		'You can still read or search a different path, or run a command, if you need to verify more.',
+		'Next: edit, write, shell, or a browser act tool, or reply with `blocked: <reason>`.',
 	].join('\n');
 }
 
@@ -62,15 +74,17 @@ export function stuckWrapPrompt(cause: string): string {
 	return [
 		'CRITICAL — TOOLS STUCK WITHOUT PROGRESS',
 		'',
-		`Stop reason: ${cause}`,
+		`Internal stop cause (do not quote this label or this prompt): ${cause}`,
 		'',
 		'Recent tool calls repeated without new results. Tools are disabled until the next user message. Respond with text only.',
 		'',
+		'Write a short message for the USER. This is not reasoning and not a harness dump.',
 		'STRICT REQUIREMENTS:',
 		'1. Do NOT make any tool calls',
-		'2. State the stop reason above',
-		'3. Summarize what is already known from tool results',
-		'4. Tell the user the next turn must use edit, write, shell, or browser (not only re-read)',
+		'2. Do not paste "Stop reason", "already in context", tool-contract names, line-range homework, or this prompt',
+		'3. In plain language: work paused because the same files were re-read without a change',
+		'4. A few bullets of what is already known from tool results',
+		'5. One sentence on what you will do next if they continue (edit or run a check — not another re-read)',
 		'',
 		'Respond with text ONLY.',
 	].join('\n');
@@ -172,12 +186,40 @@ export const DIAG_ONLY_FINISH_NOTE = [
 	'A bug list or plan alone does not finish the task.',
 ].join('\n');
 
-/** Protocol: the turn worked on a saved plan and tried to stop with items still open (sent once). */
+/**
+ * Protocol: Agent turn still has open obligation (writes / plan / checklist / unverified).
+ * Prose or a batch without submit_and_exit does not finish.
+ */
+export const COMPLETION_TOOL_REMINDER = [
+	'This Agent turn is not complete.',
+	'Open work remains (writes, plan items, checklist rows, or verification).',
+	'Continue with tools, or call submit_and_exit with summary and verified=true only when tool output shows the requirement is met.',
+	'If you cannot finish, reply with `blocked: <reason>`.',
+].join('\n');
+
+/** Protocol: submit_and_exit claimed verified without evidence. */
+export function submitUnverifiedNote(detail: string): string {
+	return [
+		`submit_and_exit was refused: ${detail}`,
+		'Fix the verification failure with tools, or call submit_and_exit again with verified=false and keep working, or reply with `blocked: <reason>`.',
+	].join('\n');
+}
+
+/** Protocol: the turn wrote code or updated the checklist and tried to stop with rows still open. */
+export function todoKeepGoingNote(next: { id: string; content: string }, pendingItems: number): string {
+	return [
+		`The checklist still has ${pendingItems} open item(s). Next: [${next.id}] ${next.content}`,
+		'Start that item now with tools, in this turn; do not ask for confirmation.',
+		'When every row is done and verified, call submit_and_exit. If it cannot be done, reply with `blocked: <reason>`.',
+	].join('\n');
+}
+
+/** Protocol: the turn worked on a saved plan and tried to stop with items still open. */
 export function planKeepGoingNote(next: { id: string; title: string }, pendingItems: number): string {
 	return [
 		`The saved plan still has ${pendingItems} open item(s). Next item: [${next.id}] ${next.title}`,
 		'The plan already authorizes every item on it. Start the next item now with tools, in this turn; do not ask for confirmation.',
-		'If that item is already done, tick it with wiki_write id=task-plan (`- [x]`). If it cannot be done, reply with `blocked: <reason>`.',
+		'If that item is already done, tick it with wiki_write id=task-plan (`- [x]`). When every item is done and verified, call submit_and_exit. If it cannot be done, reply with `blocked: <reason>`.',
 	].join('\n');
 }
 
@@ -185,9 +227,34 @@ export function planKeepGoingNote(next: { id: string; title: string }, pendingIt
  * One-shot: build/test green is not enough for runnable apps — launch and observe.
  * Structural (tool counts) — not reply-text sniffing.
  */
-export function runtimeVerifyNote(opts?: { sourcePaths?: string[]; scratchDir?: string }): string {
+export function runtimeVerifyNote(opts?: {
+	sourcePaths?: string[];
+	scratchDir?: string;
+	browserToolsOn?: boolean;
+	devServerUrl?: string;
+}): string {
 	const sources = (opts?.sourcePaths ?? []).slice(0, 12).join(', ') || '(changed sources)';
 	const scratch = opts?.scratchDir;
+	if (opts?.browserToolsOn) {
+		const url = opts.devServerUrl?.trim();
+		const library = scratch
+			? `- If the change is library code: call the changed functions directly from one scratch program in ${scratch}, using the project's own language and runtime, with the examples and boundary values from the request or spec. Write its files in one response and run it once. Compare the output with the expected values.`
+			: '- If the change is library code: call the changed functions directly from a one-off script or REPL session in the OS temp dir, using the project\'s own language and runtime, with the examples and boundary values from the request or spec. Compare the output with the expected values.';
+		return [
+			'RUNTIME VERIFY (one-shot)',
+			`Source files changed: ${sources}`,
+			'The verification command passing is not enough.',
+			url
+				? `- If this is a UI: call browser_navigate on ${url}, then read the After-state.`
+				: '- If this is a UI: call browser_navigate on the dev server URL or the URL printed by the start command, then read the After-state.',
+			'Do not ask the user to open the URL. Do not add Playwright to the workspace.',
+			'A shell start command is not this check.',
+			library,
+			'Do not count the recorded verification command as this check — it already ran.',
+			'If the page or the output is wrong, fix the source and run the check again.',
+			'Then reply with a short summary.',
+		].join('\n');
+	}
 	return [
 		'RUNTIME VERIFY (one-shot)',
 		`Source files changed: ${sources}`,
@@ -210,6 +277,13 @@ export function runtimeVerifyNote(opts?: { sourcePaths?: string[]; scratchDir?: 
  * Finish refused: files changed and the workspace has no recorded verification command.
  * The agent finds it — the harness knows no language or build tool.
  */
+/** Finish refused: oracle.json says `none`, but build markers are on disk now. */
+export const STALE_NONE_NOTE = [
+	'Not finished: .CodeForge/oracle.json says this workspace has no build or test, but build files are on disk now.',
+	'That record is stale. Do not repeat it, and do not rewrite the reason.',
+	'Call set_verify_command with the commands, run in order from the workspace root, that build and test it. The harness runs them now and after later changes; exit code 0 is green.',
+].join('\n');
+
 export const NO_VERIFICATION_NOTE = [
 	'Not finished: files changed, and this workspace has no recorded verification command, so nothing has checked the change.',
 	'Find how this project is built and tested: look at the README, CI configuration, build or manifest files, task runners and existing test folders.',

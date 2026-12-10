@@ -7,6 +7,7 @@ import * as path from 'path';
 import {
 	getExtendedLessons,
 	isRedTestFailure,
+	formatLessonsForPrompt,
 	learnFromShellFailure,
 	learnFromShellSuccess,
 	lessonDecayScore,
@@ -109,6 +110,31 @@ async function main(): Promise<void> {
 		assert(all.length <= 40, 'capped at 40');
 		assert(all.some(l => l.id === fresh.id), 'new lesson not evicted');
 		await fs.rm(dir2, { recursive: true, force: true });
+
+		resetLessonsCacheForTests();
+		const dir3 = await fs.mkdtemp(path.join(os.tmpdir(), 'cf-lesson-suite-'));
+		const banner = await learnFromShellFailure(dir3, 'npx vitest run', 'RUN v1.6.1 src/a.test.ts\n');
+		assert(banner === null, 'vitest banner does not become a lesson');
+		const red = await learnFromShellFailure(
+			dir3,
+			'npx vitest run',
+			'FAIL src/a.test.ts\nTest Files  1 failed\nTests  2 failed\n'
+		);
+		assert(red === null, 'ordinary red suite does not become a lesson');
+		const infra = await learnFromShellFailure(
+			dir3,
+			'npx vitest run',
+			'RUN v1.6.1\nNo test suite found in src/a.test.ts\n'
+		);
+		assert(!!infra, 'infra load failure is a lesson');
+		assert(!/run-v/i.test(infra!.lesson.id), 'lesson id is not the RUN banner');
+		assert(/no test suite/i.test(infra!.lesson.title), 'lesson names the load failure');
+		const resolved = await learnFromShellSuccess(dir3, 'npx vitest run');
+		assert(!!resolved?.inactive && !!resolved.resolution, 'success keeps an infra resolution');
+		const shown = formatLessonsForPrompt(await getExtendedLessons(dir3));
+		assert(shown.includes(resolved!.resolution!), 'resolution is surfaced');
+		assert(!shown.includes('Do not run it again'), 'resolved infra lesson is not an active warning');
+		await fs.rm(dir3, { recursive: true, force: true });
 	} finally {
 		resetLessonsCacheForTests();
 		await fs.rm(dir, { recursive: true, force: true });
@@ -116,7 +142,13 @@ async function main(): Promise<void> {
 	console.log('extendedMemory.selftest: ok');
 }
 
-main().catch(err => {
-	console.error(err);
-	process.exit(1);
-});
+export function run(): Promise<void> {
+	return main();
+}
+
+if (require.main === module) {
+	run().catch(err => {
+		console.error(err);
+		process.exit(1);
+	});
+}

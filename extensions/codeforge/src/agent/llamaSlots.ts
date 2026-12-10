@@ -119,27 +119,26 @@ export function contextWindowFromModelsList(body: unknown): number | undefined {
 	return Math.max(...values);
 }
 
-/** Client budget cannot exceed the live slot window. */
+/**
+ * Live server window is the source of truth. A stored setting is only used when
+ * the server has not reported a window yet.
+ */
 export function effectiveContextBudget(
 	configured: number | undefined,
 	caps: LlamaSlotCaps | undefined
 ): number | undefined {
-	if (!caps || caps.slotContext <= 0) return configured;
-	if (!configured || configured <= 0) return caps.slotContext;
-	return Math.min(configured, caps.slotContext);
+	if (caps && caps.slotContext > 0) return caps.slotContext;
+	if (!configured || configured <= 0) return undefined;
+	return configured;
 }
 
 export function formatLlamaSlotsLine(
 	model: string,
 	caps: LlamaSlotCaps,
-	configured?: number
+	_configured?: number
 ): string {
 	const unified = caps.kvUnified ? ', kv-unified' : '';
-	const base = `Llama.cpp slots: ${model} parallel=${caps.parallel} n_ctx=${caps.slotContext}${unified}`;
-	if (configured && configured > caps.slotContext) {
-		return `${base} (context budget ${configured} clamped to slot size)`;
-	}
-	return base;
+	return `Llama.cpp slots: ${model} parallel=${caps.parallel} n_ctx=${caps.slotContext}${unified}`;
 }
 
 interface SlotCache {

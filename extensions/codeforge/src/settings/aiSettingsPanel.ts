@@ -55,6 +55,13 @@ import {
 	type ModelProfile,
 	type ModelProfileRef,
 } from '../agent/modelProfile';
+import {
+	applyHfSamplingToProfile,
+	fetchHfGenerationConfig,
+	generationConfigToSlice,
+	guessHfRepoId,
+	knownNonThinkingPreset,
+} from '../agent/hfSamplingImport';
 
 export type AiSettingsTab =
 	| 'models'
@@ -82,7 +89,6 @@ type AgentPrefs = {
 	tabCompletion: boolean;
 	agentCheckpointSteps: number;
 	agentHardCap: number;
-	contextBudget: number;
 };
 
 function readAgentPrefs(): AgentPrefs {
@@ -113,7 +119,6 @@ function readAgentPrefs(): AgentPrefs {
 		tabCompletion: cfg.get<boolean>('tabCompletion', true),
 		agentCheckpointSteps: cfg.get<number>('agentCheckpointSteps', 30),
 		agentHardCap: cfg.get<number>('agentHardCap', 100),
-		contextBudget: cfg.get<number>('contextBudget', 32768),
 	};
 }
 
@@ -309,7 +314,6 @@ export class AiSettingsPanel {
 					['tabCompletion', next.tabCompletion],
 					['agentCheckpointSteps', next.agentCheckpointSteps],
 					['agentHardCap', next.agentHardCap],
-					['contextBudget', next.contextBudget],
 				];
 				for (const [key, value] of entries) {
 					if (value !== undefined) {
@@ -715,6 +719,52 @@ export class AiSettingsPanel {
 					exists: fs.existsSync(profileFilePath(serverId, model)),
 					reset: true,
 				});
+				return;
+			}
+			case 'importHfSampling': {
+				const serverId = String(msg.serverId || '').trim();
+				const model = String(msg.model || '').trim();
+				if (!serverId || !model) {
+					void vscode.window.showWarningMessage('Pick a server and model first.');
+					return;
+				}
+				const suggested = guessHfRepoId(model) ?? '';
+				const repoId = await vscode.window.showInputBox({
+					title: 'Import sampling from Hugging Face',
+					prompt: 'org/model repo id (reads generation_config.json)',
+					value: suggested,
+					placeHolder: 'unsloth/Qwen4-35B-A3B',
+					ignoreFocusOut: true,
+				});
+				if (!repoId?.trim()) return;
+				try {
+					const cfg = await fetchHfGenerationConfig(repoId.trim());
+					const thinking = generationConfigToSlice(cfg);
+					const nonThinking =
+						knownNonThinkingPreset(repoId) ?? knownNonThinkingPreset(model);
+					const base = loadModelProfile(serverId, model, {
+						createIfMissing: true,
+						applyHysteresis: false,
+					});
+					const next = applyHfSamplingToProfile(base, { thinking, nonThinking });
+					saveModelProfile(next);
+					void vscode.window.showInformationMessage(
+						`Imported HF sampling from ${repoId.trim()} into ${model}.`
+					);
+					void this.panel.webview.postMessage({
+						type: 'modelProfile',
+						profile: next,
+						path: profileFilePath(serverId, model),
+						exists: true,
+						saved: true,
+						hfImport: repoId.trim(),
+					});
+					this.postProfileList();
+				} catch (err) {
+					void vscode.window.showErrorMessage(
+						err instanceof Error ? err.message : String(err)
+					);
+				}
 				return;
 			}
 			case 'openModelProfileFile': {
@@ -1228,13 +1278,11 @@ export class AiSettingsPanel {
         <div class="row"><label><input type="checkbox" id="agentFullFreedom" /> Full agent freedom</label></div>
         <p class="subtitle" style="margin-top:0">Enables unrestricted sandbox, auto-approves edits + shell, and disables edit preview. Use only on trusted machines.</p>
         <h2>Context &amp; Completion</h2>
-        <div class="row"><label>Context budget (fallback tokens)</label>
-          <select id="agentContextBudget">
-            <option value="8192">8192</option>
-            <option value="16384">16384</option>
-            <option value="32768">32768</option>
-            <option value="65536">65536</option>
-          </select>
+        <div class="row"><label>Context window</label>
+          <div>
+            <input id="agentContextBudget" type="number" readonly />
+            <div class="hint">From the active server (n_ctx / max_model_len). Not a separate cap.</div>
+          </div>
         </div>
         <div class="row"><label><input type="checkbox" id="agentTabCompletion" /> Tab completion</label>
           <div class="hint">Accept ghost text with <kbd>Tab</kbd> (editor Inline Suggest).</div>
@@ -1260,6 +1308,7 @@ export class AiSettingsPanel {
           <button type="button" class="secondary" id="profileDefaults">Fill defaults</button>
           <button type="button" class="secondary" id="profileOpenFile">Open JSON</button>
           <button type="button" class="secondary" id="profileLocalPreset">Local-agent preset</button>
+          <button type="button" class="secondary" id="profileImportHf">Import from Hugging Face</button>
         </div>
         <p id="profileStatus" class="subtitle" style="margin:0"></p>
       </div></div>
@@ -1273,14 +1322,27 @@ export class AiSettingsPanel {
         <p class="subtitle" id="profThinkMeta" style="margin:0"></p>
 
         <h2>Sampling</h2>
+        <p class="subtitle" style="margin-top:0">Per mode: temperature, top_p, top_k, presence_penalty, repeat_penalty, min_p. Empty optional fields stay unset.</p>
         <div class="row"><label>toolThinking temp</label><input type="number" id="profTempTool" min="0" max="2" step="0.05" /></div>
         <div class="row"><label>toolThinking top_p</label><input type="number" id="profTopPTool" min="0" max="1" step="0.05" /></div>
+        <div class="row"><label>toolThinking top_k</label><input type="number" id="profTopKTool" min="0" max="1000" step="1" /></div>
+        <div class="row"><label>toolThinking presence</label><input type="number" id="profPpTool" min="-2" max="2" step="0.05" /></div>
+        <div class="row"><label>toolThinking repeat</label><input type="number" id="profRpTool" min="0" max="2" step="0.05" /></div>
+        <div class="row"><label>toolThinking min_p</label><input type="number" id="profMinPTool" min="0" max="1" step="0.01" /></div>
         <div class="row"><label>toolReasoning temp</label><input type="number" id="profTempReason" min="0" max="2" step="0.05" /></div>
         <div class="row"><label>toolReasoning top_p</label><input type="number" id="profTopPReason" min="0" max="1" step="0.05" /></div>
+        <div class="row"><label>toolReasoning top_k</label><input type="number" id="profTopKReason" min="0" max="1000" step="1" /></div>
+        <div class="row"><label>toolReasoning presence</label><input type="number" id="profPpReason" min="-2" max="2" step="0.05" /></div>
+        <div class="row"><label>toolReasoning repeat</label><input type="number" id="profRpReason" min="0" max="2" step="0.05" /></div>
+        <div class="row"><label>toolReasoning min_p</label><input type="number" id="profMinPReason" min="0" max="1" step="0.01" /></div>
         <div class="row"><label>plain temp</label><input type="number" id="profTempPlain" min="0" max="2" step="0.05" /></div>
         <div class="row"><label>plain top_p</label><input type="number" id="profTopPPlain" min="0" max="1" step="0.05" /></div>
+        <div class="row"><label>plain top_k</label><input type="number" id="profTopKPlain" min="0" max="1000" step="1" /></div>
+        <div class="row"><label>plain min_p</label><input type="number" id="profMinPPlain" min="0" max="1" step="0.01" /></div>
         <div class="row"><label>plan temp</label><input type="number" id="profTempPlan" min="0" max="2" step="0.05" /></div>
         <div class="row"><label>plan top_p</label><input type="number" id="profTopPPlan" min="0" max="1" step="0.05" /></div>
+        <div class="row"><label>plan top_k</label><input type="number" id="profTopKPlan" min="0" max="1000" step="1" /></div>
+        <div class="row"><label>plan min_p</label><input type="number" id="profMinPPlan" min="0" max="1" step="0.01" /></div>
 
         <h2>Completion &amp; transport</h2>
         <div class="row"><label>Mutating max tokens</label><input type="number" id="profMutMax" min="256" max="65536" step="256" /></div>
@@ -1419,7 +1481,7 @@ export class AiSettingsPanel {
   });
 
   function markAgentDirty() { agentDirty = true; }
-  ['agentEnabled','agentMode','agentWeakMode','agentCollapse','agentTrace','agentCheckpoint','agentHardCap','agentAutoApprove','agentAutoApproveEdits','agentPreviewEdits','agentShellSandbox','agentFullFreedom','agentContextBudget','agentTabCompletion']
+  ['agentEnabled','agentMode','agentWeakMode','agentCollapse','agentTrace','agentCheckpoint','agentHardCap','agentAutoApprove','agentAutoApproveEdits','agentPreviewEdits','agentShellSandbox','agentFullFreedom','agentTabCompletion']
     .forEach(id => {
       const el = document.getElementById(id);
       if (el) el.addEventListener('change', markAgentDirty);
@@ -1468,7 +1530,6 @@ export class AiSettingsPanel {
         tabCompletion: document.getElementById('agentTabCompletion').checked,
         agentCheckpointSteps: Number(document.getElementById('agentCheckpoint').value),
         agentHardCap: Number(document.getElementById('agentHardCap').value),
-        contextBudget: Number(document.getElementById('agentContextBudget').value),
       }
     });
     agentDirty = false;
@@ -1529,7 +1590,9 @@ export class AiSettingsPanel {
     document.getElementById('agentConfirmRunPython').checked = !!agent.confirmRunPython;
     document.getElementById('agentOutsideWrites').value = agent.outsideWorkspaceWrites || 'ask';
     renderAutoApproveRevoke(agent.autoApprove || []);
-    document.getElementById('agentContextBudget').value = String(agent.contextBudget ?? 32768);
+    const active = (state.servers || []).find(s => s.id === state.activeServerId);
+    document.getElementById('agentContextBudget').value =
+      active && active.numCtx >= 2048 ? String(active.numCtx) : '';
     document.getElementById('agentTabCompletion').checked = !!agent.tabCompletion;
   }
 
@@ -1812,18 +1875,58 @@ export class AiSettingsPanel {
       );
     }
     document.getElementById('profThinkMeta').textContent = meta.join(' · ');
+    const optNum = (id, v) => {
+      const el = document.getElementById(id);
+      if (!el) return;
+      el.value = v === undefined || v === null || Number.isNaN(Number(v)) ? '' : String(v);
+    };
     document.getElementById('profTempTool').value = profile.sampling?.toolThinking?.temperature ?? 0.7;
     document.getElementById('profTopPTool').value = profile.sampling?.toolThinking?.top_p ?? 0.8;
+    optNum('profTopKTool', profile.sampling?.toolThinking?.top_k);
+    optNum('profPpTool', profile.sampling?.toolThinking?.presence_penalty ?? 0);
+    optNum('profRpTool', profile.sampling?.toolThinking?.repeat_penalty);
+    optNum('profMinPTool', profile.sampling?.toolThinking?.min_p);
     document.getElementById('profTempReason').value = profile.sampling?.toolReasoning?.temperature ?? 0.7;
     document.getElementById('profTopPReason').value = profile.sampling?.toolReasoning?.top_p ?? 0.8;
+    optNum('profTopKReason', profile.sampling?.toolReasoning?.top_k);
+    optNum('profPpReason', profile.sampling?.toolReasoning?.presence_penalty ?? 0);
+    optNum('profRpReason', profile.sampling?.toolReasoning?.repeat_penalty);
+    optNum('profMinPReason', profile.sampling?.toolReasoning?.min_p);
     document.getElementById('profTempPlain').value = profile.sampling?.plain?.temperature ?? 0.2;
     document.getElementById('profTopPPlain').value = profile.sampling?.plain?.top_p ?? 1;
+    optNum('profTopKPlain', profile.sampling?.plain?.top_k);
+    optNum('profMinPPlain', profile.sampling?.plain?.min_p);
     document.getElementById('profTempPlan').value = profile.sampling?.plan?.temperature ?? 0.6;
     document.getElementById('profTopPPlan').value = profile.sampling?.plan?.top_p ?? 0.95;
+    optNum('profTopKPlan', profile.sampling?.plan?.top_k);
+    optNum('profMinPPlan', profile.sampling?.plan?.min_p);
     document.getElementById('profMutMax').value = profile.completion?.mutatingMaxTokens ?? 6144;
     document.getElementById('profReadMax').value = profile.completion?.readOnlyMaxTokens ?? 3072;
     document.getElementById('profTransport').value = profile.toolTransport || '';
     profileDirty = false;
+  }
+  function optionalNum(id) {
+    const raw = String(document.getElementById(id)?.value ?? '').trim();
+    if (!raw) return undefined;
+    const n = Number(raw);
+    return Number.isFinite(n) ? n : undefined;
+  }
+  function readSamplingSlice(prefix, requiredPresence) {
+    const out = {
+      temperature: Number(document.getElementById('profTemp' + prefix).value),
+      top_p: Number(document.getElementById('profTopP' + prefix).value),
+    };
+    const topK = optionalNum('profTopK' + prefix);
+    if (topK !== undefined) out.top_k = topK;
+    const minP = optionalNum('profMinP' + prefix);
+    if (minP !== undefined) out.min_p = minP;
+    if (requiredPresence) {
+      const pp = optionalNum('profPp' + prefix);
+      out.presence_penalty = pp !== undefined ? pp : 0;
+      const rp = optionalNum('profRp' + prefix);
+      if (rp !== undefined) out.repeat_penalty = rp;
+    }
+    return out;
   }
   function readProfileForm() {
     const { serverId, model } = selectedProfileTarget();
@@ -1837,22 +1940,10 @@ export class AiSettingsPanel {
         maxTokens: Number(document.getElementById('profThinkMaxTokens').value),
       },
       sampling: {
-        toolThinking: {
-          temperature: Number(document.getElementById('profTempTool').value),
-          top_p: Number(document.getElementById('profTopPTool').value),
-        },
-        toolReasoning: {
-          temperature: Number(document.getElementById('profTempReason').value),
-          top_p: Number(document.getElementById('profTopPReason').value),
-        },
-        plain: {
-          temperature: Number(document.getElementById('profTempPlain').value),
-          top_p: Number(document.getElementById('profTopPPlain').value),
-        },
-        plan: {
-          temperature: Number(document.getElementById('profTempPlan').value),
-          top_p: Number(document.getElementById('profTopPPlan').value),
-        },
+        toolThinking: readSamplingSlice('Tool', true),
+        toolReasoning: readSamplingSlice('Reason', true),
+        plain: readSamplingSlice('Plain', false),
+        plan: readSamplingSlice('Plan', false),
       },
       completion: {
         mutatingMaxTokens: Number(document.getElementById('profMutMax').value),
@@ -1912,8 +2003,10 @@ export class AiSettingsPanel {
 
   [
     'profThinkEscalate', 'profThinkToolRounds', 'profThinkMaxEsc', 'profThinkMaxTokens',
-    'profTempTool', 'profTopPTool', 'profTempReason', 'profTopPReason',
-    'profTempPlain', 'profTopPPlain', 'profTempPlan', 'profTopPPlan',
+    'profTempTool', 'profTopPTool', 'profTopKTool', 'profPpTool', 'profRpTool', 'profMinPTool',
+    'profTempReason', 'profTopPReason', 'profTopKReason', 'profPpReason', 'profRpReason', 'profMinPReason',
+    'profTempPlain', 'profTopPPlain', 'profTopKPlain', 'profMinPPlain',
+    'profTempPlan', 'profTopPPlan', 'profTopKPlan', 'profMinPPlan',
     'profMutMax', 'profReadMax', 'profTransport'
   ].forEach(id => {
     const el = document.getElementById(id);
@@ -1947,6 +2040,10 @@ export class AiSettingsPanel {
     if (serverId && model) vscode.postMessage({ type: 'openModelProfileFile', serverId, model });
   });
   document.getElementById('profileLocalPreset')?.addEventListener('click', applyLocalAgentPreset);
+  document.getElementById('profileImportHf')?.addEventListener('click', () => {
+    const { serverId, model } = selectedProfileTarget();
+    if (serverId && model) vscode.postMessage({ type: 'importHfSampling', serverId, model });
+  });
 
   window.addEventListener('message', (e) => {
     if (e.data.type === 'selectTab') {
@@ -2238,8 +2335,8 @@ export class AiSettingsPanel {
           <div class="row"><label>API key</label><input data-f="apiKey" type="password" placeholder="Optional for local servers" /></div>
           <div class="row"><label>Context window</label>
             <div>
-              <input data-f="numCtx" type="number" min="2048" step="1024" placeholder="32768" />
-              <div class="hint">Tokens per request. Filled automatically by Refresh from API when the server reports it (e.g. llama.cpp). Also drives compact/caps.</div>
+              <input data-f="numCtx" type="number" min="2048" step="1024" placeholder="from server" readonly />
+              <div class="hint">Always the live server window (/models or llama.cpp /slots). Compact and caps use this value.</div>
             </div>
           </div>
           <div class="row"><label>Force JSON</label>
@@ -2274,7 +2371,8 @@ export class AiSettingsPanel {
       card.querySelector('[data-f="kind"]').value = server.kind;
       card.querySelector('[data-f="baseUrl"]').value = server.baseUrl || '';
       card.querySelector('[data-f="apiKey"]').value = server.apiKey || '';
-      card.querySelector('[data-f="numCtx"]').value = String(server.numCtx || 32768);
+      card.querySelector('[data-f="numCtx"]').value =
+        server.numCtx && server.numCtx >= 2048 ? String(server.numCtx) : '';
       card.querySelector('[data-f="forceJson"]').checked = !!server.forceJson;
 
       const modelsEl = card.querySelector('[data-models]');
@@ -2414,8 +2512,7 @@ export class AiSettingsPanel {
   }
 
   function readServer(card, prev) {
-    const rawCtx = Number(card.querySelector('[data-f="numCtx"]').value);
-    const numCtx = Number.isFinite(rawCtx) && rawCtx >= 2048 ? Math.floor(rawCtx) : (prev.numCtx || 32768);
+    const numCtx = prev.numCtx && prev.numCtx >= 2048 ? prev.numCtx : undefined;
     return {
       ...prev,
       name: card.querySelector('[data-f="name"]').value.trim() || prev.name,

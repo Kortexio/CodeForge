@@ -30,7 +30,7 @@ export interface ResolveContextWindowInput {
 	slotsBody?: unknown;
 	/** Response body of a router's model-status endpoint, as a last-resort fallback. */
 	modelStatusBody?: unknown;
-	/** Caller-configured context budget, used when nothing else reports a window. */
+	/** Last-resort stored value when the live server has not reported a window. */
 	configured?: number;
 }
 

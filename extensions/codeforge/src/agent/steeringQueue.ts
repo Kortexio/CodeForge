@@ -1,7 +1,8 @@
 /**
- * Plano B: messages typed while the agent is running.
- * Steering is injected after the current tool batch, before the next model request.
- * Follow-up waits until the agent would stop, then starts another turn.
+ * Messages typed while the agent is running (Cursor / Codex):
+ * Steer is injected before the next model request in this turn.
+ * Follow-up, and any steer the turn never consumed, starts the next turn in the same chat.
+ * A user message is not a subagent.
  */
 
 export type QueueKind = 'steer' | 'followup';
@@ -45,5 +46,19 @@ export class SteeringQueue {
 		if (index < 0) return undefined;
 		const [next] = this.items.splice(index, 1);
 		return next;
+	}
+
+	/**
+	 * Turn ended. A steer that missed the last model round becomes the next turn
+	 * in this chat (ahead of follow-ups). Nothing the user typed is dropped.
+	 */
+	takeNextAfterTurn(): QueuedTurn | undefined {
+		const steers = this.items.filter(item => item.kind === 'steer');
+		const rest = this.items.filter(item => item.kind !== 'steer');
+		this.items = [
+			...steers.map(item => ({ ...item, kind: 'followup' as const })),
+			...rest,
+		];
+		return this.shiftFollowUp();
 	}
 }

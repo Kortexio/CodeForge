@@ -55,7 +55,6 @@ import { getAgentModeRegistry } from './agent/agentModes';
 import { EXPLORE_MODE } from './agent/exploreMode';
 import { PRODUCT_MODE } from './agent/productMode';
 import { warnIfPlaywrightMissing } from './browser/agent';
-import { registerBrowserMirror } from './browser/panel';
 
 let chatViewProvider: ChatViewProvider;
 let sessionsTreeProvider: SessionsTreeProvider;
@@ -135,7 +134,6 @@ export async function activate(context: vscode.ExtensionContext): Promise<CodeFo
     try {
         getAgentModeRegistry().register(EXPLORE_MODE);
         getAgentModeRegistry().register(PRODUCT_MODE);
-        context.subscriptions.push(registerBrowserMirror());
         void warnIfPlaywrightMissing();
     } catch {
         /* already registered */
@@ -202,8 +200,15 @@ export async function activate(context: vscode.ExtensionContext): Promise<CodeFo
     const effectiveMcpServers = (): McpServerConfig[] => {
         const ws =
             vscode.workspace.workspaceFolders?.[0]?.uri.fsPath ?? bridge.getWorkspaceRoot() ?? undefined;
-        const fromFiles = loadMcpServersFromJsonFiles(ws, line => outputChannel.appendLine(line));
-        return mergeMcpServerLists(fromFiles, settingsStore.getState().mcpServers);
+        const includeUser =
+            vscode.workspace.getConfiguration('codeforge.ai').get<boolean>('mcpIncludeUser') === true;
+        const fromFiles = loadMcpServersFromJsonFiles(
+            ws,
+            line => outputChannel.appendLine(line),
+            { includeUser }
+        );
+        const userServers = includeUser ? settingsStore.getState().mcpServers : [];
+        return mergeMcpServerLists(fromFiles, userServers);
     };
 
     const MCP_CONNECT_DELAY_MS = 3000;
@@ -229,7 +234,12 @@ export async function activate(context: vscode.ExtensionContext): Promise<CodeFo
             apiKey: server.apiKey,
             configuredCtx: server.numCtx,
             log: line => outputChannel.appendLine(line),
-        }).then(() => chatViewProvider.refreshConfig());
+        }).then(caps => {
+            if (caps && caps.slotContext >= 2048) {
+                void settingsStore.applyServerNumCtx(server.id, caps.slotContext);
+            }
+            chatViewProvider.refreshConfig();
+        });
     };
     probeLlamaSlots();
 
@@ -279,6 +289,32 @@ export async function activate(context: vscode.ExtensionContext): Promise<CodeFo
     context.subscriptions.push(
         vscode.commands.registerCommand('codeforge.focusChat', async () => {
             await chatViewProvider.focus();
+        })
+    );
+
+    context.subscriptions.push(
+        vscode.commands.registerCommand('codeforge.openAgentsWindow', async () => {
+            const hasFolder = !!vscode.workspace.workspaceFolders?.[0];
+            const ids = hasFolder
+                ? [
+                    'workbench.action.openWorkspaceInAgentsWindow',
+                    'workbench.action.openAgentsWindow',
+                ]
+                : ['workbench.action.openAgentsWindow'];
+            let lastErr: unknown;
+            for (const id of ids) {
+                try {
+                    await vscode.commands.executeCommand(id);
+                    return;
+                } catch (err) {
+                    lastErr = err;
+                }
+            }
+            void vscode.window.showWarningMessage(
+                lastErr instanceof Error
+                    ? lastErr.message
+                    : 'Could not open the Agents Window.'
+            );
         })
     );
 

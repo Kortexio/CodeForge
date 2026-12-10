@@ -21,9 +21,13 @@ export type AgentPhase = 'explore' | 'implement' | 'fix' | 'review';
 
 export { PLAN_ALLOWED_TOOLS };
 
-/** A question about where the work stopped. Not a request to continue or change code. */
+/** A question about where the work stopped. Not a request to continue, analyze, or change code. */
 export function isStatusQuestion(task: string): boolean {
-	if (/\b(continu[ae]|continue|implement\w*|fix|corrig\w*|cria\w*|create|build|add|adicion\w*)\b/i.test(task)) {
+	if (
+		/\b(continu[ae]|continue|implement\w*|fix|corrig\w*|cria\w*|create|build|add|adicion\w*|analis\w*|analy[sz]\w*|document\w*|c[oó]digo|code|read|l[eê](r|ia)?|explore)\b/i.test(
+			task
+		)
+	) {
 		return false;
 	}
 	return /\b(onde\s+(paramos|ficamos|estavamos|estávamos)|em\s+que\s+ponto|o\s+andamento|where\s+did\s+we\s+(stop|leave)|where\s+we\s+left)\b/i.test(

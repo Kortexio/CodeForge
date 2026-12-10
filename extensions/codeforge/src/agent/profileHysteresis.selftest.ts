@@ -15,6 +15,8 @@ function assert(cond: boolean, msg: string): void {
 }
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'cf-hyst-'));
+const savedHysteresisDisable = process.env.CODEFORGE_DISABLE_HYSTERESIS;
+delete process.env.CODEFORGE_DISABLE_HYSTERESIS;
 process.env.CODEFORGE_MODEL_PROFILE_HOME = tmp;
 
 const serverId = 'srv';
@@ -128,5 +130,7 @@ assert(
 
 saveModelProfile(profileOn, path.join(dir, 'profile.json'));
 delete process.env.CODEFORGE_MODEL_PROFILE_HOME;
+if (savedHysteresisDisable === undefined) delete process.env.CODEFORGE_DISABLE_HYSTERESIS;
+else process.env.CODEFORGE_DISABLE_HYSTERESIS = savedHysteresisDisable;
 fs.rmSync(tmp, { recursive: true, force: true });
 console.log('profileHysteresis.selftest: ok');

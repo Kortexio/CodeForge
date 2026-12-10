@@ -5,10 +5,19 @@
 import * as path from 'path';
 import { clipBuildOutput, clipData, clipToolOutput } from '../../extensions/codeforge/src/agent/clip';
 import {
+	formatFileRead,
 	invalidatePaths,
+	normalizeReadRange,
+	rangeStillInContext,
 	readAliasesFor,
+	readBodyIntact,
+	readCoversWholeFile,
+	READ_MIN_RANGE_LINES,
+	READ_WHOLE_FILE_MAX_CHARS,
 	rememberedReadWindow,
+	wholeReadIntactFor,
 } from '../../extensions/codeforge/src/agent/readMemory';
+import { exploreStepBudget, formatSubagentReport } from '../../extensions/codeforge/src/agent/exploreMode';
 import { applyEdit, excerptAround } from '../../extensions/codeforge/src/agent/editTool';
 import {
 	detectOracle,
@@ -54,6 +63,8 @@ import { pathsNeedingReindex } from '../../extensions/codeforge/src/intelligence
 import {
 	formatReadLedger,
 	midCompactMessages,
+	sameToolResultText,
+	softCompactToolResults,
 	toWireToolArguments,
 } from '../../extensions/codeforge/src/agent/toolHistory';
 import { parseToolArguments } from '../../extensions/codeforge/src/agent/agentLoop';
@@ -169,6 +180,169 @@ describe('clip', () => {
 	});
 });
 
+describe('whole-file read', () => {
+	it('returns a 200-line file in one call when no range is asked', () => {
+		const text = Array.from({ length: 200 }, (_, i) => `line ${i + 1}`).join('\n');
+		const out = formatFileRead({ path: 'src/main.ts', text });
+		expect(out).toContain('lines 1-200/200');
+		expect(out).toContain('line 200');
+		expect(out).toContain('(end of file — 200 lines)');
+		expect(out).not.toContain('more: startLine');
+		expect(readCoversWholeFile(out)).toBe(true);
+		expect(readBodyIntact(out)).toBe(true);
+	});
+
+	it('honors a real range instead of expanding it to the whole file', () => {
+		const text = Array.from({ length: 200 }, (_, i) => `line ${i + 1}`).join('\n');
+		const out = formatFileRead({ path: 'src/main.ts', text, startLine: 1, limit: 120 });
+		expect(out).toContain('lines 1-120/200');
+		expect(out).toContain('line 120');
+		expect(out).not.toContain('line 200');
+		expect(out).toContain('(lines 1-120 of 200)');
+		expect(out).not.toContain('more: startLine');
+		expect(readCoversWholeFile(out)).toBe(false);
+		expect(readBodyIntact(out)).toBe(false);
+	});
+
+	it('refuses a file over the character cap without a body or a next page', () => {
+		const text = 'x'.repeat(READ_WHOLE_FILE_MAX_CHARS + 1);
+		const out = formatFileRead({ path: 'huge.ts', text });
+		expect(out).toContain('exceeds the read cap');
+		expect(out).toContain(String(text.length));
+		expect(out).not.toContain('more: startLine');
+		expect(out).not.toContain('x'.repeat(40));
+		expect(readCoversWholeFile(out)).toBe(false);
+	});
+
+	it('drops a 1-line offset walk so formatFileRead returns the whole file', () => {
+		expect(normalizeReadRange({ offset: 1075, limit: 1 })).toEqual({ droppedWindow: true });
+		expect(normalizeReadRange({ startLine: 10, limit: READ_MIN_RANGE_LINES })).toEqual({
+			droppedWindow: false,
+			startLine: 10,
+			limit: READ_MIN_RANGE_LINES,
+		});
+		const text = Array.from({ length: 50 }, (_, i) => `line ${i + 1}`).join('\n');
+		const out = formatFileRead({ path: 'src/main.ts', text, startLine: 1075, limit: 1 });
+		expect(out).toContain('lines 1-50/50');
+		expect(readCoversWholeFile(out)).toBe(true);
+	});
+
+	it('returns one explicit range of an oversized file without a next page', () => {
+		const line = 'a'.repeat(80);
+		const text = Array.from({ length: 2000 }, () => line).join('\n');
+		expect(text.length).toBeGreaterThan(READ_WHOLE_FILE_MAX_CHARS);
+		const out = formatFileRead({ path: 'huge.ts', text, startLine: 10, limit: 3 });
+		expect(out).toContain('lines 10-12/2000');
+		expect(out).toContain('(lines 10-12 of 2000)');
+		expect(out).not.toContain('more: startLine');
+		expect(out.split('\n').filter(l => /^\s+\d+\|/.test(l))).toHaveLength(3);
+	});
+
+	it('a clipped whole-file body is not still in context, and a later write clears it', () => {
+		const text = Array.from({ length: 40 }, (_, i) => `line ${i + 1}`).join('\n');
+		const full = formatFileRead({ path: 'src/main.ts', text });
+		const clipped = clipData(full, 80);
+		expect(readCoversWholeFile(clipped)).toBe(true);
+		expect(readBodyIntact(clipped)).toBe(false);
+		const messages = [
+			{ role: 'tool', name: 'read', content: full },
+		];
+		expect(wholeReadIntactFor(messages, ['src/main.ts'])).toBe(true);
+		expect(wholeReadIntactFor([{ role: 'tool', name: 'read', content: clipped }], ['src/main.ts'])).toBe(false);
+		expect(
+			wholeReadIntactFor(
+				[
+					...messages,
+					{
+						role: 'assistant',
+						content: '',
+						tool_calls: [
+							{
+								function: {
+									name: 'edit',
+									arguments: JSON.stringify({ path: 'src/main.ts', old_string: 'a', new_string: 'b' }),
+								},
+							},
+						],
+					},
+				],
+				['src/main.ts']
+			)
+		).toBe(false);
+	});
+
+	it('a range still in the prompt is already in context; a clipped or other range is not', () => {
+		const text = Array.from({ length: 200 }, (_, i) => `line ${i + 1}`).join('\n');
+		const head = formatFileRead({ path: 'src/main.ts', text, startLine: 1, limit: 100 });
+		const tail = formatFileRead({ path: 'src/main.ts', text, startLine: 101, limit: 100 });
+		const messages = [{ role: 'tool', name: 'read', content: head }];
+		expect(rangeStillInContext(messages, ['src/main.ts'], 1, 100)).toBe(true);
+		expect(rangeStillInContext(messages, ['src/main.ts'], 101, 200)).toBe(false);
+		expect(rangeStillInContext([{ role: 'tool', name: 'read', content: clipData(head, 80) }], ['src/main.ts'], 1, 100)).toBe(
+			false
+		);
+		expect(
+			rangeStillInContext(
+				[
+					...messages,
+					{
+						role: 'assistant',
+						content: '',
+						tool_calls: [
+							{ function: { name: 'edit', arguments: JSON.stringify({ path: 'src/main.ts' }) } },
+						],
+					},
+					{ role: 'tool', name: 'read', content: tail },
+				],
+				['src/main.ts'],
+				1,
+				100
+			)
+		).toBe(false);
+		expect(rangeStillInContext([{ role: 'tool', name: 'read', content: tail }], ['src/main.ts'], 101, 250)).toBe(true);
+	});
+});
+
+describe('soft compact no-op', () => {
+	it('does not count as a change when every tool result is already under the cap', () => {
+		const messages = [
+			{ role: 'tool' as const, name: 'read', content: 'FILE a.ts lines 1-1/1\n   1|const x = 1;' },
+			{ role: 'user' as const, content: 'go on' },
+		];
+		const trimmed = softCompactToolResults(messages, 500);
+		expect(sameToolResultText(messages, trimmed)).toBe(true);
+		const bulky = [
+			{ role: 'tool' as const, name: 'read', content: 'x'.repeat(4000) },
+			...Array.from({ length: 8 }, () => ({ role: 'tool' as const, name: 'read', content: 'recent' })),
+		];
+		expect(sameToolResultText(bulky, softCompactToolResults(bulky, 200, 8, 200))).toBe(false);
+	});
+});
+
+describe('explore subagent report', () => {
+	it('keeps the findings and drops a pasted file body', () => {
+		const reply = [
+			'findings: totals live in Cart.cs',
+			'- Services/Cart.cs:40-88',
+			'FILE src/a.ts lines 1-2/2',
+			'   1|alpha',
+			'   2|beta',
+			'(end of file — 2 lines)',
+			'',
+			'done',
+		].join('\n');
+		const out = formatSubagentReport(reply, 4);
+		expect(out).toContain('Subagent report (4 tools)');
+		expect(out).toContain('findings: totals live in Cart.cs');
+		expect(out).toContain('done');
+		expect(out).not.toMatch(/FILE .+ lines/);
+		expect(out).not.toContain('alpha');
+		expect(exploreStepBudget('quick')).toBe(6);
+		expect(exploreStepBudget('very thorough')).toBe(24);
+		expect(exploreStepBudget(undefined)).toBe(12);
+	});
+});
+
 describe('read memory', () => {
 	const cache = new Map<string, string>();
 	cache.set(
@@ -183,6 +357,13 @@ describe('read memory', () => {
 		expect(out).toContain('   2|two');
 		expect(out).toContain('   5|five');
 		expect(out).toContain('end of file');
+		expect(out).not.toContain('more: startLine');
+	});
+
+	it('a partial remembered window does not name the next page', () => {
+		const out = rememberedReadWindow(cache, ['src/a.cs'], 1, 2);
+		expect(out).toContain('(lines 1-2 of 5)');
+		expect(out).not.toContain('more: startLine');
 	});
 
 	it('returns undefined when a line is missing', () => {
@@ -430,6 +611,16 @@ describe('toolsets', () => {
 		expect([...statusOnly]).toEqual(['update_status']);
 		expect(isStatusQuestion('onde paramos?')).toBe(true);
 		expect(isStatusQuestion('continua de onde paramos')).toBe(false);
+		expect(
+			isStatusQuestion('analise os documentos e o código e me diga em que ponto estamos')
+		).toBe(false);
+		const analyzeStatus = toolNamesFor(
+			'explore',
+			'analise os documentos e o código e me diga em que ponto estamos',
+			{ weakProfile: false, allNames: [...all, 'update_status', 'read', 'shell'] }
+		);
+		expect(analyzeStatus.has('read')).toBe(true);
+		expect(analyzeStatus.has('update_status')).toBe(true);
 	});
 	it('detects partial rewrites', () => {
 		const old = Array.from({ length: 20 }, (_, i) => `var line${i} = ${i};`).join('\n');

@@ -4,6 +4,7 @@
  */
 
 import { stripOperationalFooter } from './assistantContent';
+import { stripCheckpointForChat } from '../agent/structuredCompaction';
 
 export interface ChatViewAssets {
 	cspSource: string;
@@ -254,6 +255,11 @@ export function getChatViewHtml(assets: ChatViewAssets): string {
   .gauge-pop ul { margin: 0 0 6px; padding-left: 1.1em; color: var(--vscode-descriptionForeground); }
 
   .turn-tools { display: flex; flex-direction: column; gap: 1px; margin: 2px 0 8px; align-self: stretch; }
+  .step-prose {
+    margin: 8px 0 10px; font-size: 0.95em; line-height: 1.55;
+    color: var(--vscode-foreground);
+  }
+  .step-row.thought { opacity: 0.88; }
   .step-row {
     font-size: 0.8em; color: var(--vscode-descriptionForeground);
     padding: 2px 2px; line-height: 1.45;
@@ -271,6 +277,15 @@ export function getChatViewHtml(assets: ChatViewAssets): string {
   .harness-group > summary::-webkit-details-marker, .done-group > summary::-webkit-details-marker { display: none; }
   .harness-group > summary::before, .done-group > summary::before { content: '▸ '; }
   .harness-group[open] > summary::before, .done-group[open] > summary::before { content: '▾ '; }
+  .compact-divider {
+    display: flex; align-items: center; gap: 8px; margin: 6px 0 8px;
+    font-size: 0.8em; color: var(--vscode-descriptionForeground); opacity: 0.9;
+    user-select: none;
+  }
+  .compact-divider::before, .compact-divider::after {
+    content: ''; flex: 1; height: 1px; background: var(--vscode-widget-border, rgba(127,127,127,0.35));
+  }
+  .compact-divider.running { color: var(--vscode-textLink-foreground); }
   .step-row .chev {
     opacity: 0.55; flex-shrink: 0; width: 0.9em; text-align: center;
     display: inline-flex; align-items: center; justify-content: center;
@@ -794,7 +809,7 @@ export function getChatViewHtml(assets: ChatViewAssets): string {
       sendButton.className = 'stop';
       sendButton.textContent = '■';
       sendButton.title = 'Stop';
-      input.placeholder = 'Enter steers now · Ctrl+Enter queues a follow-up';
+      input.placeholder = 'Enter queues the next turn · Ctrl+Enter steers this one';
     } else {
       sendButton.className = 'send';
       sendButton.textContent = '↑';
@@ -1260,8 +1275,8 @@ export function getChatViewHtml(assets: ChatViewAssets): string {
     }
     if (e.key === 'Enter' && !e.shiftKey) {
       e.preventDefault();
-      if (busy && (e.ctrlKey || e.metaKey)) steerOrFollow('followup');
-      else steerOrFollow('steer');
+      if (busy && (e.ctrlKey || e.metaKey)) steerOrFollow('steer');
+      else steerOrFollow('followup');
     }
   });
   input.addEventListener('input', function () {
@@ -1589,11 +1604,16 @@ export function getChatViewHtml(assets: ChatViewAssets): string {
       var parts = [];
       if (files) parts.push(files + ' file' + (files === 1 ? '' : 's'));
       if (searches) parts.push(searches + ' search' + (searches === 1 ? '' : 'es'));
+      var exploreVerb = files && !searches
+        ? 'Read (' + exploreBuf.length + ' completed)'
+        : searches && !files
+          ? 'Search (' + searches + ' completed)'
+          : 'Explored ' + parts.join(', ');
       rows.push({
         kind: 'explore',
         id: '',
-        label: 'Explored ' + parts.join(', '),
-        verb: 'Explored ' + parts.join(', '),
+        label: exploreVerb,
+        verb: exploreVerb,
         target: '',
         path: '',
         detail: exploreBuf.map(function (t) { return prettyToolLabel(t); }).join('\\n'),
@@ -1612,11 +1632,12 @@ export function getChatViewHtml(assets: ChatViewAssets): string {
         shellOkBuf = [];
         return;
       }
+      var shellVerb = 'Run command (' + shellOkBuf.length + ' completed)';
       rows.push({
         kind: 'explore',
         id: '',
-        label: 'Ran ' + shellOkBuf.length + ' commands',
-        verb: 'Ran ' + shellOkBuf.length + ' commands',
+        label: shellVerb,
+        verb: shellVerb,
         target: '',
         path: '',
         detail: shellOkBuf.map(function (t) { return prettyToolLabel(t); }).join('\\n'),
@@ -1626,9 +1647,75 @@ export function getChatViewHtml(assets: ChatViewAssets): string {
       });
       shellOkBuf = [];
     }
+    var thoughtBuf = [];
+    function flushThought() {
+      if (!thoughtBuf.length) return;
+      var details = thoughtBuf.map(function (t) { return String(t.detail || '').trim(); }).filter(Boolean).join('\\n\\n');
+      var preview = details.split('\\n').map(function (s) { return s.trim(); }).filter(Boolean)[0] || 'Thought';
+      if (preview.length > 88) preview = preview.slice(0, 85) + '…';
+      rows.push({
+        kind: 'thought',
+        id: thoughtBuf[0].toolCallId || thoughtBuf[0].id || '',
+        label: 'Thought',
+        verb: 'Thought',
+        target: preview,
+        path: '',
+        detail: details,
+        open: false,
+        status: 'ok',
+        failed: false,
+      });
+      thoughtBuf = [];
+    }
     items.forEach(function (t) {
-      if (t.kind === 'thought' || t.kind === 'protocol') return;
-      if (t.kind === 'context' || t.kind === 'thinking' || t.kind === 'compact') {
+      if (t.kind === 'protocol') return;
+      if (t.kind === 'thought') {
+        flushExplore();
+        flushShellOk();
+        thoughtBuf.push(t);
+        return;
+      }
+      flushThought();
+      if (t.kind === 'prose') {
+        flushExplore();
+        flushShellOk();
+        rows.push({
+          kind: 'prose',
+          id: t.toolCallId || t.id || '',
+          label: t.detail || t.label || '',
+          verb: '',
+          target: '',
+          path: '',
+          detail: t.detail || t.label || '',
+          open: false,
+          status: 'ok',
+          failed: false,
+        });
+        return;
+      }
+      if (t.kind === 'compact') {
+        flushExplore();
+        flushShellOk();
+        // One divider per turn: later compact events replace earlier ones.
+        for (var ci = rows.length - 1; ci >= 0; ci--) {
+          if (rows[ci].kind === 'compact') rows.splice(ci, 1);
+        }
+        var cst = t.toolStatus || 'ok';
+        rows.push({
+          kind: 'compact',
+          id: t.toolCallId || t.id || 'phase:compact',
+          label: cst === 'running' ? 'Compacting context' : 'Context compacted',
+          verb: cst === 'running' ? 'Compacting context' : 'Context compacted',
+          target: '',
+          path: '',
+          detail: '',
+          open: false,
+          status: cst,
+          failed: false,
+        });
+        return;
+      }
+      if (t.kind === 'context' || t.kind === 'thinking') {
         var pst = t.toolStatus || 'ok';
         rows.push(rowFromItem(t, pst));
         return;
@@ -1655,6 +1742,7 @@ export function getChatViewHtml(assets: ChatViewAssets): string {
         rows.push(rowFromItem(t, 'ok'));
       }
     });
+    flushThought();
     flushExplore();
     flushShellOk();
     return rows;
@@ -1673,7 +1761,17 @@ export function getChatViewHtml(assets: ChatViewAssets): string {
 
   function stepRowsHtml(rows) {
     return rows.map(function (r) {
-      var cls = 'step-row' + (r.failed ? ' failed' : '') + (r.status === 'running' ? ' running' : '');
+      if (r.kind === 'compact') {
+        var compactCls = 'compact-divider' + (r.status === 'running' ? ' running' : '');
+        return '<div class="' + compactCls + '" role="status">' +
+          escapeHtml(r.label || 'Context compacted') + '</div>';
+      }
+      if (r.kind === 'prose') {
+        var prose = normalizeAssistantContent(r.detail || r.label || '');
+        if (!String(prose || '').trim()) return '';
+        return '<div class="step-prose md">' + renderMarkdown(prose) + '</div>';
+      }
+      var cls = 'step-row' + (r.kind === 'thought' ? ' thought' : '') + (r.failed ? ' failed' : '') + (r.status === 'running' ? ' running' : '');
       var idAttr = r.id ? ' data-step-id="' + escapeHtml(r.id) + '"' : '';
       var labelHtml = renderStepLabelHtml(r);
       var detail = r.detail
@@ -1700,14 +1798,9 @@ export function getChatViewHtml(assets: ChatViewAssets): string {
         (harnessRows.length === 1 ? ' step' : ' steps') + '</summary>' + stepRowsHtml(harnessRows) + '</details>';
     }
     if (opts && opts.foldDone) {
-      // Running turn: finished steps fold into one closed group; attention rows stay visible.
       var doneRows = groupTurnItems(items.filter(function (t) { return !t.harness && !t.attention; }), opts);
       var attentionRows = groupTurnItems(items.filter(function (t) { return !t.harness && t.attention; }), opts);
-      if (doneRows.length) {
-        out += '<details class="done-group"><summary>' + doneRows.length +
-          (doneRows.length === 1 ? ' step' : ' steps') + '</summary>' + stepRowsHtml(doneRows) + '</details>';
-      }
-      return out + stepRowsHtml(attentionRows);
+      return out + stepRowsHtml(doneRows) + stepRowsHtml(attentionRows);
     }
     var visibleRows = groupTurnItems(items.filter(function (t) { return !t.harness; }), opts);
     return out + stepRowsHtml(visibleRows);
@@ -1787,21 +1880,16 @@ export function getChatViewHtml(assets: ChatViewAssets): string {
     return line.replace(/^[-*0-9.)]+ /, '').slice(0, 80);
   }
 
-  function renderCheckpoint(text) {
-    if (!text) return '';
-    var move = nextMoveLine(text);
-    var label = move ? 'Checkpoint: ' + move : 'Checkpoint';
-    return '<details class="thinking"><summary>' + escapeHtml(label) + '</summary>' +
-      '<div class="body md">' + renderMarkdown(text) + '</div></details>';
+  function renderCheckpoint(_text) {
+    return '';
   }
 
   function visibleBody(content, checkpoint) {
-    var body = String(content || '');
+    var body = normalizeAssistantContent(String(content || ''));
     if (!checkpoint) return body;
     var at = body.indexOf(checkpoint);
     if (at < 0) return body;
-    var shown = (body.slice(0, at) + body.slice(at + checkpoint.length)).trim();
-    return shown || nextMoveLine(checkpoint);
+    return (body.slice(0, at) + body.slice(at + checkpoint.length)).trim();
   }
 
   function renderGauge(timings) {
@@ -2028,11 +2116,11 @@ export function getChatViewHtml(assets: ChatViewAssets): string {
       var hasBody = !!String(body || '').trim();
       var turnItems = timeline.filter(function (t) { return t.turn === userTurnIndex(messages, idx); });
       var hideLive = isPending && turnHasRunningTool(turnItems);
+      var hasThoughtRows = turnItems.some(function (t) { return t.kind === 'thought'; });
       var turnRows = isPending
         ? renderStepRows(turnItems.filter(function (t) { return !isRunningItem(t); }), { collapse: true, foldDone: true })
-        : hasBody || reasoning
-          ? renderStepRows(turnItems, { collapse: true })
-          : '';
+        : renderStepRows(turnItems, { collapse: true });
+      var reasoningHtml = hasThoughtRows ? '' : reasoning;
       var bodyHtml = hasBody
         ? '<div class="msg-body md' + (isPending ? ' streaming' : '') + '">' +
           renderMarkdown(normalizeAssistantContent(body)) + '</div>'
@@ -2047,8 +2135,8 @@ export function getChatViewHtml(assets: ChatViewAssets): string {
         turnRows +
         (isPending
           // Running turn: the body sits above the step in progress, which is the last line.
-          ? bodyHtml + runningRowsHtml(turnItems) + renderThinking(reasoning, true, m.liveStatus, hasBody, hideLive)
-          : renderThinking(reasoning, false, m.liveStatus, hasBody, hideLive) + renderCheckpoint(m.checkpoint) + bodyHtml) +
+          ? bodyHtml + runningRowsHtml(turnItems) + renderThinking(reasoningHtml, true, m.liveStatus, hasBody, hideLive)
+          : renderThinking(reasoningHtml, false, m.liveStatus, hasBody, hideLive) + renderCheckpoint(m.checkpoint) + bodyHtml) +
         (m.continueAvailable && !busy && !isPending
           ? '<div class="continue-row"><button type="button" class="continue-btn" data-continue="1">Continue</button></div>'
           : '') +
@@ -2181,7 +2269,7 @@ export function getChatViewHtml(assets: ChatViewAssets): string {
   }
 
   function normalizeAssistantContent(raw) {
-    return (${stripOperationalFooter.toString()})(raw);
+    return (${stripCheckpointForChat.toString()})((${stripOperationalFooter.toString()})(raw));
   }
 
   function preprocessLatex(content) {

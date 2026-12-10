@@ -12,11 +12,29 @@ const MIGRATED_KEY = 'codeforge.ai.approvals.migratedToSettings';
 /** File-modification tools that share "Allow all edits". */
 export const EDIT_TOOLS = new Set(['edit', 'write', 'apply_patch', 'rename', 'delete']);
 
+/**
+ * In-IDE browser tools share one grant (Cursor-like): approving browser once
+ * covers navigate/click/type/… Computer_* stays separately gated.
+ */
+export const BROWSER_TOOLS = new Set([
+	'browser_navigate',
+	'browser_snapshot',
+	'browser_click',
+	'browser_type',
+	'browser_screenshot',
+	'browser_hover',
+	'browser_tabs',
+]);
+
+/** Family key stored in autoApprove / sessionAllowed for all BROWSER_TOOLS. */
+export const BROWSER_FAMILY = 'browser';
+
 export type PermissionLevel = 'default' | 'assisted' | 'allowAll';
 
 export class ApprovalPolicy {
 	private readonly sessionAllowed = new Set<string>();
 	private sessionAllowAllEdits = false;
+	private sessionAllowAllBrowser = false;
 
 	constructor(private readonly context: vscode.ExtensionContext) {}
 
@@ -43,6 +61,24 @@ export class ApprovalPolicy {
 		return false;
 	}
 
+	/** Setting or family key `browser` in autoApprove. */
+	autoApproveBrowserEnabled(): boolean {
+		if (this.cfg().get<boolean>('autoApproveBrowser') === true) {
+			return true;
+		}
+		const always = this.alwaysAllowed();
+		if (always.has(BROWSER_FAMILY)) return true;
+		for (const t of BROWSER_TOOLS) {
+			if (always.has(t)) return true;
+		}
+		return false;
+	}
+
+	isBrowserTool(tool: string): boolean {
+		const key = normalizeTool(tool);
+		return key === BROWSER_FAMILY || BROWSER_TOOLS.has(key) || key.startsWith('browser_');
+	}
+
 	isAutoApproved(tool: string): boolean {
 		if (normalizeTool(tool).startsWith('computer_')) {
 			return false;
@@ -54,12 +90,19 @@ export class ApprovalPolicy {
 		if (EDIT_TOOLS.has(key) && (this.sessionAllowAllEdits || this.autoApproveEditsEnabled())) {
 			return true;
 		}
+		if (this.isBrowserTool(key) && (this.sessionAllowAllBrowser || this.autoApproveBrowserEnabled())) {
+			return true;
+		}
 		return this.sessionAllowed.has(key) || this.alwaysAllowed().has(key);
 	}
 
 	async remember(tool: string, scope: 'once' | 'session' | 'always'): Promise<void> {
 		const key = normalizeTool(tool);
 		if (scope === 'once') {
+			return;
+		}
+		if (this.isBrowserTool(key)) {
+			await this.allowAllBrowser(scope === 'always' ? 'always' : 'session');
 			return;
 		}
 		if (scope === 'session') {
@@ -97,15 +140,33 @@ export class ApprovalPolicy {
 		}
 	}
 
-	/** Auto mode: edits + shell for this session (no HITL prompts). */
+	/** Cursor-like: allow the whole in-IDE browser family for session or forever. */
+	async allowAllBrowser(scope: 'session' | 'always'): Promise<void> {
+		this.sessionAllowAllBrowser = true;
+		this.sessionAllowed.add(BROWSER_FAMILY);
+		for (const t of BROWSER_TOOLS) {
+			this.sessionAllowed.add(t);
+		}
+		if (scope === 'always') {
+			await this.cfg().update('autoApproveBrowser', true, vscode.ConfigurationTarget.Global);
+			const next = Array.from(
+				new Set([...this.alwaysAllowed(), BROWSER_FAMILY, ...BROWSER_TOOLS])
+			);
+			await this.cfg().update('autoApprove', Array.from(next), vscode.ConfigurationTarget.Global);
+		}
+	}
+
+	/** Auto mode: edits + shell + browser for this session (no HITL prompts). Computer stays gated. */
 	async allowAutoSession(): Promise<void> {
 		await this.allowAllEdits('session');
+		await this.allowAllBrowser('session');
 		this.sessionAllowed.add('shell');
 	}
 
 	clearSession(): void {
 		this.sessionAllowed.clear();
 		this.sessionAllowAllEdits = false;
+		this.sessionAllowAllBrowser = false;
 	}
 
 	/** Composer permission chip level (does not replace Ask mode). */
@@ -159,9 +220,19 @@ export class ApprovalPolicy {
 		}
 	}
 
+	async revokeAllBrowserAlways(): Promise<void> {
+		this.sessionAllowAllBrowser = false;
+		await this.cfg().update('autoApproveBrowser', false, vscode.ConfigurationTarget.Global);
+		await this.revokeAlways(BROWSER_FAMILY);
+		for (const t of BROWSER_TOOLS) {
+			await this.revokeAlways(t);
+		}
+	}
+
 	async revokeAllPermissions(): Promise<void> {
 		await this.cfg().update('allowAll', false, vscode.ConfigurationTarget.Global);
 		await this.revokeAllEditsAlways();
+		await this.revokeAllBrowserAlways();
 		this.clearSession();
 		await this.cfg().update('autoApprove', [], vscode.ConfigurationTarget.Global);
 	}

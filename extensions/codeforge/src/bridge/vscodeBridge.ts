@@ -15,7 +15,7 @@ import { assertWorkspaceWriteAllowed } from './workspaceWriteGate';
 import { clipBuildOutput, clipData, looksLikeBuildTestOutput } from '../agent/clip';
 import { applyEdit, excerptAround, similarEditNote } from '../agent/editTool';
 import { applyPatchHunk, parsePatch } from '../agent/applyPatch';
-import { documentSymbolRanges, formatOutlineBlock } from '../intelligence/lspBridge';
+import { formatFileRead, normalizeReadRange } from '../agent/readMemory';
 import { getEditJournal, type EditRecorder } from '../agent/editJournal';
 import { leasedRecorder } from '../agent/pathLease';
 import { isHarnessPrivatePath, WORKSPACE_SEARCH_EXCLUDE } from '../agent/harnessPaths';
@@ -118,21 +118,15 @@ export class VSCodeAIBridge {
         const args = toolCall.arguments;
 
         switch (toolCall.name) {
-            case 'read':
-                return this.readFile(String(args.path), {
-					startLine:
-						args.startLine !== undefined
-							? Number(args.startLine)
-							: args.offset !== undefined
-								? Number(args.offset)
-								: undefined,
-					limit:
-						args.limit !== undefined
-							? Number(args.limit)
-							: args.endLine !== undefined && args.startLine !== undefined
-								? Math.max(1, Number(args.endLine) - Number(args.startLine) + 1)
-								: undefined,
-				});
+            case 'read': {
+				const range = normalizeReadRange(args);
+				return this.readFile(
+					String(args.path),
+					range.droppedWindow
+						? undefined
+						: { startLine: range.startLine, limit: range.limit }
+				);
+			}
             case 'write':
                 return this.writeFile(String(args.path), String(args.content ?? ''));
             case 'edit':
@@ -183,12 +177,6 @@ export class VSCodeAIBridge {
 		opts?: { startLine?: number; limit?: number }
 	): Promise<string> {
         const uri = this.resolveUri(filePath);
-        const budget =
-            vscode.workspace.getConfiguration('codeforge.ai').get<number>('contextBudget') ?? 32768;
-		// Default window ~ Cursor-style: prefer a slice, not the whole file.
-		const defaultLineLimit = 120;
-		const outlineMinLines = 200;
-		const maxChars = Math.min(8000, Math.max(2500, Math.floor(budget * 0.2)));
         try {
 			try {
 				const st = await vscode.workspace.fs.stat(uri);
@@ -204,46 +192,12 @@ export class VSCodeAIBridge {
 			}
             const bytes = await vscode.workspace.fs.readFile(uri);
             const text = Buffer.from(bytes).toString('utf8');
-			const lines = text.split(/\r?\n/);
-			const totalLines = lines.length;
-			const start = Math.max(1, Math.floor(opts?.startLine ?? 1));
-			const limit = Math.max(1, Math.min(400, Math.floor(opts?.limit ?? defaultLineLimit)));
-			const hasWindow =
-				(opts?.startLine !== undefined && Number.isFinite(opts.startLine)) ||
-				(opts?.limit !== undefined && Number.isFinite(opts.limit));
-			const from = start - 1;
-			const slice = lines.slice(from, from + limit);
-			let shown = slice;
-			let body = shown.map((l, i) => `${String(from + i + 1).padStart(4, ' ')}|${l}`).join('\n');
-			if (body.length > maxChars) {
-				// Keep whole lines and report the real end line so a follow-up read continues exactly.
-				let used = 0;
-				let n = 0;
-				while (n < slice.length && used + slice[n].length + 6 <= maxChars) {
-					used += slice[n].length + 6;
-					n++;
-				}
-				shown = slice.slice(0, Math.max(1, n));
-				body = shown.map((l, i) => `${String(from + i + 1).padStart(4, ' ')}|${l}`).join('\n');
-			}
-			const shownEnd = from + shown.length;
-			const tail =
-				shownEnd < totalLines
-					? `\n\n(lines ${start}-${shownEnd} of ${totalLines}; more: startLine=${shownEnd + 1})`
-					: hasWindow || totalLines > defaultLineLimit
-						? `\n\n(end of file — ${totalLines} lines)`
-						: '';
-			let outline = '';
-			if (!hasWindow && totalLines > outlineMinLines) {
-				try {
-					const ranges = await documentSymbolRanges(filePath);
-					outline = formatOutlineBlock(ranges, 40);
-					if (outline) outline = `\n\n${outline}`;
-				} catch {
-					/* LSP unavailable */
-				}
-			}
-			return `FILE ${filePath} lines ${start}-${shownEnd}/${totalLines}\n${body}${tail}${outline}`;
+			return formatFileRead({
+				path: filePath,
+				text,
+				startLine: opts?.startLine,
+				limit: opts?.limit,
+			});
         } catch (err) {
             const message = err instanceof Error ? err.message : String(err);
             if (/ENOENT|FileNotFound|no such file/i.test(message)) {
@@ -908,7 +862,7 @@ export class VSCodeAIBridge {
             const exit = result.aborted ? 130 : result.timedOut ? 124 : result.exitCode;
             mirror.write(`\x1b[90m[exit ${exit} sandbox=${result.level}]\x1b[0m\r\n`);
             const raw = `${result.stdout}${result.stderr ? '\n' + result.stderr : ''}`;
-            const body = summarizeShellOutput(raw, 8000);
+            const body = summarizeShellOutput(raw, 8000, exit);
             let out = body
                 ? `exit ${exit}\ncwd: ${prepared.cwd}\nsandbox: ${result.level}\n\n${body}`
                 : `exit ${exit}\ncwd: ${prepared.cwd}\nsandbox: ${result.level}\n(no output)`;
@@ -963,7 +917,7 @@ export class VSCodeAIBridge {
                         `\x1b[33m[still running in this terminal — pid ${opts.pid ?? '?'}]\x1b[0m\r\n`
                     );
                 }
-                const body = summarizeShellOutput(raw, 8000);
+                const body = summarizeShellOutput(raw, 8000, exit);
                 let result = body
                     ? `exit ${exit}\ncwd: ${prepared.cwd}\nsandbox: ${level}\n\n${body}`
                     : `exit ${exit}\ncwd: ${prepared.cwd}\nsandbox: ${level}\n(no output)`;
@@ -1048,11 +1002,13 @@ function isLongRunningCommand(command: string): boolean {
 
 /**
  * Clip shell stdout for the model. Build/test logs keep error signal lines;
- * JSON/CLI dumps keep a plain head clip (build-style summarization was destroying analysis data).
+ * a green exit keeps only the pass summary. JSON/CLI dumps keep a plain head clip.
  */
-export function summarizeShellOutput(raw: string, maxChars = 8000): string {
+export function summarizeShellOutput(raw: string, maxChars = 8000, exitCode?: number): string {
     const text = raw.replace(/\r\n/g, '\n').trim();
     if (!text) return '';
-    return looksLikeBuildTestOutput(text) ? clipBuildOutput(text, maxChars) : clipData(text, maxChars);
+    return looksLikeBuildTestOutput(text)
+        ? clipBuildOutput(text, maxChars, exitCode !== undefined ? { exitCode } : undefined)
+        : clipData(text, maxChars);
 }
 

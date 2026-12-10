@@ -8,6 +8,7 @@ import {
 	filterToolsByProfile,
 	merge,
 	rulesetForProfile,
+	agentToolGroups,
 	toolsForGroups,
 	type PermissionRuleset,
 } from './toolPermissions';
@@ -26,6 +27,7 @@ const ALL = [
 	'web_search',
 	'web_fetch',
 	'todo_write',
+	'submit_and_exit',
 	'browser_navigate',
 	'browser_click',
 	'computer_click',
@@ -89,6 +91,7 @@ assert(!exploreTools.has('edit') && !exploreTools.has('write') && !exploreTools.
 const buildCore = filterToolsByProfile(ALL, 'build', {});
 assert(buildCore.has('write') && buildCore.has('shell'), 'build keeps write/shell');
 assert(buildCore.has('todo_write') && buildCore.has('await_shell'), 'build keeps todo/await');
+assert(buildCore.has('submit_and_exit'), 'build keeps submit_and_exit');
 assert(buildCore.has('delegate_task'), 'delegate always in build');
 assert(!buildCore.has('mcp_call'), 'build omits mcp by default');
 assert(!buildCore.has('web_search'), 'build CORE omits web unless its group is on');
@@ -113,6 +116,14 @@ assert(!askNoDesktop.has('browser_navigate'), 'ask has no browser');
 assert(!askNoDesktop.has('computer_click'), 'ask has no computer');
 
 assert(toolsForGroups(['git']).includes('git_status'), 'toolsForGroups git');
+assert(
+	agentToolGroups([], { agentBuild: true }).includes('browser') &&
+		!agentToolGroups(['git'], { agentBuild: true }).includes('browser') &&
+		agentToolGroups(['git', 'browser'], { agentBuild: true }).includes('browser') &&
+		!agentToolGroups([], { agentBuild: false }).includes('browser'),
+	'empty Agent build adds browser; an explicit list without browser is the opt-out'
+);
+assert(!toolsForGroups(agentToolGroups(['git'], { agentBuild: true })).includes('browser_navigate'), 'git opt-out has no browser tool');
 assert(TOOL_GROUPS.files.includes('delete'), 'files group');
 
 const buildMcp = filterToolsByProfile(ALL, 'build', { mcpAvailable: true });

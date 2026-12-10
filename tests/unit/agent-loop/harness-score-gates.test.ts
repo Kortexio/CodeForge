@@ -76,7 +76,11 @@ describe('harness score gates', () => {
 					stoppedAt: 'Edited src/a.js',
 					next: 'Nothing left',
 				}),
-				...Array.from({ length: 6 }, () => reply({ content: 'src/a.js now exports 2.' })),
+				...Array.from({ length: 4 }, () => reply({ content: 'src/a.js now exports 2.' })),
+				callTool('submit_and_exit', {
+					summary: 'src/a.js now exports 2.',
+					verified: true,
+				}),
 			],
 			maxSteps: 12,
 		});
@@ -120,7 +124,11 @@ describe('harness score gates', () => {
 				reply({ content: 'total now sums the prices.' }),
 				callTool('read', { path: 'README.md' }),
 				callTool('set_verify_command', { commands: [verify] }),
-				...Array.from({ length: 6 }, () => reply({ content: 'total now sums the prices.' })),
+				...Array.from({ length: 4 }, () => reply({ content: 'total now sums the prices.' })),
+				callTool('submit_and_exit', {
+					summary: 'total now sums the prices.',
+					verified: true,
+				}),
 			],
 			maxSteps: 16,
 		});
@@ -141,7 +149,11 @@ describe('harness score gates', () => {
 				reply({ content: 'Added the item.' }),
 				callTool('set_verify_command', { commands: ['cf-no-such-program-xyz --check'] }),
 				callTool('set_verify_command', { none: 'notes only, nothing to build or test' }),
-				...Array.from({ length: 6 }, () => reply({ content: 'Added the second item.' })),
+				...Array.from({ length: 2 }, () => reply({ content: 'Added the second item.' })),
+				callTool('submit_and_exit', {
+					summary: 'Added the second item.',
+					verified: true,
+				}),
 			],
 			maxSteps: 16,
 		});
@@ -165,7 +177,11 @@ describe('harness score gates', () => {
 					old_string: 'module.exports = 1;',
 					new_string: 'module.exports = 2;',
 				}),
-				...Array.from({ length: 4 }, () => reply({ content: 'src/a.js now exports 2.' })),
+				...Array.from({ length: 2 }, () => reply({ content: 'src/a.js now exports 2.' })),
+				callTool('submit_and_exit', {
+					summary: 'src/a.js now exports 2.',
+					verified: true,
+				}),
 			],
 			maxSteps: 10,
 		});
@@ -190,6 +206,10 @@ describe('harness score gates', () => {
 					new_string: 'module.exports = 2;',
 				}),
 				reply({ content: 'src/a.js now exports 2.' }),
+				callTool('submit_and_exit', {
+					summary: 'src/a.js now exports 2.',
+					verified: true,
+				}),
 			],
 			maxSteps: 8,
 		});

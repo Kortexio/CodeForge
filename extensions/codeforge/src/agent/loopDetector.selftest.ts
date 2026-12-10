@@ -1,48 +1,74 @@
 /**
- * Configurable stall threshold must actually gate shouldStop/cause — not a no-op knob.
+ * Soft stallThreshold recovers once; hard consecutiveMistakeLimit wraps stuck.
  */
-import { createLoopDetector, hashResult } from './loopDetector';
+import {
+	createLoopDetector,
+	hashResult,
+	isNoEffectRound,
+	resolveConsecutiveMistakeLimit,
+	resolveStallThreshold,
+	shouldRecoverIdenticalStall,
+	shouldStopNoEffect,
+} from './loopDetector';
 
 function assert(cond: boolean, msg: string): void {
 	if (!cond) throw new Error(msg);
 }
+
+assert(resolveStallThreshold(undefined) === 3, 'default stall 3');
+assert(resolveStallThreshold(5) === 5, 'profile stall 5');
+assert(resolveStallThreshold(1) === 2, 'floor 2');
+assert(resolveConsecutiveMistakeLimit(undefined) === 6, 'default mistake 6');
+assert(resolveConsecutiveMistakeLimit(4, 5) === 5, 'mistake at least soft stall');
+assert(
+	shouldRecoverIdenticalStall({ identicalSteps: 3, stallThreshold: 3, mistakeLimit: 6 }),
+	'soft identical recovers'
+);
+assert(
+	!shouldRecoverIdenticalStall({ identicalSteps: 6, stallThreshold: 3, mistakeLimit: 6 }),
+	'hard identical does not recover'
+);
 
 function repeatStep(det: ReturnType<typeof createLoopDetector>, fp: string, result: string): void {
 	det.recordCall(fp, hashResult(result));
 	det.endStep();
 }
 
-// Default threshold (3): the first call seeds the fingerprint; it takes 3 more
-// identical steps (consecutiveIdenticalSteps counts repeat-only steps) to trip.
+// Default hard limit (6): soft stall is 3, but shouldStop waits for 6 identical repeats.
 {
 	const det = createLoopDetector();
 	repeatStep(det, 'read:a', 'A'); // seeds the fingerprint, not a repeat
 	assert(!det.shouldStop(), 'first occurrence is not a repeat');
-	repeatStep(det, 'read:a', 'A'); // consecutiveIdenticalSteps=1
-	repeatStep(det, 'read:a', 'A'); // consecutiveIdenticalSteps=2
-	assert(!det.shouldStop(), 'two repeats do not trip the default threshold yet');
-	repeatStep(det, 'read:a', 'A'); // consecutiveIdenticalSteps=3
-	assert(det.shouldStop(), 'default threshold 3 trips after 3 identical repeat steps');
-	assert(/3 consecutive steps/.test(det.cause()), 'default cause mentions 3');
+	repeatStep(det, 'read:a', 'A'); // 1
+	repeatStep(det, 'read:a', 'A'); // 2
+	repeatStep(det, 'read:a', 'A'); // 3 — soft stall, not hard stop
+	assert(!det.shouldStop(), 'three repeats do not trip the hard mistake limit');
+	assert(det.getConsecutiveIdenticalSteps() === 3, 'soft streak is 3');
+	repeatStep(det, 'read:a', 'A'); // 4
+	repeatStep(det, 'read:a', 'A'); // 5
+	assert(!det.shouldStop(), 'five repeats still under hard limit 6');
+	repeatStep(det, 'read:a', 'A'); // 6
+	assert(det.shouldStop(), 'default mistake limit 6 trips after 6 identical repeat steps');
+	assert(/6 consecutive steps/.test(det.cause()), 'default cause mentions 6');
 }
 
-// Loosened threshold (5): the same repeat streak that trips the default must NOT stop yet.
+// Explicit hard limit 5: stop at 5 identical repeats.
 {
-	const det = createLoopDetector({ stallThreshold: 5 });
+	const det = createLoopDetector({ stallThreshold: 3, consecutiveMistakeLimit: 5 });
 	repeatStep(det, 'read:a', 'A'); // seed
 	repeatStep(det, 'read:a', 'A'); // 1
 	repeatStep(det, 'read:a', 'A'); // 2
-	repeatStep(det, 'read:a', 'A'); // 3 — would trip the default
-	assert(!det.shouldStop(), 'threshold 5 does not stop at 3 identical repeat steps');
+	repeatStep(det, 'read:a', 'A'); // 3
 	repeatStep(det, 'read:a', 'A'); // 4
+	assert(!det.shouldStop(), 'hard limit 5 does not stop at 4');
 	repeatStep(det, 'read:a', 'A'); // 5
-	assert(det.shouldStop(), 'threshold 5 stops once 5 identical repeat steps are reached');
-	assert(/5 consecutive steps/.test(det.cause()), 'cause reports the configured threshold');
+	assert(det.shouldStop(), 'hard limit 5 stops at 5');
+	assert(/5 consecutive steps/.test(det.cause()), 'cause reports the hard limit');
 }
 
 // A non-repeat call resets the streak regardless of threshold.
 {
-	const det = createLoopDetector({ stallThreshold: 5 });
+	const det = createLoopDetector({ consecutiveMistakeLimit: 5 });
 	repeatStep(det, 'read:a', 'A'); // seed
 	repeatStep(det, 'read:a', 'A'); // 1
 	repeatStep(det, 'read:a', 'A'); // 2
@@ -54,7 +80,7 @@ function repeatStep(det: ReturnType<typeof createLoopDetector>, fp: string, resu
 
 // A tripped identical streak can be cleared so one recovery round is possible.
 {
-	const det = createLoopDetector();
+	const det = createLoopDetector({ consecutiveMistakeLimit: 3 });
 	repeatStep(det, 'read:a', 'A');
 	repeatStep(det, 'read:a', 'A');
 	repeatStep(det, 'read:a', 'A');
@@ -70,7 +96,9 @@ function repeatStep(det: ReturnType<typeof createLoopDetector>, fp: string, resu
 	const det = createLoopDetector();
 	for (let i = 0; i < 6; i++) {
 		det.recordCall(`shell:cmd${i}`, hashResult(`out${i}`));
-		det.recordFailure(`$ run ${i}\nC:\\w\\src\\f${i}.ts(${i + 3},5): error TS2304: Cannot find name 'x'.\nexit 2`);
+		det.recordFailure(
+			`$ run ${i}\nC:\\w\\src\\f${i}.ts(${i + 3},5): error TS2304: Cannot find name 'x'.\nexit 2`
+		);
 		det.endStep();
 	}
 	assert(det.shouldStop() && det.stallKind() === 'failure', 'same failure line stops the loop');
@@ -99,16 +127,57 @@ function repeatStep(det: ReturnType<typeof createLoopDetector>, fp: string, resu
 	assert(!det.shouldStop(), 'edits between failures reset the streak');
 }
 
-// The threshold follows the profile stall threshold, with a floor of 4.
+// Failure hard limit follows consecutiveMistakeLimit (and soft stall raises the floor).
 {
-	const det = createLoopDetector({ stallThreshold: 6 });
+	const det = createLoopDetector({ stallThreshold: 6, consecutiveMistakeLimit: 6 });
 	for (let i = 0; i < 5; i++) det.recordFailure('npm ERR! missing script: test');
-	assert(!det.shouldStop(), 'threshold 6 is not reached after 5');
+	assert(!det.shouldStop(), 'limit 6 is not reached after 5');
 	det.recordFailure('npm ERR! missing script: test');
-	assert(det.shouldStop(), 'threshold 6 reached');
-	const low = createLoopDetector({ stallThreshold: 2 });
-	for (let i = 0; i < 3; i++) low.recordFailure('npm ERR! missing script: test');
-	assert(!low.shouldStop(), 'floor of 4 failures');
+	assert(det.shouldStop(), 'limit 6 reached');
+	const low = createLoopDetector({ stallThreshold: 2, consecutiveMistakeLimit: 6 });
+	for (let i = 0; i < 5; i++) low.recordFailure('npm ERR! missing script: test');
+	assert(!low.shouldStop(), 'default hard failure limit stays 6');
+	low.recordFailure('npm ERR! missing script: test');
+	assert(low.shouldStop(), 'hard failure limit 6');
 }
+
+assert(
+	isNoEffectRound({
+		toolNames: ['think'],
+		closedExploreOnly: false,
+		hadUiChange: false,
+		hadUiUnchanged: false,
+	}),
+	'think-only is no effect'
+);
+assert(
+	isNoEffectRound({
+		toolNames: ['read'],
+		closedExploreOnly: true,
+		hadUiChange: false,
+		hadUiUnchanged: false,
+	}),
+	'closed explore is no effect'
+);
+assert(
+	isNoEffectRound({
+		toolNames: ['browser_navigate', 'browser_type'],
+		closedExploreOnly: false,
+		hadUiChange: false,
+		hadUiUnchanged: true,
+	}),
+	'unchanged browser is no effect'
+);
+assert(
+	!isNoEffectRound({
+		toolNames: ['edit'],
+		closedExploreOnly: false,
+		hadUiChange: false,
+		hadUiUnchanged: false,
+	}),
+	'edit is effect'
+);
+assert(!shouldStopNoEffect(1), 'one no-effect round continues');
+assert(shouldStopNoEffect(2), 'two no-effect rounds stop');
 
 console.log('loopDetector.selftest: ok');

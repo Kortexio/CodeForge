@@ -17,6 +17,17 @@ function testQueueModes(): void {
 	assert.equal(fresh.shiftFollowUp(), undefined);
 }
 
+function testLeftoverSteerBecomesNextTurn(): void {
+	const q = new SteeringQueue();
+	q.push('steer', 'check the browser', 's1');
+	q.push('followup', 'then run tests', 'f1');
+	const next = q.takeNextAfterTurn();
+	assert.equal(next?.text, 'check the browser');
+	assert.equal(next?.kind, 'followup');
+	assert.equal(q.shiftFollowUp()?.text, 'then run tests');
+	assert.equal(q.takeNextAfterTurn(), undefined);
+}
+
 function testClear(): void {
 	const q = new SteeringQueue();
 	q.push('steer', 'a', '1');
@@ -39,6 +50,7 @@ function testFinishAndParallel(): void {
 
 async function run(): Promise<void> {
 	testQueueModes();
+	testLeftoverSteerBecomesNextTurn();
 	testClear();
 	testFinishAndParallel();
 	console.log('steeringQueue.selftest: ok');

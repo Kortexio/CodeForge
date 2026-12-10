@@ -82,7 +82,7 @@ describe('q2-behavior (protocol floor)', () => {
 			maxSteps: 8,
 		});
 		const blob = JSON.stringify(result.requests);
-		expect(blob).toMatch(/unchanged since step \d+/);
+		expect(blob).toMatch(/already (?:in context|read)|unchanged since step \d+/i);
 	}, 60_000);
 
 	it('weak profile refuses a single write over 180 lines', async () => {

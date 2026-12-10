@@ -87,7 +87,7 @@ export function buildToolSystemContract(
 
 	if (has('browser_navigate', 'browser_snapshot', 'browser_click', 'browser_type')) {
 		lines.push(
-			'Browser: one Playwright window (headed). Snapshot and After-state are the source of truth, including console and network issues. Prefer @refs from the snapshot. If UI UNCHANGED, do not repeat the same selector. Prefer browser_* over an MCP browser when Playwright loaded. Use computer_* only for the OS desktop.'
+			'Browser: the in-IDE browser tab (CDP). Snapshot and After-state are the source of truth. Prefer a ref or selector from the snapshot. If UI UNCHANGED, do not repeat the same selector. Do not tell the user to open the URL. Do not add Playwright to the workspace. mcp_call is not the page driver. Use computer_* only for the OS desktop.'
 		);
 	}
 	if (has('computer_click', 'computer_screenshot')) {
@@ -128,6 +128,11 @@ export function buildToolSystemContract(
 	if (has('update_status')) {
 		lines.push('Prefer update_status before a final wrap-up.');
 	}
+	if (has('submit_and_exit')) {
+		lines.push(
+			'When open work is finished and verified, call submit_and_exit (summary + verified). Prose alone does not end an Agent turn with writes, open plan items, or open checklist rows.'
+		);
+	}
 
 	const effectful: string[] = [];
 	if (has('edit')) effectful.push('edit');
@@ -142,7 +147,7 @@ export function buildToolSystemContract(
 	);
 	lines.push(
 		has('browser_navigate')
-			? 'Runnable UI/apps: build/test green is not done — launch the app (shell start/dev or browser_navigate) and observe (snapshot/screenshot/After-state or process output) before the final summary. Opening a window that still fails at runtime is not done.'
+			? 'Runnable UI/apps: build/test green is not done — call browser_navigate and read the After-state before the final summary. Do not ask the user to open the URL. Do not add Playwright to the workspace.'
 			: 'Runnable UI/apps: build/test green is not done — launch the app (shell start/dev) and observe the process output before the final summary. Opening a window that still fails at runtime is not done.'
 	);
 	if (
@@ -164,7 +169,7 @@ export function buildToolSystemContract(
 /** Per-tool OpenAI function descriptions (and key parameter notes). */
 export const TOOL_DESCRIPTIONS = {
 	read:
-		'Read a file slice (numbered lines). Use before edit so old_string matches disk. Do not re-read the same span after it is already in tool results — call edit/shell/browser instead. path required; startLine/limit optional (default ~120 lines, max 400).',
+		'Read a whole file (numbered lines). Omit startLine and limit: the file comes back in one call when it is at most 100000 characters. A larger file returns its size and no body — then call retrieve or search, or pass startLine and limit (≥80 lines) for one range. A 1-line or paging walk is ignored. Do not emit more than one read for the same path in one step. Do not read a path again after it was returned in full. Use before edit so old_string matches disk.',
 	write:
 		'Create a new file or replace an entire file body. Prefer a short body: for large new files write a minimal skeleton (<60 lines) then grow with edit. For small changes to an existing file use edit instead. After a short diagnosis, call write/edit to apply — do not stop at a bug list. Requires path and full content.',
 	edit: [
@@ -182,7 +187,7 @@ export const TOOL_DESCRIPTIONS = {
 	].join(' '),
 	list: 'List one directory (non-recursive by default). path required. Set recursive true only for shallow trees; prefer a subfolder over the workspace root.',
 	search:
-		'Regex/text search across workspace files. pattern required; optional path to scope. Prefer after retrieve when you already have a concrete pattern from a tool result; do not serial-grep the repo.',
+		'Regex/text search across workspace files. pattern required; optional path to scope. Follow-up after retrieve, for a symbol, import, or error string already in a tool result. At most a few searches per path per turn. Do not grow a pattern with extra | terms, and do not serial-grep a file that was already read.',
 	search_history:
 		'Search earlier chats in this workspace. query required; optional limit. Returns the session, title, date, a snippet, and the transcript file. Use search on that file for a keyword before reading a small window. Do not read the whole transcript.',
 	retrieve:
@@ -206,6 +211,8 @@ export const TOOL_DESCRIPTIONS = {
 		'Fetch an http(s) URL and return readable text. url required; optional max_chars. Localhost is allowed. file: and link-local metadata hosts are blocked.',
 	todo_write:
 		'Create or update a multi-step checklist for this session. todos array required (content; optional id/status). merge defaults true.',
+	submit_and_exit:
+		'Declare the Agent turn finished. summary required; verified true only when tool output shows the requirement is met (oracle green or recorded none, and the last local After-state has no console/page errors). Without this tool, an Agent turn with open work is not done.',
 	git_add: 'Stage files (git add). Optional paths array; omit to stage all relevant changes.',
 	git_commit: 'Create a git commit. message required. Prefer after git_add when staging is needed.',
 	git_push:
@@ -243,8 +250,9 @@ export const TOOL_DESCRIPTIONS = {
 	think:
 		'Record a short reasoning step before a non-obvious next action. thought required. No side effects — does not read or change files.',
 	browser_navigate: [
-		'Open a URL in the embedded browser agent. url required.',
-		'Result includes After page state (URL/title/text) — that state is the source of truth.',
+		'Open a URL in the in-IDE browser tab. url required.',
+		'Result includes After page state — that state is the source of truth.',
+		'Do not ask the user to open the URL and do not add Playwright to the workspace.',
 	].join(' '),
 	browser_snapshot: [
 		'Text snapshot of the current page (URL, title, body text). Source of truth before deciding a click/type target.',
@@ -259,13 +267,8 @@ export const TOOL_DESCRIPTIONS = {
 		'Type into a CSS selector. selector and text required.',
 		'Result includes UI change verdict and After page state (same observe-after-act contract as browser_click).',
 	].join(' '),
-	browser_scroll: 'Scroll the page. dy required (pixels; negative scrolls up). Result includes After-state.',
-	browser_press_key: 'Press a key in the page. key required. Result includes After-state.',
-	browser_hover: 'Hover a CSS selector. selector required.',
-	browser_select_option: 'Select an option in a <select>. selector and value required.',
-	browser_wait: 'Wait up to 10s. ms required. Result includes After-state.',
-	browser_tabs: 'List, open, switch, or close Playwright tabs. action: list | new | switch | close. id for switch/close.',
-	browser_close: 'Close the Playwright browser session.',
+	browser_hover: 'Hover a CSS selector or @ref. selector required.',
+	browser_tabs: 'List in-IDE browser pages shared with the agent. action: list.',
 	computer_screenshot:
 		'Capture the Windows virtual screen (all monitors) to an artifact. Needs the turn grant. Not written to the wiki.',
 	computer_click:
@@ -338,8 +341,10 @@ export const TOOL_DESCRIPTIONS = {
 		'Use when a visual check helps; for automation logic prefer browser_snapshot / After state from click.',
 	].join(' '),
 	delegate_task: [
-		'Run a focused subagent and return its result.',
-		'mode: explore (read-only), general (full tools), or plan. task required; optional context.',
+		'Run a focused subagent and return its report only. The files it read stay in the sub-run.',
+		'mode: explore (read-only, for a broad search across the repo), general (full tools), or plan.',
+		'thoroughness on explore: quick, medium, or very thorough (default medium).',
+		'task required; optional context. A focused lookup uses retrieve, then one read of each hit, not this tool.',
 	].join(' '),
 	mcp_call:
 		'Call an MCP tool by full name (server__tool). tool required; optional arguments object.',

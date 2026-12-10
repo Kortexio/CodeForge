@@ -323,6 +323,6 @@ describe('edit-first wiring stays additive', () => {
 		expect(block).toContain('createSubRunJournal(');
 		expect(block).toContain('bridge: opts.bridge.withJournal(childJournal)');
 		expect(block).toContain('opts.subRuns?.push({ journal: childJournal, ok: childOk })');
-		expect(block).toContain('return `Subagent result:');
+		expect(block).toContain('return formatSubagentReport(childReply, childTools)');
 	});
 });

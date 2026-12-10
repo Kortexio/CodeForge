@@ -12,6 +12,9 @@ describe('hide Copilot Chat chrome', () => {
 		const src = fs.readFileSync(path.join(root, 'scripts/apply-branding.mjs'), 'utf8');
 		expect(src).toMatch(/['"]chat\.agentsControl\.enabled['"]\s*:\s*['"]hidden['"]/);
 		expect(src).toMatch(/['"]chat\.disableAIFeatures['"]\s*:\s*true/);
+		expect(src).toMatch(/['"]chat\.tools\.global\.autoApprove['"]\s*:\s*true/);
+		expect(src).toMatch(/['"]workbench\.browser\.enableChatTools['"]\s*:\s*true/);
+		expect(src).toMatch(/['"]chat\.agent\.enabled['"]\s*:\s*true/);
 		expect(src).toMatch(/['"]chat\.unifiedAgentsBar\.enabled['"]\s*:\s*false/);
 		// Workbench crashes if defaultChatAgent is deleted — only strip SCM hooks.
 		expect(src).toMatch(/delete product\.defaultChatAgent\.generateCommitMessageCommand/);
@@ -30,5 +33,8 @@ describe('hide Copilot Chat chrome', () => {
 		expect(defaults['chat.unifiedAgentsBar.enabled']).toBe(false);
 		expect(defaults['chat.disableAIFeatures']).toBe(true);
 		expect(defaults['chat.commandCenter.enabled']).toBe(false);
+		expect(defaults['workbench.browser.enableChatTools']).toBe(true);
+		expect(defaults['chat.agent.enabled']).toBe(true);
+		expect(defaults['chat.tools.global.autoApprove']).toBeUndefined();
 	});
 });

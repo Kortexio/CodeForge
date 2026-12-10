@@ -19,7 +19,7 @@ describe('loopDetector', () => {
 		expect(again.note).toBe('(identical call and result to step 1)');
 	});
 
-	it('shouldStop after 3 consecutive steps of all-identical repeats', () => {
+	it('shouldStop after 6 consecutive steps of all-identical repeats (hard mistake limit)', () => {
 		const d = createLoopDetector();
 		d.recordCall('read:a', 'h1');
 		d.endStep();
@@ -30,6 +30,13 @@ describe('loopDetector', () => {
 			d.endStep();
 		}
 		expect(d.getConsecutiveIdenticalSteps()).toBe(3);
+		expect(d.shouldStop()).toBe(false);
+
+		for (let i = 0; i < 3; i++) {
+			d.recordCall('read:a', 'h1');
+			d.endStep();
+		}
+		expect(d.getConsecutiveIdenticalSteps()).toBe(6);
 		expect(d.shouldStop()).toBe(true);
 		expect(d.cause()).toMatch(/identical tool calls/i);
 	});

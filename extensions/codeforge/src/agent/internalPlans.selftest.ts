@@ -59,7 +59,8 @@ assert(parseScaffoldPlanJson('not json') === undefined, 'reject bad json');
 
 const stuck = stuckWrapPrompt('identical tool calls and results for 3 consecutive steps');
 assert(/STUCK WITHOUT PROGRESS/i.test(stuck) && !/MAXIMUM STEPS/i.test(stuck), 'stuck wrap distinct');
-assert(/State the stop reason above/i.test(stuck), 'stuck wrap asks for stop reason');
+assert(!/State the stop reason above/i.test(stuck), 'stuck wrap must not ask the model to echo Stop reason');
+assert(/do not quote|Do not paste "Stop reason"/i.test(stuck), 'stuck wrap is for the user, not a harness dump');
 assert(stuck.includes('identical tool calls and results for 3 consecutive steps'), 'stuck wrap includes cause');
 
 console.log('internalPlans.selftest: ok');

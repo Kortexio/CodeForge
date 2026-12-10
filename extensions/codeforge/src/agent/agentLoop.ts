@@ -4,6 +4,7 @@
 
 import * as path from 'path';
 import * as vscode from 'vscode';
+import { inspectFlagRefusal } from '../bridge/shellPrep';
 import { VSCodeAIBridge } from '../bridge/vscodeBridge';
 import { createScratchDir, isInsideScratch, removeScratchDir } from '../bridge/scratchDir';
 import { resolveWorkspaceAbsolute } from '../bridge/workspaceWriteGate';
@@ -47,6 +48,7 @@ import {
 	normalizeToolProtocolHistory,
 	safeMidCompactTailStart,
 	recentToolsForCompaction,
+	sameToolResultText,
 	softCompactToolResults,
 	toWireToolArguments,
 } from './toolHistory';
@@ -59,13 +61,19 @@ import {
 	stripReasoningFromMessages,
 	stripThinkBlocks,
 	toolAwareMaxTokens,
+	visibleToolRoundText,
 	type ThinkingRoundInput,
 } from './llmThinking';
 // Plano A (multi-model harness, `feature/harness-multi-model`): per-family grammar recovery,
 // Ajv schema repair, phantom-tool-use retry and format-aware thinking fields — ported from
 // `@msf/agent-harness`. Additive: every call site below keeps its original Qwen/Hermes-shaped
 // path as the fallback when a model name matches no family in `universal/defaults.json`.
-import { batchRunsInParallel, batchTerminates, finishAgentTurn, prepareAgentRound } from './agentLoopHooks';
+import {
+	batchRunsInParallel,
+	finishAgentTurn,
+	prepareAgentRound,
+	shouldRetryTransientLlm,
+} from './agentLoopHooks';
 import { recoverToolCalls as universalRecoverToolCalls } from './universal/families/registry';
 import { repairToolCallAgainstSchema } from './universal/schemaRepair';
 import {
@@ -128,6 +136,7 @@ import { getArtifactStore } from '../storage/artifacts';
 import { AgentStateMachine } from './stateMachine';
 import { DEFAULT_BUDGET } from '../context/engine';
 import * as browser from '../browser/agent';
+import { blockingRuntimeIssueLines, collectIssueLinesFromSummary } from '../browser/observe';
 import { consumePendingVision } from '../browser/visionHandoff';
 import * as computer from '../computer/desktop';
 import {
@@ -155,8 +164,10 @@ import {
 import { toolActivityPath, toolActivityTarget } from './activityUi';
 import {
 	NO_VERIFICATION_NOTE,
+	STALE_NONE_NOTE,
 	DIAG_ONLY_FINISH_NOTE,
 	planKeepGoingNote,
+	todoKeepGoingNote,
 	ACK_ECHO_NOTE,
 	EMPTY_TURN_NOTE,
 	finalReplyNote,
@@ -168,28 +179,39 @@ import {
 	specSelfCheckNote,
 	TRUNCATED_TOOL_JSON_FINAL_NOTE,
 	TRUNCATED_TOOL_JSON_NOTE,
+	CLOSED_EXPLORE_EFFECT_NOTE,
 	IDENTICAL_STALL_RECOVERY,
 	repeatedExploreRefusal,
 	LENGTH_EXHAUSTED_PROMPT,
 	MAX_STEPS_PROMPT,
 	stuckWrapPrompt,
+	COMPLETION_TOOL_REMINDER,
+	submitUnverifiedNote,
 } from './nudges';
 import {
 	countsAsRuntimeObserve,
+	decideSubmitAndExit,
+	isRuntimeObserveTool,
 	isEffectfulTool,
+	shouldRefuseCompletionFinish,
 	shouldRefuseDiagFinish,
 	shouldRefusePlanFinish,
+	shouldRefuseTodoFinish,
 	resolveEffectfulTools,
 	shouldRequestRuntimeVerify,
 	shouldRequestSpecSelfCheck,
+	type SubmitExitDecision,
 } from './finishGate';
 import {
 	applyEditPreview,
 	assertionEditRefusal,
 	existedBeforeTurn,
 	existingTestMutationRefusal,
+	listExistingTestPaths,
 	missingAssertions,
+	missingTestPaths,
 	removedIdentifiers,
+	shellRemovedTestsRefusal,
 	specCheckMutationRefusal,
 	type ChangedFile,
 } from './mutationGuard';
@@ -212,8 +234,11 @@ import {
 	buildCompactionPrompt,
 	COMPACTION_NUDGE,
 	formatCheckpointUserMessage,
+	formatVerificationLedger,
 	looksLikeStructuredSummary,
+	stripCheckpointForChat,
 	tldrFromSummary,
+	type VerificationLedger,
 } from './structuredCompaction';
 import { formatWorkRecordsForPrompt, recordDigest, saveWorkRecord } from './workRecords';
 import { appendTranscript, transcriptPath, transcriptUsageBlock } from './transcriptLog';
@@ -222,10 +247,16 @@ import { searchSessions, sessionsInWorkspace, setSessionTldr, stateDbEnabled } f
 import { fitMemoryBlocks, memoryBlocksCharBudget } from './memoryBudget';
 import { cleanupToolOutputSpill, clipWithSpill } from './toolOutputSpill';
 import {
+	ALREADY_READ_REFUSAL,
 	canonicalizePathKey,
 	invalidatePaths,
+	normalizeReadRange,
 	parseReadCoverage,
+	rangeAlreadyReadRefusal,
+	rangeStillInContext,
 	readAliasesFor,
+	readCoversWholeFile,
+	wholeReadIntactFor,
 } from './readMemory';
 import {
 	applyReadGateRemedy,
@@ -247,7 +278,17 @@ import {
 } from './oracle';
 import { appendKindLine } from './toolFailureKind';
 import { createExploreCap, EXPLORE_CAP_REFUSAL, exploreCapEnabled } from './exploreCap';
-import { detectWorkspaceStacks, filterToolsForStacks } from './stackMarkers';
+import {
+	compactTokenThreshold,
+	midCompactTokenThreshold,
+	softCompactTokenThreshold,
+} from './compactThresholds';
+import {
+	createSearchRepeatState,
+	SEARCH_PATH_REPEAT_REFUSAL,
+} from './searchRepeat';
+import { exploreStepBudget, formatSubagentReport } from './exploreMode';
+import { detectWorkspaceStacks, filterToolsForStacks, workspaceHasBuildMarkers } from './stackMarkers';
 import {
 	ASK_ALLOWED_TOOLS,
 	buildDotnetCommand,
@@ -261,10 +302,16 @@ import {
 	toolNamesFor,
 	type AgentPhase,
 } from './toolsets';
+import { agentToolGroups } from './toolPermissions';
 import {
 	createLoopDetector,
 	hashResult,
 	isExploreToolName,
+	isNoEffectRound,
+	resolveConsecutiveMistakeLimit,
+	resolveStallThreshold,
+	shouldRecoverIdenticalStall,
+	shouldStopNoEffect,
 } from './loopDetector';
 import {
 	applyCoachReply,
@@ -290,7 +337,7 @@ import {
 import { EditJournal, createSubRunJournal, getEditJournal } from './editJournal';
 import { beginAgentTurn, endAgentTurn } from '../intelligence/embeddingGate';
 import { webFetch, webSearch } from './webTools';
-import { formatTodos, writeTodos } from './todoStore';
+import { formatTodos, getTodos, writeTodos } from './todoStore';
 import { awaitBgShell, formatBgStart, getBgJob, startBgShell } from './bgShell';
 import { editNotebook } from './notebookTool';
 import { canvasWrite, generateImage, voiceStatus } from './mediaTools';
@@ -328,10 +375,7 @@ const MUTATING = new Set([
 	'browser_navigate',
 	'browser_click',
 	'browser_type',
-	'browser_scroll',
-	'browser_press_key',
 	'browser_hover',
-	'browser_select_option',
 	'browser_tabs',
 	'computer_screenshot',
 	'computer_click',
@@ -394,6 +438,7 @@ const READONLY_TOOLS = new Set([
 	'web_fetch',
 	'await_shell',
 	'todo_write',
+	'submit_and_exit',
 	'voice_status',
 ]);
 
@@ -457,13 +502,13 @@ function toolFingerprint(name: string, args: Record<string, unknown>): string {
 	return `${name}:${JSON.stringify(normalized)}`;
 }
 
-/** Target context window (tokens). Prefers server numCtx, then setting. */
+/** Target context window (tokens). Prefer the live server value passed as numCtx. */
 function getContextBudget(override?: number): number {
 	if (typeof override === 'number' && override >= 2048) {
 		return Math.floor(override);
 	}
 	const n = vscode.workspace.getConfiguration('codeforge.ai').get<number>('contextBudget');
-	return n && n > 0 ? n : 32768;
+	return n && n >= 2048 ? n : 32768;
 }
 
 /** Reserve completion headroom so prompt + max_tokens cannot exceed numCtx. */
@@ -493,19 +538,6 @@ function toolResultCharCap(budget: number, leanExplore = false): number {
 				? 5500
 				: 3500;
 	return Math.min(ceiling, Math.max(leanExplore ? 1500 : 2000, soft));
-}
-
-function compactTokenThreshold(budget: number): number {
-	// Hard-compact when the usable prompt window is nearly full.
-	return Math.floor(promptTokenBudget(budget) * 0.9);
-}
-
-function softCompactTokenThreshold(budget: number): number {
-	return Math.floor(promptTokenBudget(budget) * 0.72);
-}
-
-function midCompactTokenThreshold(budget: number): number {
-	return Math.floor(promptTokenBudget(budget) * 0.82);
 }
 
 function compactEveryNSteps(budget: number): number {
@@ -565,7 +597,8 @@ export const AGENT_TOOLS = [
 					},
 					limit: {
 						type: 'number',
-						description: 'Max lines to return (default 120, max 400)',
+						description:
+							'Line count for one range (minimum 80). Omit to read the whole file. A smaller limit is ignored. Use only after the tool says the file exceeds the character cap.',
 					},
 					offset: {
 						type: 'number',
@@ -875,6 +908,28 @@ export const AGENT_TOOLS = [
 					},
 				},
 				required: ['todos'],
+			},
+		},
+	},
+	{
+		type: 'function' as const,
+		function: {
+			name: 'submit_and_exit',
+			description: toolDescription('submit_and_exit'),
+			parameters: {
+				type: 'object',
+				properties: {
+					summary: {
+						type: 'string',
+						description: 'Short summary of what was done',
+					},
+					verified: {
+						type: 'boolean',
+						description:
+							'true only when tool output shows requirements are met (oracle green or recorded none, and the last local After-state has no console/page errors)',
+					},
+				},
+				required: ['summary', 'verified'],
 			},
 		},
 	},
@@ -1277,60 +1332,12 @@ export const AGENT_TOOLS = [
 	{
 		type: 'function' as const,
 		function: {
-			name: 'browser_scroll',
-			description: toolDescription('browser_scroll'),
-			parameters: {
-				type: 'object',
-				properties: { dy: { type: 'number', description: 'Pixels down (negative scrolls up).' } },
-				required: ['dy'],
-			},
-		},
-	},
-	{
-		type: 'function' as const,
-		function: {
-			name: 'browser_press_key',
-			description: toolDescription('browser_press_key'),
-			parameters: {
-				type: 'object',
-				properties: { key: { type: 'string' } },
-				required: ['key'],
-			},
-		},
-	},
-	{
-		type: 'function' as const,
-		function: {
 			name: 'browser_hover',
 			description: toolDescription('browser_hover'),
 			parameters: {
 				type: 'object',
 				properties: { selector: { type: 'string' } },
 				required: ['selector'],
-			},
-		},
-	},
-	{
-		type: 'function' as const,
-		function: {
-			name: 'browser_select_option',
-			description: toolDescription('browser_select_option'),
-			parameters: {
-				type: 'object',
-				properties: { selector: { type: 'string' }, value: { type: 'string' } },
-				required: ['selector', 'value'],
-			},
-		},
-	},
-	{
-		type: 'function' as const,
-		function: {
-			name: 'browser_wait',
-			description: toolDescription('browser_wait'),
-			parameters: {
-				type: 'object',
-				properties: { ms: { type: 'number' } },
-				required: ['ms'],
 			},
 		},
 	},
@@ -1346,14 +1353,6 @@ export const AGENT_TOOLS = [
 					id: { type: 'string' },
 				},
 			},
-		},
-	},
-	{
-		type: 'function' as const,
-		function: {
-			name: 'browser_close',
-			description: toolDescription('browser_close'),
-			parameters: { type: 'object', properties: {} },
 		},
 	},
 	{
@@ -1776,6 +1775,10 @@ export const AGENT_TOOLS = [
 						type: 'string',
 						description: 'explore | general | plan (default general)',
 					},
+					thoroughness: {
+						type: 'string',
+						description: 'explore only: quick | medium | very thorough (default medium)',
+					},
 				},
 				required: ['task'],
 			},
@@ -1933,7 +1936,7 @@ interface ToolCall {
 }
 
 export interface AgentActivityEvent {
-	kind: 'thinking' | 'tool' | 'compact' | 'checkpoint' | 'thought' | 'context' | 'protocol';
+	kind: 'thinking' | 'tool' | 'compact' | 'checkpoint' | 'thought' | 'context' | 'protocol' | 'prose';
 	label: string;
 	detail?: string;
 	tool?: string;
@@ -1960,6 +1963,7 @@ export type AgentSamplingOptions = {
 	top_k?: number;
 	presence_penalty?: number;
 	repeat_penalty?: number;
+	min_p?: number;
 	dry_multiplier?: number;
 };
 
@@ -2046,7 +2050,7 @@ export interface AgentLoopOptions {
 	transcriptKey?: string;
 	/** Open and recently viewed files for this turn. Supplied by the chat view. */
 	editorContext?: EditorTurnContext;
-	/** Override context window (tokens). Prefer server.numCtx from settings. */
+	/** Override context window (tokens). Live server n_ctx from chat/settings. */
 	numCtx?: number;
 	/** Prefer JSON responses (response_format=json_object) for this server. */
 	forceJson?: boolean;
@@ -2232,13 +2236,12 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 	const configToolGroupsEarly =
 		vscode.workspace.getConfiguration('codeforge.ai').get<string[]>('toolGroups') ?? [];
 	const modeToolGroupsEarly = agentMode?.toolGroups ?? [];
-	const enabledToolGroups = [
-		...new Set(
-			[...configToolGroupsEarly, ...modeToolGroupsEarly]
-				.map(g => String(g).trim())
-				.filter(Boolean)
-		),
-	];
+	const agentBuild =
+		!opts.planMode && !opts.askMode && !opts.exploreOnly && !opts.coachMode && !statusQuestion;
+	const enabledToolGroups = agentToolGroups(
+		[...configToolGroupsEarly, ...modeToolGroupsEarly],
+		{ agentBuild }
+	);
 	const mcpAvailableEarly = mcpTools.length > 0;
 	const seedPhase: AgentPhase =
 		opts.basePhase ?? currentPhase(opts.task, { buildRed: false });
@@ -2283,7 +2286,7 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 		: opts.exploreOnly
 		? [
 				'### EXPLORE MODE (active)',
-				'Find answers in the repo with read, list, search, retrieve, and symbols.',
+				'Find answers in the repo with retrieve, then one full read of each hit file. search is a follow-up for a known symbol.',
 				'Do not write, edit, delete, or run shell/dotnet.',
 				'Return a short findings summary and cite paths as path:startLine-endLine.',
 			].join('\n')
@@ -2316,27 +2319,24 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 		'Paths are relative to the workspace root.',
 		toolContract,
 		'Do not ask the user for API keys already configured in CodeForge settings; never paste secrets into the chat.',
+		'The user reads `content`, not your planning. Put chain-of-thought and plans in the thinking channel (or <think>). While calling tools, `content` is at most a few sentences of progress for the user — no checklists, no file-by-file homework, no tool names, no "stop reason". When you are done, `content` is the answer.',
 		'If the context does not support an API, version, or external behavior, call web_search with a more specific query and web_fetch a result. Do not fill that gap from memory.',
-		devServerUrl
-			? `Dev server URL: ${devServerUrl}. After source edits, open it with browser_navigate and read console and network issues in the After-state.`
+		devServerUrl && seedActiveTools.has('browser_navigate')
+			? `Dev server URL: ${devServerUrl}. After source edits, open it with browser_navigate and read the After-state. Do not ask the user to open the URL.`
 			: '',
 		'Long-running servers hand off to the Agent Terminal after startup.',
 		[
 			seedActiveTools.has('skill') ? 'Call `skill` for playbooks.' : '',
 			seedActiveTools.has('todo_write') ? 'Use todo_write for multi-step work.' : '',
 			seedActiveTools.has('delegate_task')
-				? 'Use delegate_task for parallel sub-work (modes: explore | general | plan).'
+				? 'Use delegate_task mode explore for a broad search across the repo. The tool returns the report, not the files it read. A focused lookup uses retrieve, then one read of each hit.'
 				: '',
 		]
 			.filter(Boolean)
 			.join(' '),
-		!weakProfile &&
-		vscode.workspace.getConfiguration('codeforge.ai').get<boolean>('exploreSubagent') &&
-		seedActiveTools.has('delegate_task')
-			? 'For broad “where is X across the repo” questions, call delegate_task with mode explore (read-only). Prefer retrieve for focused lookups.'
-			: weakProfile && seedActiveTools.has('retrieve')
-				? 'For “where is X?”, call retrieve with the symptom or symbol, then read — do not use delegate_task on this profile.'
-				: '',
+		weakProfile && seedActiveTools.has('retrieve')
+			? 'For a focused lookup, call retrieve with the symptom or symbol, then read each hit file once.'
+			: '',
 		gates.cfg.requireBuildAfterWrites
 			? `Verification: this workspace's build/test commands live in ${ORACLE_FILE}. If none are recorded, find how the project builds and tests (README, CI config, build files) and record them with set_verify_command. The IDE runs them after writes and when you finish; done when green. If blocked, reply \`blocked: <reason>\`.`
 			: `Verification: build/test commands may be recorded in ${ORACLE_FILE}. The Oracle-after-writes guardrail is off. Do not run the build or test suite, and do not call set_verify_command, unless the user asked. The IDE will not run them at the end of the turn.`,
@@ -2465,10 +2465,13 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 	const readThisTurn = readGate.readThisTurn;
 	/** Highest end line already returned per path (1-based inclusive). */
 	const readMaxEnd = new Map<string, number>();
+	/** Paths whose full body was returned this turn. A later read does not send it again. */
+	const fullyReadPaths = new Set<string>();
 	const readWindows = new Map<string, Array<{ start: number; end: number }>>();
 	const buildReadLedger = () => formatReadLedger(readWindows);
 	const listPathsSeen = new Set<string>();
 	const retrieveQueriesSeen = new Set<string>();
+	const searchRepeat = createSearchRepeatState();
 	const exploreCap = createExploreCap({
 		enabled: exploreCapEnabled(weakProfile, modelProfile),
 		limit: 8,
@@ -2491,6 +2494,8 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 	/** Successful browser observe or non-oracle shell/dotnet after source edits. */
 	let runtimeObserveCount = 0;
 	let runtimeVerifyNudges = 0;
+	/** Last local After-state console/pageerror/requestfailed (empty when clean). */
+	let lastBlockingRuntimeIssues: string[] = [];
 	/** True once the spec edge-case note was sent; file creates in the workspace are refused. */
 	let specCheckActive = false;
 	/** Harness-owned probe directory, created when a finish note first needs it, removed in `finally`. */
@@ -2527,6 +2532,10 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 	const emitProtocol = (label: string, detail?: string) => {
 		opts.onActivity?.({ kind: 'protocol', label, detail });
 	};
+	/** Disk line for a loop decision the UI already shows. Grep the jsonl for these labels. */
+	const traceLoop = (label: string, detail: Record<string, unknown>) => {
+		trace?.info(label, JSON.stringify(detail));
+	};
 	emitProtocol(
 		'config',
 		JSON.stringify({
@@ -2548,6 +2557,8 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 	/** Paths successfully written/edited this turn — used for the project handoff. */
 	const writtenPaths = new Set<string>();
 	let emptyFinishNudges = 0;
+	/** Consecutive steps whose only tools were already-read / same-path search refusals. */
+	let closedExploreSteps = 0;
 	/** Exploration-only prose finish refuses this run (cap 2). */
 	let diagFinishNudges = 0;
 	/** Successful effectful tools this run (edit/shell/browser act/…). */
@@ -2559,6 +2570,8 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 	let uiChangeCount = 0;
 	/** Consecutive browser act results with UI UNCHANGED. */
 	let unchangedStreak = 0;
+	/** Consecutive model rounds with no progress (think / refused explore / UI unchanged). */
+	let noEffectRounds = 0;
 	let statusUpdated = false;
 	let turnOutcome: StatusOutcome = 'done';
 	let turnBlockedReason = '';
@@ -2575,7 +2588,21 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 	/** Caps step-=1 refunds so repair/overflow paths cannot spin forever. */
 	let refundedSteps = 0;
 	const MAX_REFUNDED_STEPS = 12;
-	const loopDetector = createLoopDetector({ stallThreshold: modelProfile.loop?.stallThreshold });
+	const stallThreshold = resolveStallThreshold(modelProfile.loop?.stallThreshold);
+	const mistakeLimit = resolveConsecutiveMistakeLimit(
+		modelProfile.loop?.consecutiveMistakeLimit,
+		stallThreshold
+	);
+	const loopDetector = createLoopDetector({
+		stallThreshold,
+		consecutiveMistakeLimit: mistakeLimit,
+	});
+	let identicalRecoveryUsed = false;
+	/** One closed-explore → demand effect (before hard stuck). */
+	let closedExploreEffectUsed = false;
+	let lastVerifyCommand = '';
+	let lastVerifyError = '';
+	let submitExitThisStep: SubmitExitDecision | undefined;
 	/** Retries when gateway rejects truncated tool-call JSON (common with large writes). */
 	let truncatedToolRetries = 0;
 	/** Retries when model dumps tool JSON in content but parse fails. */
@@ -2618,13 +2645,21 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 				return out;
 			})
 		);
+		lastVerifyCommand = result.commands[result.commands.length - 1] ?? result.commands.join(' → ');
 		if (!result.ok) {
+			lastVerifyError =
+				result.errors[0]
+					? `${result.errors[0].code} ${result.errors[0].file}:${result.errors[0].line} ${result.errors[0].msg}`
+					: result.failedTests[0]
+						? `test failed: ${result.failedTests[0]}`
+						: 'build/test red';
 			facts = mergeStableFacts(facts, {
 				openErrors: result.errors.length
 					? result.errors.slice(0, 15).map(e => `${e.file}${e.line ? `:${e.line}` : ''} ${e.code} ${e.msg}`)
 					: result.failedTests.slice(0, 15).map(t => `test failed: ${t}`),
 			});
 		} else {
+			lastVerifyError = '';
 			facts = mergeStableFacts(facts, { openErrors: [] });
 			gates.markVerifiedGreen();
 		}
@@ -2688,7 +2723,9 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 			.join('\n');
 	};
 
-	// Remember what this session already explored (survives "continua") — soft memory, not bans.
+	// Remember what this session already explored (survives "continua") — ledger in
+	// the system prompt, not a ban. fullyReadPaths / searchRepeat stay this-turn only
+	// so Continue can read or search again instead of wrapping on restored refusals.
 	if (opts.sessionId && opts.sessionStore && !opts.isolated) {
 		const prior = opts.sessionStore.get(opts.sessionId)?.toolTraces ?? [];
 		const cap = toolResultCharCap(getContextBudget(opts.numCtx));
@@ -2706,7 +2743,9 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 				const changed = [p, String(t.arguments?.oldPath ?? ''), String(t.arguments?.newPath ?? '')]
 					.map(x => canonicalizePathKey(x))
 					.filter(Boolean);
-				invalidatePaths(resultCache, readPathsSeen, readMaxEnd, changed.flatMap(readAliasesFor));
+				const stale = changed.flatMap(readAliasesFor);
+				invalidatePaths(resultCache, readPathsSeen, readMaxEnd, stale);
+				for (const k of stale) fullyReadPaths.delete(k);
 				for (const k of [...resultCache.keys()]) if (k.startsWith('list:')) resultCache.delete(k);
 				listPathsSeen.clear();
 				continue;
@@ -2731,14 +2770,6 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 					}
 				}
 				resultCache.set(`readwin:${p}@${start}@${limit}`, (t.output ?? '').slice(0, cap));
-			}
-			if (t.name === 'retrieve' || t.name === 'search') {
-				const q = String(t.arguments.query ?? t.arguments.pattern ?? '')
-					.trim()
-					.toLowerCase();
-				if (q) {
-					retrieveQueriesSeen.add(`${t.name}:${q}`);
-				}
 			}
 		}
 	}
@@ -2800,13 +2831,7 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 	for (const piece of fitted) {
 		systemWithMemory = `${systemWithMemory}\n\n${piece}`;
 	}
-	if (fitted.some(b => b.startsWith('### Prior context'))) {
-		opts.onActivity?.({
-			kind: 'context',
-			label: 'Prior context (Cursor-style)',
-			detail: `${priorTraces.length} traces → light index + recent bodies`,
-		});
-	}
+	// Prior context / rolling summary stay model-only (Codex/Cline: no summary prose in the chat).
 	if (fitted.some(b => b.includes('## Workspace memory'))) {
 		opts.onActivity?.({
 			kind: 'context',
@@ -2836,6 +2861,7 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 	/** An item status changed or a plan path was written in this turn. */
 	let planWorkThisTurn = false;
 	let planFinishNudges = 0;
+	let todosTouchedThisTurn = false;
 	let askedUserThisTurn = false;
 	let frozenSystem = systemWithMemory;
 	if (
@@ -2928,6 +2954,8 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 	let tokenCalibration = 1;
 	let lastRealPromptTokens = 0;
 	let contextOverflowRetries = 0;
+	/** One retry for 502 / aborted stream when the user did not cancel. */
+	let transientLlmRetries = 0;
 	const taskId = opts.sessionId ?? `task-${Date.now()}`;
 	const started = Date.now();
 	const completionCap = completionMaxTokens(contextBudget);
@@ -2977,6 +3005,24 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 		}
 	};
 
+	const buildVerificationLedger = (): VerificationLedger => {
+		const openPlanIds =
+			activeInternalPlan?.items
+				.filter(i => i.status === 'pending')
+				.map(i => i.id)
+				.slice(0, 12) ?? [];
+		const openTodoIds = getTodos(opts.sessionId)
+			.filter(t => t.status === 'pending' || t.status === 'in_progress')
+			.map(t => t.id)
+			.slice(0, 12);
+		return {
+			lastVerifyCommand: lastVerifyCommand || undefined,
+			lastVerifyError: lastVerifyError || undefined,
+			openPlanIds,
+			openTodoIds,
+		};
+	};
+
 	beginAgentTurn();
 	try {
 		let step = 0;
@@ -2990,6 +3036,7 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 			return true;
 		};
 		for (; step < stepBudget; step++) {
+			submitExitThisStep = undefined;
 			if (opts.cancelled() || opts.abortSignal?.aborted) {
 				opts.onTaskUpdate?.({
 					id: taskId,
@@ -3012,9 +3059,12 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 			// Context packet is assembled only inside hard compact (into the summary user message).
 			if (tokEst > compactAt) {
 				sm.transition('compacting');
+				traceLoop('compact', { step: step + 1, rung: 'hard', tokensBefore: tokEst });
 				opts.onActivity?.({
 					kind: 'compact',
-					label: `Hard compact (budget ${contextBudget})…`,
+					label: 'Compacting context',
+					toolStatus: 'running',
+					toolCallId: 'phase:compact',
 				});
 				messages = await compactWithLlm(
 					opts,
@@ -3025,12 +3075,26 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 					facts,
 					gates.compactStickyExtra(),
 					buildReadLedger(),
-					lastToolSymptom
+					lastToolSymptom,
+					buildVerificationLedger()
 				);
+				opts.onActivity?.({
+					kind: 'compact',
+					label: 'Context compacted',
+					toolStatus: 'ok',
+					toolCallId: 'phase:compact',
+					detail: `budget ${contextBudget}`,
+				});
 				sm.transition('executing');
 			} else if (tokEst > midCompactAt) {
 				sm.transition('compacting');
-				opts.onActivity?.({ kind: 'compact', label: 'Mid compact (structured summary)…' });
+				traceLoop('compact', { step: step + 1, rung: 'mid', tokensBefore: tokEst });
+				opts.onActivity?.({
+					kind: 'compact',
+					label: 'Compacting context',
+					toolStatus: 'running',
+					toolCallId: 'phase:compact',
+				});
 				const structured = await tryStructuredMidCompact(
 					opts,
 					url,
@@ -3047,7 +3111,8 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 						frozenSkillCatalog,
 						frozenShellHints,
 						opts.workspaceRoot
-					)
+					),
+					buildVerificationLedger()
 				);
 				messages = structured
 					? (structured)
@@ -3056,18 +3121,28 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 							frozenSystem,
 							{ readLedger: buildReadLedger() }
 						) as ChatMessage[]);
+				opts.onActivity?.({
+					kind: 'compact',
+					label: 'Context compacted',
+					toolStatus: 'ok',
+					toolCallId: 'phase:compact',
+				});
 				sm.transition('executing');
 			} else if (
 				tokEst > softCompactAt ||
 				(step > 0 && step % compactEvery === 0 && tokEst > Math.floor(softCompactAt * 0.85))
 			) {
-				sm.transition('compacting');
-				opts.onActivity?.({ kind: 'compact', label: 'Soft compact (trim old tool results)…' });
-				messages = softCompactToolResults(
+				const trimmed = softCompactToolResults(
 					messages as Parameters<typeof softCompactToolResults>[0],
 					Math.floor(toolCap * 0.55)
 				) as ChatMessage[];
-				sm.transition('executing');
+				if (!sameToolResultText(messages, trimmed)) {
+					sm.transition('compacting');
+					traceLoop('compact', { step: step + 1, rung: 'soft', tokensBefore: tokEst });
+					// Soft trim is silent in the chat (Codex/Cline only surface LLM compaction).
+					messages = trimmed;
+					sm.transition('executing');
+				}
 			}
 
 			opts.onStatus?.(
@@ -3222,7 +3297,6 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 				drainSteering: opts.drainSteering,
 				sanitize: sanitizeMessages,
 			});
-			const baseProse = proseSoFar;
 			const round = await postAgentRound(
 				opts,
 				url,
@@ -3231,7 +3305,7 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 				roundTools,
 				'auto',
 				escalatedThisRound,
-				baseProse
+				''
 			);
 			if (!round.ok) {
 				const errText = round.errorText;
@@ -3270,10 +3344,33 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 					);
 					opts.onActivity?.({
 						kind: 'compact',
-						label: `Context overflow — compact + retry ${contextOverflowRetries}/2`,
-						detail: errText.slice(0, 200),
+						label: 'Context compacted',
+						toolStatus: 'ok',
+						toolCallId: 'phase:compact',
+						detail: `overflow retry ${contextOverflowRetries}/2`,
 					});
 					if (tryRefundContinue()) continue;
+				}
+				// Server dropped the stream (502 / aborted) — retry once. Overflow has its own path.
+				if (
+					shouldRetryTransientLlm({
+						status: round.status,
+						errText,
+						userCancelled: opts.cancelled(),
+						userAborted: !!opts.abortSignal?.aborted,
+						alreadyRetried: transientLlmRetries >= 1,
+						isOverflow: isContextOverflowError(round.status, errText),
+					})
+				) {
+					transientLlmRetries += 1;
+					opts.onStatus?.('LLM connection dropped — retrying once…');
+					opts.onActivity?.({
+						kind: 'checkpoint',
+						label: 'Retry LLM request',
+						detail: errText.slice(0, 240),
+					});
+					if (tryRefundContinue()) continue;
+					continue;
 				}
 				if (round.status === 408 || /timeout|timed out|cancelled/i.test(errText)) {
 					opts.onActivity?.({
@@ -3383,7 +3480,8 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 						facts,
 						gates.compactStickyExtra(),
 						buildReadLedger(),
-						lastToolSymptom
+						lastToolSymptom,
+						buildVerificationLedger()
 					);
 					normalizeToolProtocolHistory(
 						messages as Parameters<typeof normalizeToolProtocolHistory>[0]
@@ -3424,6 +3522,7 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 			truncatedToolRetries = 0;
 			toolHistoryRepairedOnce = false;
 			contextOverflowRetries = 0;
+			transientLlmRetries = 0;
 
 			const data = round.data;
 			tokenCalibration = updateTokenCalibration(
@@ -3511,19 +3610,6 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 				if (modelProfile.thinking.supported === undefined) {
 					markThinkingSupported(modelProfile);
 				}
-				turnReasoningParts.push(String(thoughtRaw));
-				opts.onActivity?.({
-					kind: 'thought',
-					label: 'Thought briefly',
-					detail: String(thoughtRaw).slice(0, 12000),
-				});
-			} else if (content && toolCalls.length) {
-				turnReasoningParts.push(content.slice(0, 4000));
-				opts.onActivity?.({
-					kind: 'thought',
-					label: 'Thought briefly',
-					detail: content.slice(0, 800),
-				});
 			}
 
 			// Local models (Tabby/Qwen/Granite) often paste tool_calls as JSON in `content`
@@ -3573,11 +3659,43 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 				emitProtocol('nativeToolCalls', String(toolCalls.length));
 			}
 
+			traceLoop('step', {
+				step: step + 1,
+				tokensIn: Number(data.usage?.prompt_tokens ?? data.usage?.input_tokens ?? 0) || 0,
+				tokensOut,
+				finish: finishReason,
+				tools: toolCalls.map(c => c.function.name),
+			});
+
 			// When tools came from prose JSON, don't keep the raw JSON as assistant chat content.
 			// Never keep <think> / CoT in the message history (bloats the next round).
-			const assistantContent = stripThinkBlocks(
+			const strippedContent = stripThinkBlocks(
 				toolCalls.length && looksLikeToolJson(content) ? '' : content
 			);
+			const visible = visibleToolRoundText({
+				content: strippedContent,
+				thought: thoughtRaw,
+				hasToolCalls: toolCalls.length > 0,
+			});
+			const assistantContent = stripCheckpointForChat(visible.content);
+			if (visible.content.trim() && !assistantContent.trim() && !visible.thought) {
+				turnReasoningParts.push(visible.content.slice(0, 12000));
+				opts.onActivity?.({
+					kind: 'thought',
+					label: 'Thought',
+					detail: visible.content.slice(0, 12000),
+					toolCallId: `thought:${step + 1}`,
+				});
+			}
+			if (visible.thought) {
+				turnReasoningParts.push(visible.thought.slice(0, 12000));
+				opts.onActivity?.({
+					kind: 'thought',
+					label: 'Thought',
+					detail: visible.thought.slice(0, 12000),
+					toolCallId: `thought:${step + 1}`,
+				});
+			}
 
 			// finish_reason=length with tool_calls: only run if arguments parse strictly (no repair).
 			if (toolCalls.length && finishReason === 'length') {
@@ -3779,7 +3897,10 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 					continue;
 				}
 				const openPlanItems = activeInternalPlan?.items.filter(i => i.status === 'pending') ?? [];
-				if (
+				const openTodos = getTodos(opts.sessionId).filter(
+					t => t.status === 'pending' || t.status === 'in_progress'
+				);
+				const planRefuse =
 					shouldRefusePlanFinish({
 						planMode: opts.planMode,
 						askMode: opts.askMode,
@@ -3791,11 +3912,30 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 						pendingItems: openPlanItems.length,
 						planWorkThisTurn,
 						planFinishNudges,
+					}) && step + 1 < stepBudget;
+				const todoRefuse =
+					!planRefuse &&
+					shouldRefuseTodoFinish({
+						planMode: opts.planMode,
+						askMode: opts.askMode,
+						exploreOnly: opts.exploreOnly,
+						coachMode: opts.coachMode,
+						statusQuestion,
+						blocked: !!blocked,
+						askedUser: askedUserThisTurn,
+						pendingTodos: openTodos.length,
+						todoWorkThisTurn: todosTouchedThisTurn || successfulWriteCount > 0,
+						nudges: planFinishNudges,
 					}) &&
-					step + 1 < stepBudget
-				) {
+					step + 1 < stepBudget;
+				if (planRefuse || todoRefuse) {
 					planFinishNudges += 1;
-					const note = planKeepGoingNote(openPlanItems[0], openPlanItems.length);
+					const note = planRefuse
+						? planKeepGoingNote(openPlanItems[0], openPlanItems.length)
+						: todoKeepGoingNote(openTodos[0], openTodos.length);
+					const nextLabel = planRefuse
+						? `[${openPlanItems[0].id}] ${openPlanItems[0].title}`
+						: `[${openTodos[0].id}] ${openTodos[0].content}`;
 					trace?.info('harness', String(note.length));
 					if (summary.trim()) {
 						proseSoFar = proseSoFar ? `${proseSoFar}\n\n${summary.trim()}` : summary.trim();
@@ -3804,13 +3944,41 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 					messages.push({ role: 'user', content: note });
 					opts.onActivity?.({
 						kind: 'checkpoint',
-						label: 'Plan has open items — continuing',
-						detail: `[${openPlanItems[0].id}] ${openPlanItems[0].title}`,
+						label: planRefuse ? 'Plan has open items — continuing' : 'Checklist has open items — continuing',
+						detail: nextLabel,
 					});
-					opts.onStatus?.(`Continue plan: [${openPlanItems[0].id}] ${openPlanItems[0].title}`);
+					opts.onStatus?.(planRefuse ? `Continue plan: ${nextLabel}` : `Continue checklist: ${nextLabel}`);
 					continue;
 				}
 				const changedFiles = successfulWriteCount > 0;
+				const staleNone =
+					!!oracleCfg?.none &&
+					changedFiles &&
+					!!opts.workspaceRoot &&
+					(await workspaceHasBuildMarkers(opts.workspaceRoot));
+				if (
+					staleNone &&
+					!blocked &&
+					!opts.planMode &&
+					!opts.askMode &&
+					!opts.exploreOnly &&
+					!opts.coachMode &&
+					gates.cfg.requireBuildAfterWrites &&
+					noVerificationNudges < MAX_NO_VERIFICATION_NUDGES &&
+					step + 1 < stepBudget
+				) {
+					noVerificationNudges += 1;
+					trace?.info('harness', String(STALE_NONE_NOTE.length));
+					messages.push({ role: 'assistant', content: summary });
+					messages.push({ role: 'user', content: STALE_NONE_NOTE });
+					opts.onActivity?.({
+						kind: 'checkpoint',
+						label: 'Finish refused — verification record is stale',
+						detail: ORACLE_FILE,
+					});
+					opts.onStatus?.('Continue: record how this project is verified…');
+					continue;
+				}
 				let doneNote = '';
 				let loggedExperimentRound = false;
 				if (
@@ -3921,10 +4089,18 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 					} else {
 						await logRound(true);
 					}
-				} else if (!blocked && changedFiles && oracleCfg?.none) {
+				} else if (!blocked && changedFiles && oracleCfg?.none && !staleNone) {
 					doneNote = finalReplyNote('none', oracleCfg.none);
-				} else if (!blocked && changedFiles && !oracleCfg && !gates.hasVerifiedGreen()) {
+				} else if (
+					!blocked &&
+					changedFiles &&
+					!oracleCfg &&
+					!gates.hasVerifiedGreen() &&
+					gates.cfg.requireBuildAfterWrites
+				) {
 					doneNote = finalReplyNote('unverified');
+					turnOutcome = 'blocked';
+					turnBlockedReason = 'unverified';
 				}
 
 				if (
@@ -3981,6 +4157,7 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 						runtimeObserveCount,
 						runtimeVerifyNudges,
 						humanInLoop: opts.humanInLoop,
+						browserToolsOn: enabledToolGroups.includes('browser'),
 					}) &&
 					step + 1 < stepBudget
 				) {
@@ -3988,6 +4165,8 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 					const note = runtimeVerifyNote({
 						sourcePaths: [...writtenSourcePaths],
 						scratchDir: ensureScratchDir(),
+						browserToolsOn: enabledToolGroups.includes('browser'),
+						devServerUrl,
 					});
 					trace?.info('harness', String(note.length));
 					messages.push({ role: 'assistant', content: summary });
@@ -4095,11 +4274,57 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 					}
 				}
 
+				const requireCompletionTool =
+					depth === 0 &&
+					agentBuild &&
+					!opts.planMode &&
+					!opts.askMode &&
+					!opts.exploreOnly &&
+					!opts.coachMode &&
+					!statusQuestion;
+				const verificationOutstanding =
+					successfulWriteCount > 0 &&
+					gates.cfg.requireBuildAfterWrites &&
+					!gates.hasVerifiedGreen() &&
+					!oracleCfg?.none;
+				if (
+					turnOutcome !== 'blocked' &&
+					shouldRefuseCompletionFinish({
+						requireCompletionTool,
+						blocked: !!blocked,
+						askedUser: askedUserThisTurn,
+						effectfulWriteCount: successfulWriteCount,
+						pendingPlanItems: planWorkThisTurn ? openPlanItems.length : 0,
+						pendingTodos:
+							todosTouchedThisTurn || successfulWriteCount > 0
+								? openTodos.length
+								: 0,
+						verificationOutstanding,
+						submitted: false,
+					}) &&
+					step + 1 < stepBudget
+				) {
+					trace?.info('harness', String(COMPLETION_TOOL_REMINDER.length));
+					if (summary.trim()) {
+						proseSoFar = proseSoFar ? `${proseSoFar}\n\n${summary.trim()}` : summary.trim();
+					}
+					messages.push({ role: 'assistant', content: summary });
+					messages.push({ role: 'user', content: COMPLETION_TOOL_REMINDER });
+					opts.onActivity?.({
+						kind: 'checkpoint',
+						label: 'Finish refused — call submit_and_exit',
+						detail: `writes=${successfulWriteCount} plan=${openPlanItems.length} todos=${openTodos.length}`,
+					});
+					opts.onStatus?.('Continue: verify and call submit_and_exit…');
+					continue;
+				}
+
 				const stillRed = /Oracle: build\/test is still red/i.test(doneNote);
 				if (blocked) turnOutcome = 'blocked';
 				else if (stillRed) turnOutcome = 'blocked';
 				else if (turnOutcome !== 'blocked') turnOutcome = 'done';
-				turnBlockedReason = blocked ?? (stillRed ? 'oracle still red' : '');
+				turnBlockedReason =
+					blocked ?? (stillRed ? 'oracle still red' : turnBlockedReason);
 				opts.onTaskUpdate?.({
 					id: taskId,
 					name: truncateHistory(opts.task, 60),
@@ -4113,12 +4338,9 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 					detail: blocked ?? (stillRed ? 'oracle still red' : summarizeActionsForLlm(actions).slice(0, 400)),
 				});
 				emitTurnMetrics();
-				// The bubble already shows prose from earlier tool rounds (proseSoFar).
-				// Keep it in the settled reply so the text does not shrink when the turn ends.
-				const finalProse =
-					proseSoFar && summary && !summary.includes(proseSoFar)
-						? `${proseSoFar}\n\n${summary}`
-						: summary;
+				// Cursor / Claude Focus: the bubble is the last answer, not concatenated tool-round CoT.
+				const trimmedSummary = summary.trim();
+				const finalProse = trimmedSummary || proseSoFar;
 				if (looksLikeStructuredSummary(finalProse)) {
 					durableNote = finalProse;
 					const tldr = tldrFromSummary(finalProse);
@@ -4195,14 +4417,12 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 				role: 'assistant',
 				content: assistantContent || '',
 				tool_calls: toolCalls,
-				...(keepReasoningThisTurn && thoughtRaw
-					? { reasoning_content: thoughtRaw }
+				...(keepReasoningThisTurn && visible.thought
+					? { reasoning_content: visible.thought }
 					: {}),
 			});
-			if (assistantContent.trim()) {
-				proseSoFar = proseSoFar
-					? `${proseSoFar}\n\n${assistantContent.trim()}`
-					: assistantContent.trim();
+			if (assistantContent.trim() && !toolCalls.length) {
+				proseSoFar = assistantContent.trim();
 			}
 			lengthTruncationNudges = 0;
 			preferShortCompletion = false;
@@ -4223,6 +4443,8 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 				readLimit: number;
 				readWindowKey: string;
 				readAliases: string[];
+				/** Test files on disk before this shell ran. */
+				testPathsBefore?: string[];
 			}
 			const lane: ParallelIoJob[] = [];
 
@@ -4243,6 +4465,9 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 			): Promise<{ output: string; durationMs: number; threw: boolean }> => {
 				const toolStart = Date.now();
 				try {
+					if (job.name === 'shell' && opts.workspaceRoot) {
+						job.testPathsBefore = listExistingTestPaths(opts.workspaceRoot);
+					}
 					const output =
 						job.name === 'set_verify_command'
 							? await recordVerification(job.args)
@@ -4322,6 +4547,13 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 					return;
 				}
 				success = isToolSuccess(name, output);
+				if (name === 'shell' && success && opts.workspaceRoot && job.testPathsBefore?.length) {
+					const gone = missingTestPaths(opts.workspaceRoot, job.testPathsBefore);
+					if (gone.length) {
+						output = `${shellRemovedTestsRefusal(gone)}\n\n${output}`;
+						success = false;
+					}
+				}
 				if (!success) loopDetector.recordFailure(output);
 				else if (name === 'write' || name === 'edit' || name === 'apply_patch') loopDetector.recordSuccessfulWrite();
 				anyToolCount += 1;
@@ -4368,7 +4600,8 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 							countsAsRuntimeObserve(
 								name,
 								cmdForRuntime,
-								oracleCfg?.commands
+								oracleCfg?.commands,
+								enabledToolGroups.includes('browser')
 							)
 						) {
 							runtimeObserveCount += 1;
@@ -4382,11 +4615,20 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 						if (/UI changed after action/i.test(output)) {
 							uiChangeCount += 1;
 							unchangedStreak = 0;
+							roundHadUiChange = true;
 						} else if (/UI UNCHANGED after action/i.test(output)) {
 							unchangedStreak += 1;
+							roundHadUiUnchanged = true;
 						} else {
 							unchangedStreak = 0;
 						}
+					}
+					if (isRuntimeObserveTool(name)) {
+						const urlMatch = output.match(/^URL:\s*(\S+)/m)?.[1] ?? '';
+						lastBlockingRuntimeIssues = blockingRuntimeIssueLines(
+							collectIssueLinesFromSummary(output),
+							urlMatch
+						);
 					}
 				} else {
 					failedFingerprints.set(fingerprint, priorFails + 1);
@@ -4417,6 +4659,14 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 						name === 'browser_navigate'
 					) {
 						unchangedStreak = 0;
+					}
+					if (isRuntimeObserveTool(name)) {
+						const urlMatch = output.match(/^URL:\s*(\S+)/m)?.[1] ?? '';
+						const issues = blockingRuntimeIssueLines(
+							collectIssueLinesFromSummary(output),
+							urlMatch || 'http://localhost/'
+						);
+						if (issues.length) lastBlockingRuntimeIssues = issues;
 					}
 				}
 
@@ -4500,6 +4750,7 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 						}
 					}
 				}
+				if (name === 'todo_write' && success) todosTouchedThisTurn = true;
 				if ((name === 'write' || name === 'edit' || name === 'apply_patch') && success) {
 					const alreadyApplied = /Already applied/i.test(output);
 					if (alreadyApplied) {
@@ -4584,8 +4835,10 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 					await getSessionWikiStore().pushTool(opts.sessionId, name);
 				}
 
+				const spillCap =
+					name === 'read' && readCoversWholeFile(output) ? output.length : toolCap;
 				const spilled = await getArtifactStore().maybeSpill(output, {
-					maxChars: toolCap,
+					maxChars: spillCap,
 					name: `${name}-${Date.now()}.txt`,
 					type: 'tool-output',
 					sessionId: opts.sessionId ?? undefined,
@@ -4634,6 +4887,11 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 				if (name === 'read' && pathKey && success) {
 					readPathsSeen.add(pathKey);
 					readThisTurn.add(pathKey);
+					if (readCoversWholeFile(output)) {
+						for (const alias of readAliases.length ? readAliases : [pathKey]) {
+							fullyReadPaths.add(alias);
+						}
+					}
 					const parsed = parseReadCoverage(output);
 					const endLine = parsed?.end ?? readStart + readLimit - 1;
 					const startLine = parsed?.start ?? readStart;
@@ -4673,6 +4931,10 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 						keys.add(canonicalizePathKey(String(args.newPath)));
 					}
 					invalidatePaths(resultCache, readPathsSeen, readMaxEnd, keys);
+					for (const k of keys) {
+						for (const alias of readAliasesFor(k)) fullyReadPaths.delete(alias);
+						searchRepeat.resetPath(k);
+					}
 					for (const cacheKey of [...resultCache.keys()]) {
 						if (cacheKey.startsWith('list:') || cacheKey.startsWith('readwin:')) {
 							resultCache.delete(cacheKey);
@@ -4699,6 +4961,9 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 						.trim()
 						.toLowerCase();
 					if (q) retrieveQueriesSeen.add(`${name}:${q}`);
+					if (name === 'search') {
+						searchRepeat.record(pathKey || '.', q || String(args.pattern ?? ''));
+					}
 				}
 				if (name === 'retrieve' && success) {
 					output = annotateRetrieveWithReadMemory(output, readPathsSeen, readMaxEnd);
@@ -4718,6 +4983,8 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 					output = noteIdenticalCall(fingerprint, output, name);
 				}
 
+				const clipMax =
+					name === 'read' && readCoversWholeFile(output) ? output.length : toolCap + 400;
 				messages.push({
 					role: 'tool',
 					tool_call_id: call.id,
@@ -4726,7 +4993,7 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 						opts.workspaceRoot,
 						name,
 						output,
-						toolCap + 400,
+						clipMax,
 						clipToolOutput
 					),
 				});
@@ -4757,6 +5024,10 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 				AGENT_TOOLS.map(t => [t.function.name, t.function.parameters as JsonSchemaLike])
 			) as Record<string, JsonSchemaLike>;
 
+			/** Same-path reads in this model step: one I/O, the rest are refused. */
+			const waveReadPaths = new Set<string>();
+			const waveSearchPaths = new Set<string>();
+
 			const parallelBatch = toolCalls.every(c => {
 				const n = String(c.function?.name ?? '');
 				if (n === 'delegate_task') {
@@ -4765,8 +5036,17 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 				return batchRunsInParallel([n], agentToolNeedsUserApproval);
 			});
 			const actionsAtBatchStart = actions.length;
+			let roundHadUiChange = false;
+			let roundHadUiUnchanged = false;
 
-			for (const call of toolCalls) {
+			/** submit_and_exit must see writes from the same batch — run it last. */
+			const orderedToolCalls = [...toolCalls].sort((a, b) => {
+				const aSub = String(a.function?.name ?? '') === 'submit_and_exit' ? 1 : 0;
+				const bSub = String(b.function?.name ?? '') === 'submit_and_exit' ? 1 : 0;
+				return aSub - bSub;
+			});
+
+			for (const call of orderedToolCalls) {
 				if (opts.cancelled() || opts.abortSignal?.aborted) {
 					lane.length = 0;
 					ensureToolResultsForCalls(messages, toolCalls, 'Cancelled by user');
@@ -4932,6 +5212,69 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 					continue;
 				}
 
+				if (name === 'submit_and_exit') {
+					await flushLane();
+					anyToolCount += 1;
+					const summaryText = String(args.summary ?? '').trim();
+					const verified = args.verified === true;
+					const changedFiles = successfulWriteCount > 0;
+					const submitNoneStale =
+						!!oracleCfg?.none &&
+						changedFiles &&
+						!!opts.workspaceRoot &&
+						(await workspaceHasBuildMarkers(opts.workspaceRoot));
+					if (
+						verified &&
+						changedFiles &&
+						hasVerifyCommands() &&
+						!gates.hasVerifiedGreen() &&
+						gates.cfg.requireBuildAfterWrites
+					) {
+						await runOracleNow('submit_and_exit');
+					}
+					const decision = decideSubmitAndExit({
+						summary: summaryText,
+						verified,
+						changedFiles,
+						oracleGreen: gates.hasVerifiedGreen(),
+						oracleNone: !!oracleCfg?.none && !submitNoneStale,
+						hasVerifyCommands: hasVerifyCommands(),
+						requireVerification: gates.cfg.requireBuildAfterWrites,
+						blockingRuntimeIssues: lastBlockingRuntimeIssues,
+					});
+					submitExitThisStep = decision;
+					const toolOut =
+						decision.action === 'done'
+							? `Accepted. Turn complete.\n${decision.summary}`
+							: decision.action === 'blocked'
+								? `Blocked: ${decision.reason}`
+								: submitUnverifiedNote(decision.detail);
+					messages.push({
+						role: 'tool',
+						tool_call_id: call.id,
+						name,
+						content: toolOut,
+					});
+					actions.push(
+						decision.action === 'done'
+							? 'submit_and_exit ok'
+							: `submit_and_exit ${decision.action}`
+					);
+					opts.onActivity?.({
+						kind: 'tool',
+						label:
+							decision.action === 'done'
+								? 'submit_and_exit'
+								: `submit_and_exit (${decision.action})`,
+						detail: toolOut.slice(0, 400),
+						tool: name,
+						toolCallId: call.id,
+						toolStatus: decision.action === 'done' ? 'ok' : 'failed',
+						success: decision.action === 'done',
+					});
+					continue;
+				}
+
 				// Weak profile: a full rewrite of a large existing file loses code; edit is the tool for that.
 				if (
 					weakProfile &&
@@ -4966,7 +5309,11 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 				const mutatePath = String(args.path ?? args.oldPath ?? '').replace(/\\/g, '/');
 				if (
 					mutatePath &&
-					(name === 'write' || name === 'edit' || name === 'delete' || name === 'apply_patch')
+					(name === 'write' ||
+						name === 'edit' ||
+						name === 'delete' ||
+						name === 'rename' ||
+						name === 'apply_patch')
 				) {
 					const mutateKey = canonicalizePathKey(mutatePath);
 					const existingBody = name === 'delete' ? '' : await opts.bridge.readRaw(mutatePath);
@@ -5048,6 +5395,23 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 					if (Boolean(args.recursive) && isRoot) {
 						args.recursive = false;
 						toolAdvice.push('(recursive listing of the workspace root is shallow — list a subfolder for more)');
+					}
+				}
+
+				if (name === 'read') {
+					const range = normalizeReadRange(args);
+					if (range.droppedWindow) {
+						delete args.startLine;
+						delete args.offset;
+						delete args.limit;
+						delete args.endLine;
+					} else {
+						if (range.startLine !== undefined) args.startLine = range.startLine;
+						else delete args.startLine;
+						if (range.limit !== undefined) args.limit = range.limit;
+						else delete args.limit;
+						delete args.offset;
+						delete args.endLine;
 					}
 				}
 
@@ -5173,9 +5537,97 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 							content,
 						});
 						actions.push(`${name} advised (query-repeat)`);
+						traceLoop('refusal', { step: step + 1, reason: 'query-repeat', tool: name });
+						opts.onActivity?.({
+							kind: 'protocol',
+							label: `${name} refused`,
+							detail: 'query-repeat',
+						});
+						loopDetector.recordCall(fingerprint, hashResult(content));
 						thinkingEscalation.note('loop_note');
 						emitProtocol('exploreQueryRepeats');
 						continue;
+					}
+				}
+
+				if (name === 'search') {
+					const searchPath = pathKey || '.';
+					const pattern = String(args.pattern ?? args.query ?? '');
+					if (
+						waveSearchPaths.has(searchPath) ||
+						searchRepeat.decide(searchPath, pattern) === 'refuse'
+					) {
+						messages.push({
+							role: 'tool',
+							tool_call_id: call.id,
+							name,
+							content: SEARCH_PATH_REPEAT_REFUSAL,
+						});
+						actions.push(`${name} advised (path-repeat)`);
+						traceLoop('refusal', {
+							step: step + 1,
+							reason: 'path-repeat',
+							tool: name,
+							path: searchPath,
+						});
+						opts.onActivity?.({
+							kind: 'protocol',
+							label: `${name} refused`,
+							detail: 'path-repeat',
+						});
+						loopDetector.recordCall(fingerprint, hashResult(SEARCH_PATH_REPEAT_REFUSAL));
+						thinkingEscalation.note('loop_note');
+						emitProtocol('exploreQueryRepeats');
+						continue;
+					}
+					waveSearchPaths.add(searchPath);
+				}
+
+				const readLimitRaw = args.limit;
+				const readHasLimit =
+					readLimitRaw !== undefined &&
+					readLimitRaw !== null &&
+					readLimitRaw !== '' &&
+					Number.isFinite(Number(readLimitRaw));
+				const readEnd = readHasLimit ? readStart + Math.floor(Number(readLimitRaw)) - 1 : readStart;
+				const wholeBanned =
+					readAliases.some(k => fullyReadPaths.has(k)) && wholeReadIntactFor(messages, readAliases);
+				const windowBanned =
+					readHasLimit && rangeStillInContext(messages, readAliases, readStart, readEnd);
+				if (
+					name === 'read' &&
+					pathKey &&
+					(readAliases.some(k => waveReadPaths.has(k)) || wholeBanned || windowBanned)
+				) {
+					const rangeRefusal = windowBanned && !wholeBanned;
+					const refusalText = rangeRefusal
+						? rangeAlreadyReadRefusal(String(args.path ?? pathKey), readStart, readEnd)
+						: ALREADY_READ_REFUSAL;
+					messages.push({
+						role: 'tool',
+						tool_call_id: call.id,
+						name,
+						content: refusalText,
+					});
+					actions.push(`${name} advised (already-in-context)`);
+					traceLoop('refusal', {
+						step: step + 1,
+						reason: rangeRefusal ? 'range-in-context' : 'already-in-context',
+						tool: name,
+						path: pathKey,
+						...(rangeRefusal ? { start: readStart, end: readEnd } : {}),
+					});
+					opts.onActivity?.({
+						kind: 'protocol',
+						label: `${name} refused`,
+						detail: rangeRefusal ? 'range-in-context' : 'already-in-context',
+					});
+					loopDetector.recordCall(fingerprint, hashResult(refusalText));
+					continue;
+				}
+				if (name === 'read' && pathKey) {
+					for (const alias of readAliases.length ? readAliases : [pathKey]) {
+						waveReadPaths.add(alias);
 					}
 				}
 
@@ -5632,18 +6084,82 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 
 			await flushLane();
 
-			const batchActions = actions.slice(actionsAtBatchStart);
-			// Only a status question ends on update_status; work turns still go through the finish gates.
-			if (
-				statusQuestion &&
-				batchTerminates(toolCalls.map(c => String(c.function?.name ?? ''))) &&
-				batchActions.length === toolCalls.length &&
-				batchActions.every(
-					a => a.startsWith('update_status') && !/\b(blocked|threw|failed|denied|rejected)\b/.test(a)
-				)
-			) {
+			if (submitExitThisStep?.action === 'done') {
+				const submitSummary = submitExitThisStep.summary;
+				turnOutcome = 'done';
+				opts.onTaskUpdate?.({
+					id: taskId,
+					name: truncateHistory(opts.task, 60),
+					status: 'completed',
+					result: submitSummary.slice(0, 200),
+					elapsed: Date.now() - started,
+				});
+				opts.onActivity?.({
+					kind: 'checkpoint',
+					label: 'Turn summary',
+					detail: submitSummary.slice(0, 400),
+				});
+				emitTurnMetrics();
 				opts.onLoopExit?.('done');
-				return batchActions.join('\n') || 'Done.';
+				await recordHandoff();
+				const intentionalNone =
+					!!oracleCfg?.none &&
+					!(
+						successfulWriteCount > 0 &&
+						opts.workspaceRoot &&
+						(await workspaceHasBuildMarkers(opts.workspaceRoot))
+					);
+				return [
+					submitSummary,
+					intentionalNone ? finalReplyNote('none', oracleCfg!.none) : '',
+				]
+					.filter(Boolean)
+					.join('');
+			}
+
+			if (toolCalls.length) {
+				if (assistantContent.trim()) {
+					opts.onActivity?.({
+						kind: 'prose',
+						label: assistantContent.trim().slice(0, 240),
+						detail: assistantContent.trim().slice(0, 4000),
+						toolCallId: `prose:${step + 1}`,
+					});
+				}
+				opts.onStreamingText?.('');
+			}
+
+			const batchActions = actions.slice(actionsAtBatchStart);
+			const batchToolNames = toolCalls.map(c => String(c.function?.name ?? ''));
+			const closedExploreOnly =
+				batchActions.length > 0 &&
+				batchActions.every(
+					a =>
+						a.includes('advised (already-in-context)') ||
+						a.includes('advised (path-repeat)') ||
+						a.includes('advised (query-repeat)')
+				);
+			if (closedExploreOnly) {
+				closedExploreSteps += 1;
+				opts.onActivity?.({
+					kind: 'checkpoint',
+					label: `Closed explore ${closedExploreSteps}/${stallThreshold}`,
+					detail: batchActions.join(', '),
+				});
+			} else if (batchActions.length > 0) closedExploreSteps = 0;
+
+			if (
+				isNoEffectRound({
+					toolNames: batchToolNames,
+					closedExploreOnly,
+					hadUiChange: roundHadUiChange,
+					hadUiUnchanged: roundHadUiUnchanged,
+					actionLabels: batchActions,
+				})
+			) {
+				noEffectRounds += 1;
+			} else if (batchToolNames.length > 0) {
+				noEffectRounds = 0;
 			}
 
 			if (pendingPlanAdvance) {
@@ -5669,21 +6185,67 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 			loopDetector.endStep();
 			loopDetector.setUnchangedStreak(unchangedStreak);
 
-			// Identical re-reads end the repeat loop and the turn continues.
-			// A browser UI that stays unchanged still ends the turn.
-			if (loopDetector.shouldStop() && step >= 2) {
-				if (loopDetector.stallKind() === 'identical') {
-					loopDetector.resetIdenticalStreak();
-					messages.push({ role: 'user', content: IDENTICAL_STALL_RECOVERY });
-					opts.onActivity?.({
-						kind: 'checkpoint',
-						label: 'Repeated reads stopped',
-						detail: 'continue verifying without repeating those calls',
-					});
-					continue;
-				}
+			// Two rounds with no effect: end the turn (no extra blocked: note).
+			if (shouldStopNoEffect(noEffectRounds) && step >= 1) {
 				loopExit = 'stuck';
-				stuckCause = loopDetector.cause();
+				stuckCause = 'two rounds with no effect (think, refused explore, or unchanged browser)';
+				opts.onActivity?.({
+					kind: 'checkpoint',
+					label: 'Stopped — no effect',
+					detail: stuckCause,
+				});
+				opts.onStatus?.('No progress — finishing…');
+				break;
+			}
+
+			// Soft identical streak: one recovery with tools still on. Hard wrap at mistakeLimit
+			// for identical repeats, same-failure streaks, and closed-explore refusals.
+			const identicalSteps = loopDetector.getConsecutiveIdenticalSteps();
+			if (
+				!identicalRecoveryUsed &&
+				closedExploreSteps < mistakeLimit &&
+				shouldRecoverIdenticalStall({
+					identicalSteps,
+					stallThreshold,
+					mistakeLimit,
+				})
+			) {
+				identicalRecoveryUsed = true;
+				loopDetector.resetIdenticalStreak();
+				messages.push({ role: 'user', content: IDENTICAL_STALL_RECOVERY });
+				opts.onActivity?.({
+					kind: 'checkpoint',
+					label: 'Repeated reads stopped',
+					detail: 'edit, write, shell, or blocked: — not the same explore',
+				});
+				continue;
+			}
+			// Soft closed-explore threshold: demand an effect (or blocked:) while tools stay on.
+			if (
+				!closedExploreEffectUsed &&
+				closedExploreSteps >= stallThreshold &&
+				closedExploreSteps < mistakeLimit &&
+				step + 1 < stepBudget
+			) {
+				closedExploreEffectUsed = true;
+				messages.push({ role: 'user', content: CLOSED_EXPLORE_EFFECT_NOTE });
+				opts.onActivity?.({
+					kind: 'checkpoint',
+					label: 'Closed explore — need effect',
+					detail: `refusals ${closedExploreSteps}/${mistakeLimit}`,
+				});
+				opts.onStatus?.('Continue: edit/write/shell, or reply blocked:…');
+				continue;
+			}
+			if (
+				(closedExploreSteps >= mistakeLimit || (loopDetector.shouldStop() && step >= 2)) &&
+				step >= 2
+			) {
+				loopExit = 'stuck';
+				stuckCause =
+					closedExploreSteps >= mistakeLimit
+						? 'already-read or same-path search refused without an edit'
+						: loopDetector.cause();
 				opts.onActivity?.({
 					kind: 'checkpoint',
 					label: 'Stopped tool loop',
@@ -5732,6 +6294,7 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 		if (!loopExit) loopExit = 'budget';
 		const stepsUsed = Math.min(step + 1, stepBudget);
 
+		traceLoop('wrap', { loopExit, steps: stepsUsed, cause: stuckCause || undefined });
 		const wrapPrompt =
 			loopExit === 'stuck'
 				? stuckWrapPrompt(stuckCause || loopDetector.cause())
@@ -5747,10 +6310,9 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 		const wrapFallback =
 			loopExit === 'stuck'
 				? [
-						'Stopped: tools were repeating without new progress.',
-						stuckCause ? `Reason: ${stuckCause}` : '',
+						'Paused: the same files were read again without a change, so the run stopped instead of looping.',
 						summarizeActionsForLlm(actions),
-						'Tip: next turn must call edit, write, shell, or browser — do not only re-read files already in context.',
+						'I can continue by editing the code or running a check, not by re-reading those files.',
 					]
 						.filter(Boolean)
 						.join('\n\n')
@@ -5807,11 +6369,17 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 							: loopExit === 'length'
 								? 'output length limit exhausted after repeated truncations'
 								: 'maximum steps reached';
-					answer = [
-						`Stopped: ${reason}.`,
-						`I still tried to call tools (${names}) after being told to stop.`,
-						'Name one file and the exact change for the next turn.',
-					].join(' ');
+					answer =
+						loopExit === 'stuck'
+							? [
+									'Paused: the same files were read again without a change, so the run stopped instead of looping.',
+									'I can continue by editing the code or running a check.',
+								].join(' ')
+							: [
+									`Stopped: ${reason}.`,
+									`I still tried to call tools (${names}) after being told to stop.`,
+									'Name one file and the exact change for the next turn.',
+								].join(' ');
 				}
 				if (answer) {
 					turnOutcome =
@@ -6183,20 +6751,10 @@ async function executeToolCall(
 				return await browser.browserType(String(args.selector), String(args.text));
 			case 'browser_screenshot':
 				return await browser.browserScreenshot(opts.sessionId ?? undefined);
-			case 'browser_scroll':
-				return await browser.browserScroll(Number(args.dy ?? 0));
-			case 'browser_press_key':
-				return await browser.browserPressKey(String(args.key ?? ''));
 			case 'browser_hover':
 				return await browser.browserHover(String(args.selector ?? ''));
-			case 'browser_select_option':
-				return await browser.browserSelectOption(String(args.selector ?? ''), String(args.value ?? ''));
-			case 'browser_wait':
-				return await browser.browserWait(Number(args.ms ?? 0));
 			case 'browser_tabs':
-				return await browser.browserTabs(String(args.action ?? 'list'), args.id ? String(args.id) : undefined);
-			case 'browser_close':
-				return await browser.browserClose();
+				return await browser.browserTabs(String(args.action ?? 'list'));
 			case 'computer_screenshot':
 				return await computer.computerScreenshot(opts.sessionId ?? undefined);
 			case 'computer_click':
@@ -6375,6 +6933,8 @@ async function executeToolCall(
 				return voiceStatus();
 			case 'shell': {
 				const command = String(args.command ?? '');
+				const inspectBlocked = inspectFlagRefusal(command);
+				if (inspectBlocked) return inspectBlocked;
 				const wantBg =
 					args.background === true ||
 					(typeof args.block_until_ms === 'number' && Number(args.block_until_ms) === 0);
@@ -6401,11 +6961,7 @@ async function executeToolCall(
 				}
 				{
 					const modeRaw = String(args.mode ?? 'general').toLowerCase();
-					const wantExplore =
-						modeRaw === 'explore' ||
-						(/\b(where is|across the repo|encontrar onde)\b/i.test(String(args.task ?? '')) &&
-							modeRaw !== 'general' &&
-							modeRaw !== 'plan');
+					const wantExplore = modeRaw === 'explore';
 					const wantPlan = modeRaw === 'plan';
 					// Each sub-run owns its journal: its writes go through a bridge view that records in
 					// `childJournal`, and settleSubRuns() merges or reverts them when the wave ends.
@@ -6415,19 +6971,20 @@ async function executeToolCall(
 						opts.turnIndex ?? getEditJournal().getTurn()
 					);
 					const subKey = `${opts.transcriptKey || opts.sessionId || 'session'}.sub-${subRunSeq}`;
+					let childTools = 0;
 					const childOpts: AgentLoopOptions = {
 						...opts,
 						transcriptKey: subKey,
 						bridge: opts.bridge.withJournal(childJournal),
 						subRuns: undefined,
 						task: wantExplore
-							? `${String(args.task)}\n\n(Explore mode: read-only. End with findings and path:startLine-endLine cites.)`
+							? `${String(args.task)}\n\n(Explore mode: read-only. Start with retrieve. Read each file once, in full. End with findings and path:startLine-endLine cites.)`
 							: String(args.task),
 						history: args.context
 							? [{ role: 'user', content: String(args.context) }]
 							: [],
 						depth: depth + 1,
-						maxSteps: wantExplore ? 10 : wantPlan ? 12 : 16,
+						maxSteps: wantExplore ? exploreStepBudget(args.thoroughness) : wantPlan ? 12 : 16,
 						planMode: wantPlan,
 						exploreOnly: wantExplore,
 						askMode: false,
@@ -6444,8 +7001,12 @@ async function executeToolCall(
 									})
 							: undefined,
 						onStatus: text => opts.onStatus?.(`[subagent] ${text}`),
-						onActivity: ev =>
-							opts.onActivity?.({ ...ev, label: `[sub] ${ev.label}` }),
+						onActivity: ev => {
+							if (ev.kind === 'tool' && (ev.toolStatus === 'ok' || ev.toolStatus === 'failed')) {
+								childTools += 1;
+							}
+							opts.onActivity?.({ ...ev, label: `[sub] ${ev.label}` });
+						},
 					};
 					let childOk = true;
 					let childReply: string;
@@ -6456,9 +7017,7 @@ async function executeToolCall(
 						childReply = `Error: sub-run failed: ${err instanceof Error ? err.message : String(err)}`;
 					}
 					opts.subRuns?.push({ journal: childJournal, ok: childOk });
-					const subFile = opts.workspaceRoot ? transcriptPath(opts.workspaceRoot, subKey) : '';
-					if (!subFile) return `Subagent result:\n${childReply}`;
-					return `Subagent result (transcript: ${subFile}):\n${childReply}`;
+					return formatSubagentReport(childReply, childTools);
 				}
 			case 'mcp_call': {
 				const mcp = getMcp();
@@ -6565,7 +7124,8 @@ async function tryStructuredMidCompact(
 	systemContent: string,
 	readLedger: string,
 	planHint: string | undefined,
-	tools: typeof AGENT_TOOLS
+	tools: typeof AGENT_TOOLS,
+	verificationLedger?: VerificationLedger
 ): Promise<ChatMessage[] | undefined> {
 	try {
 		const hasCheckpoint = previous.some(
@@ -6638,7 +7198,12 @@ async function tryStructuredMidCompact(
 			{
 				role: 'user',
 				content: buildUserContent(
-					formatCheckpointUserMessage(summary, readLedger, activeTranscriptFile(opts)),
+					formatCheckpointUserMessage(
+						summary,
+						readLedger,
+						activeTranscriptFile(opts),
+						verificationLedger
+					),
 					opts.images
 				),
 			},
@@ -6660,11 +7225,12 @@ async function compactWithLlm(
 	facts: StableFacts,
 	stickyExtra = '',
 	readLedger = '',
-	lastToolSymptom = ''
+	lastToolSymptom = '',
+	verificationLedger?: VerificationLedger
 ): Promise<ChatMessage[]> {
 	const trace = getTrace();
 	trace?.record({ type: 'compact', label: 'rolling summary' });
-	opts.onActivity?.({ kind: 'compact', label: 'Building structured checkpoint…' });
+	// UI divider is owned by the caller (Compacting context → Context compacted).
 
 	const recentTools = recentToolsForCompaction(previous);
 
@@ -6774,9 +7340,13 @@ async function compactWithLlm(
 		webEvidence,
 		'',
 		'### Rolling summary + facts',
-		'The conversation was compacted. STABLE FACTS (system message) hold the canonical paths and open errors.',
+		'STABLE FACTS (system message) hold the canonical paths and open errors.',
 		rolling,
 		readLedger ? `### FILES ALREADY READ\n${readLedger}` : '',
+		(() => {
+			const body = formatVerificationLedger(verificationLedger);
+			return body ? `### VERIFICATION AND OPEN WORK\n${body}` : '';
+		})(),
 		recentTools ? `\nRecent tool results:\n${recentTools}` : '',
 		stickyExtra,
 		transcriptUsageBlock(activeTranscriptFile(opts)),
@@ -6941,6 +7511,7 @@ async function postAgentRoundUnslotted(
 	if (typeof sampling.repeat_penalty === 'number') {
 		samplingExtras.repeat_penalty = sampling.repeat_penalty;
 	}
+	if (typeof sampling.min_p === 'number') samplingExtras.min_p = sampling.min_p;
 	if (typeof sampling.dry_multiplier === 'number') {
 		samplingExtras.dry_multiplier = sampling.dry_multiplier;
 	}
@@ -7163,6 +7734,7 @@ async function streamSseChatCompletion(
 	let finishReason: string | null | undefined;
 	let stopReason: string | null | undefined;
 	let sawToolDelta = false;
+	let retractedForTools = false;
 	let firstTokenAt: number | undefined;
 
 	const markFirstToken = () => {
@@ -7179,12 +7751,19 @@ async function streamSseChatCompletion(
 	});
 	let shownContent = '';
 	const emitPreview = (delta: string) => {
-		if (!onDelta) return;
+		if (!onDelta || sawToolDelta) return;
 		const safe = previewBuffer.push(delta);
 		if (safe) {
 			shownContent += safe;
-			onDelta(shownContent);
+			onDelta(splitThinkContent(shownContent).content);
 		}
+	};
+
+	const retractPreviewForTools = () => {
+		if (retractedForTools) return;
+		retractedForTools = true;
+		shownContent = '';
+		onDelta?.('');
 	};
 
 	const appendReasoning = (raw: unknown) => {
@@ -7246,6 +7825,7 @@ async function streamSseChatCompletion(
 			appendReasoning(choice.message.thinking);
 			if (choice.message.tool_calls?.length) {
 				sawToolDelta = true;
+				retractPreviewForTools();
 				markFirstToken();
 				for (let i = 0; i < choice.message.tool_calls.length; i++) {
 					const tc = choice.message.tool_calls[i];
@@ -7273,6 +7853,7 @@ async function streamSseChatCompletion(
 		appendReasoning(delta.thinking);
 		for (const tc of delta.tool_calls ?? []) {
 			sawToolDelta = true;
+			retractPreviewForTools();
 			markFirstToken();
 			const idx = tc.index ?? 0;
 			const prev = toolMap.get(idx) ?? {
@@ -7305,7 +7886,8 @@ async function streamSseChatCompletion(
 	}
 	if (!sawToolDelta) {
 		const rest = previewBuffer.flush();
-		if (rest) onDelta?.(shownContent + rest);
+		if (rest) shownContent += rest;
+		if (shownContent) onDelta?.(splitThinkContent(shownContent).content);
 	}
 
 	const generationMs =
@@ -8672,6 +9254,8 @@ function formatToolActivityLabel(name: string, args: Record<string, unknown>): s
 			return clipped ? `Running ${clipped}` : 'Running…';
 		case 'todo_write':
 			return 'Planning…';
+		case 'submit_and_exit':
+			return 'Submitting…';
 		case 'update_status':
 			return 'Updating status…';
 		case 'symbols':

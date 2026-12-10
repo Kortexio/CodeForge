@@ -248,6 +248,29 @@ export function softCompactToolResults(
 	});
 }
 
+/** Tool-result texts only. Soft compact is a no-op when this stays equal. */
+export function toolResultTexts(messages: Array<{ role: string; content?: unknown }>): string[] {
+	const out: string[] = [];
+	for (const m of messages) {
+		if (m.role !== 'tool') continue;
+		out.push(typeof m.content === 'string' ? m.content : JSON.stringify(m.content ?? ''));
+	}
+	return out;
+}
+
+export function sameToolResultText(
+	before: Array<{ role: string; content?: unknown }>,
+	after: Array<{ role: string; content?: unknown }>
+): boolean {
+	const left = toolResultTexts(before);
+	const right = toolResultTexts(after);
+	if (left.length !== right.length) return false;
+	for (let i = 0; i < left.length; i++) {
+		if (left[i] !== right[i]) return false;
+	}
+	return true;
+}
+
 /**
  * Recent tool lines for a hard compact. The latest edit/apply_patch miss keeps its
  * numbered window (up to 4000 chars). Other results stay at 900.

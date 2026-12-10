@@ -30,6 +30,8 @@ assert(d.sampling.toolThinking.presence_penalty === 0, 'pp 0');
 assert(d.mutations.writeMaxContentLines === 180, 'write cap 180');
 assert(d.mutations.similarEditMatch === true, 'similar edit match on');
 assert(d.loop.exploreCap === false, 'explore cap off until calibrate keeps it');
+assert(d.loop.stallThreshold === 3, 'default stall 3');
+assert(d.loop.consecutiveMistakeLimit === 6, 'default mistake limit 6');
 assert(d.finish.specSelfCheckEnabled === true, 'spec check on');
 assert(d.orchestrator.itemMaxSteps === 25, 'orch steps');
 
@@ -191,9 +193,10 @@ assert(transport({ badArgsRate: 0.06 }) === undefined, 'in-between proposes noth
 const edited = applyProfileEditorPatch(defaultModelProfile('srv', 'local-model'), {
 	thinking: { escalate: false, maxEscalationsPerTurn: 1, maxTokens: 2048, toolRounds: false },
 	sampling: {
-		toolThinking: { temperature: 0.3, top_p: 0.8 },
-		toolReasoning: { temperature: 0.25 },
+		toolThinking: { temperature: 0.3, top_p: 0.8, top_k: 20, min_p: 0, repeat_penalty: 1 },
+		toolReasoning: { temperature: 0.25, top_k: 40 },
 		plain: { temperature: 0.2 },
+		plan: { top_k: 20 },
 	},
 	completion: { mutatingMaxTokens: 4096 },
 	toolTransport: 'native',
@@ -202,7 +205,11 @@ assert(edited.thinking.escalate === false, 'editor clears escalate');
 assert(edited.thinking.maxEscalationsPerTurn === 1, 'editor escalations');
 assert(edited.thinking.maxTokens === 2048, 'editor thinking tokens');
 assert(edited.sampling.toolThinking.temperature === 0.3, 'editor toolThinking temp');
+assert(edited.sampling.toolThinking.top_k === 20, 'editor toolThinking top_k');
+assert(edited.sampling.toolThinking.min_p === 0, 'editor toolThinking min_p');
 assert(edited.sampling.toolReasoning.temperature === 0.25, 'editor toolReasoning temp');
+assert(edited.sampling.toolReasoning.top_k === 40, 'editor toolReasoning top_k');
+assert(edited.sampling.plan.top_k === 20, 'editor plan top_k');
 assert(edited.sampling.plain.temperature === 0.2, 'editor keeps plain');
 assert(edited.completion.mutatingMaxTokens === 4096, 'editor completion');
 assert(edited.toolTransport === 'native', 'editor transport');

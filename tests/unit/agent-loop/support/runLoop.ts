@@ -39,6 +39,11 @@ export type RunLoopOptions = {
 	hardCap?: number;
 	numCtx?: number;
 	model?: string;
+	serverId?: string;
+	/** Merged onto the default disk profile before the loop loads it. */
+	modelProfilePatch?: Partial<
+		import('../../../../extensions/codeforge/src/agent/modelProfile').ModelProfile
+	>;
 	provider?: string;
 	baseUrl?: string;
 	apiKey?: string;
@@ -149,6 +154,14 @@ export async function runLoop(opts: RunLoopOptions): Promise<RunLoopResult> {
 	const codeforgeHome = await fsp.mkdtemp(path.join(os.tmpdir(), 'cf-loop-home-'));
 	const prevHome = process.env.CODEFORGE_HOME;
 	process.env.CODEFORGE_HOME = codeforgeHome;
+	if (opts.modelProfilePatch) {
+		const { defaultModelProfile, mergeModelProfile, saveModelProfile } = await import(
+			'../../../../extensions/codeforge/src/agent/modelProfile'
+		);
+		const sid = opts.serverId ?? 'default';
+		const model = opts.model ?? 'scripted-model';
+		saveModelProfile(mergeModelProfile(defaultModelProfile(sid, model), opts.modelProfilePatch));
+	}
 
 	// eslint-disable-next-line @typescript-eslint/no-require-imports
 	const vscodeMock = require('../../../support/vscodeFsMock') as {
@@ -233,6 +246,7 @@ export async function runLoop(opts: RunLoopOptions): Promise<RunLoopResult> {
 			provider: opts.provider ?? 'openai',
 			apiKey: opts.apiKey ?? 'test-key',
 			model: opts.model ?? 'scripted-model',
+			serverId: opts.serverId ?? 'default',
 			baseUrl: opts.baseUrl ?? 'http://127.0.0.1:9/v1',
 			workspaceRoot,
 			task: opts.task,

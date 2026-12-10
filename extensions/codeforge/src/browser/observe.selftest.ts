@@ -2,10 +2,13 @@
  * Cursor-style browser observe helpers.
  */
 import {
+	blockingRuntimeIssueLines,
+	collectIssueLinesFromSummary,
 	formatActionWithObservation,
 	formatPageState,
 	pageStateChanged,
 	pageStateFingerprint,
+	preferLoopbackHostname,
 } from './observe';
 
 function assert(cond: boolean, msg: string): void {
@@ -47,5 +50,42 @@ assert(/UI changed after action/i.test(changed), 'changed verdict');
 assert(changed.includes('Inimigos'), 'after state in result');
 
 assert(formatPageState(menu, 20).includes('…[clipped]') || formatPageState(menu, 20).length <= 80, 'clip');
+
+assert(
+	preferLoopbackHostname('http://127.0.0.1:5173/') === 'http://localhost:5173/',
+	'127.0.0.1 → localhost'
+);
+assert(preferLoopbackHostname('http://localhost:5173/') === 'http://localhost:5173/', 'localhost stays');
+
+const summaryWithError = [
+	'Page Title: Game',
+	'URL: http://localhost:5173/',
+	'Recent events:',
+	'- [2026-12-10T13:07:00.000Z] (pageError) TypeError: Cannot read properties of undefined (reading \'timerA\')',
+	'- [2026-12-10T13:07:00.000Z] (console) [warning] Deprecation warning: something',
+	'Snapshot:',
+	'canvas',
+].join('\n');
+const collected = collectIssueLinesFromSummary(summaryWithError);
+assert(collected.includes('timerA'), 'pageError collected');
+const blocking = blockingRuntimeIssueLines(collected, 'http://localhost:5173/');
+assert(blocking.some(l => /timerA/.test(l)), 'pageError blocks finish');
+assert(!blocking.some(l => /Deprecation/.test(l)), 'deprecation warning does not block');
+assert(
+	blockingRuntimeIssueLines('- console: error: Failed to load resource: favicon.ico', 'http://localhost:5173/')
+		.length === 0,
+	'favicon does not block'
+);
+assert(
+	blockingRuntimeIssueLines('- (pageError) TypeError: x', 'https://example.com/').length === 0,
+	'remote URL does not gate'
+);
+assert(
+	blockingRuntimeIssueLines(
+		collectIssueLinesFromSummary('FAILED: Error: ERR_CONNECTION_REFUSED (-102) loading http://127.0.0.1:5173/'),
+		'http://localhost/'
+	).some(l => /CONNECTION_REFUSED/.test(l)),
+	'refused navigate blocks finish'
+);
 
 console.log('observe.selftest: ok');

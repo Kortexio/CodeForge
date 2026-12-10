@@ -9,7 +9,10 @@ import {
 	assertionEditRefusal,
 	existedBeforeTurn,
 	existingTestMutationRefusal,
+	listExistingTestPaths,
 	missingAssertions,
+	missingTestPaths,
+	shellRemovedTestsRefusal,
 	specCheckMutationRefusal,
 } from './mutationGuard';
 
@@ -124,6 +127,16 @@ try {
 	assert(existedBeforeTurn(tmpRoot, 'tests/Old.cs', turnStart), 'file modified before the turn existed');
 	assert(!existedBeforeTurn(tmpRoot, 'tests/New.cs', turnStart), 'file written during the turn is new');
 	assert(!existedBeforeTurn(tmpRoot, 'tests/Missing.cs', turnStart), 'missing file did not exist');
+	fs.writeFileSync(path.join(tmpRoot, 'src.ts'), 'export const n = 1;\n');
+	fs.mkdirSync(path.join(tmpRoot, 'node_modules', 'pkg'), { recursive: true });
+	fs.writeFileSync(path.join(tmpRoot, 'node_modules', 'pkg', 'skip.test.js'), 'it("no")\n');
+	const listed = listExistingTestPaths(tmpRoot);
+	assert(listed.includes('tests/Old.cs') && listed.includes('tests/New.cs'), 'lists test files');
+	assert(!listed.some(p => p.endsWith('src.ts') || p.includes('node_modules')), 'skips source and node_modules');
+	fs.unlinkSync(path.join(tmpRoot, 'tests', 'Old.cs'));
+	const gone = missingTestPaths(tmpRoot, listed);
+	assert(gone.length === 1 && gone[0] === 'tests/Old.cs', 'reports only the file the shell removed');
+	assert(/use the delete tool, not shell/.test(shellRemovedTestsRefusal(gone)), 'refusal names the delete tool');
 } finally {
 	fs.rmSync(tmpRoot, { recursive: true, force: true });
 }

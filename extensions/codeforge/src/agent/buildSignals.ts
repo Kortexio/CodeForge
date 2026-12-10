@@ -92,9 +92,14 @@ export function isErrorLine(line: string): boolean {
 	return ERROR_LINE.some(re => re.test(line));
 }
 
+/** Final count / pass-fail summary lines (safe to keep when exit 0). */
+export function isSummaryLine(line: string): boolean {
+	return SUMMARY_LINE.some(re => re.test(line));
+}
+
 /** Lines a build/test run must never lose when clipped: errors, failures and the summary. */
 export function isSignalLine(line: string): boolean {
-	return isErrorLine(line) || SUMMARY_LINE.some(re => re.test(line)) || /Assert\.|Expected:|Actual:|Received:/.test(line);
+	return isErrorLine(line) || isSummaryLine(line) || /Assert\.|Expected:|Actual:|Received:/.test(line);
 }
 
 /**

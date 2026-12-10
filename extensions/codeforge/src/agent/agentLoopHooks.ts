@@ -4,6 +4,22 @@
  * `finishAgentTurn` is the finish gate's continue/end answer. Abort stays outside.
  */
 
+/** One retry for 502 / aborted stream when the person did not cancel. Overflow is separate. */
+export function shouldRetryTransientLlm(input: {
+	status: number;
+	errText: string;
+	userCancelled: boolean;
+	userAborted: boolean;
+	alreadyRetried: boolean;
+	isOverflow: boolean;
+}): boolean {
+	if (input.userCancelled || input.userAborted || input.alreadyRetried || input.isOverflow) {
+		return false;
+	}
+	if (input.status === 502) return true;
+	return /\b(aborted|ECONNRESET|socket hang up|network)\b/i.test(input.errText);
+}
+
 export function prepareAgentRound<T>(input: {
 	messages: T[];
 	keepReasoning: boolean;

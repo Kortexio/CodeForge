@@ -26,6 +26,77 @@ export function isLocalAppUrl(url: string): boolean {
 	return /localhost|127\.0\.0\.1|\[::1\]/i.test(url);
 }
 
+/**
+ * Vite and most Node servers bind `localhost` (dual-stack). Navigating to
+ * `127.0.0.1` on the same port often yields ERR_CONNECTION_REFUSED.
+ */
+export function preferLoopbackHostname(url: string): string {
+	try {
+		const parsed = new URL(url);
+		if (parsed.hostname === '127.0.0.1' || parsed.hostname === '::1') {
+			parsed.hostname = 'localhost';
+			return parsed.href;
+		}
+	} catch {
+		/* keep original */
+	}
+	return url;
+}
+
+const FAVICON_RE = /favicon\.ico/i;
+const DEPRECATION_RE = /deprecat/i;
+
+/** Console/pageerror/requestfailed lines from a Playwright `getSummary` or After-state. */
+export function collectIssueLinesFromSummary(summary: string): string {
+	const lines: string[] = [];
+	const seen = new Set<string>();
+	const push = (raw: string) => {
+		const t = raw.replace(/^- /, '').trim();
+		if (!t || seen.has(t)) return;
+		seen.add(t);
+		lines.push(t);
+	};
+	const block = summary.match(/Issues(?: \(local app\))?:\n((?:[ \t]*- .+\n?)+)/i);
+	if (block) {
+		for (const raw of block[1].split('\n')) {
+			if (raw.trim()) push(raw);
+		}
+	}
+	const recent = summary.match(/Recent events:\n((?:[ \t]*- .+\n?)+)/i);
+	if (recent) {
+		for (const raw of recent[1].split('\n')) {
+			if (raw.trim()) push(raw);
+		}
+	}
+	if (/ERR_CONNECTION_REFUSED/i.test(summary)) {
+		push('requestfailed: ERR_CONNECTION_REFUSED');
+	}
+	return lines.join('\n');
+}
+
+/**
+ * Copilot playwright-cli / Cursor verify-in-browser: console errors, pageerror,
+ * and failed requests fail the check. Favicon 404 and deprecation warnings do not.
+ */
+export function blockingRuntimeIssueLines(issues: string, url = ''): string[] {
+	if (!issues.trim()) return [];
+	if (url && !isLocalAppUrl(url)) return [];
+	const out: string[] = [];
+	for (const raw of issues.split('\n')) {
+		const t = raw.replace(/^- /, '').trim();
+		if (!t) continue;
+		if (FAVICON_RE.test(t) || DEPRECATION_RE.test(t)) continue;
+		const warningOnly = /\[warning\]|\(console\).*warning|console: warning/i.test(t);
+		const isError =
+			/pageError|pageerror|TypeError|\[error\]|requestFailed|requestfailed|ERR_CONNECTION_REFUSED|console: error/i.test(
+				t
+			);
+		if (warningOnly && !isError) continue;
+		if (isError) out.push(t);
+	}
+	return out;
+}
+
 export function formatPageState(state: PageState, maxChars = 6000): string {
 	const text =
 		state.text.length > maxChars ? `${state.text.slice(0, maxChars)}\n…[clipped]` : state.text;

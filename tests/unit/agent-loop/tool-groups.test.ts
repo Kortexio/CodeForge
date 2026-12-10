@@ -5,10 +5,10 @@ jest.mock('vscode', () => require('../../support/vscodeFsMock'));
 
 import { callTool, reply } from './support/scriptedModel';
 import { runLoop } from './support/runLoop';
-import { CORE } from '../../../extensions/codeforge/src/agent/toolPermissions';
+import { BROWSER_CORE, CORE } from '../../../extensions/codeforge/src/agent/toolPermissions';
 
 describe('tool groups (phase 4)', () => {
-	it('build requests expose only CORE tools by default, without web, browser or computer', async () => {
+	it('build requests expose CORE plus the in-IDE browser by default, without web or computer', async () => {
 		const result = await runLoop({
 			files: { 'a.ts': 'const x = 1;\n' },
 			task: 'Read a.ts and summarize.',
@@ -21,13 +21,15 @@ describe('tool groups (phase 4)', () => {
 		const names = tools.map(t => t.function?.name).filter(Boolean) as string[];
 		expect(names.length).toBeGreaterThan(0);
 		for (const n of names) {
-			expect([...CORE, 'mcp_call']).toContain(n);
+			expect([...CORE, 'mcp_call', ...BROWSER_CORE]).toContain(n);
 		}
 		expect(names).not.toContain('git_status');
 		expect(names).not.toContain('web_search');
-		expect(names).not.toContain('browser_navigate');
+		expect(names).toContain('browser_navigate');
+		expect(names).not.toContain('browser_scroll');
+		expect(names).not.toContain('browser_close');
 		expect(names).not.toContain('computer_screenshot');
-		expect(names).not.toContain('delete');
+		expect(names).toContain('delete');
 	}, 60_000);
 
 	it('web, browser and computer appear only when their groups are enabled', async () => {
@@ -78,6 +80,7 @@ describe('tool groups (phase 4)', () => {
 		expect(names).toContain('git_status');
 		expect(names).toContain('git_commit');
 		expect(names).not.toContain('web_search');
+		expect(names).not.toContain('browser_navigate');
 	}, 60_000);
 });
 
