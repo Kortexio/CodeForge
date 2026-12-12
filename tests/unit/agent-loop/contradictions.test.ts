@@ -271,7 +271,8 @@ describe('harness contradictions', () => {
 		});
 		const closed = result.activities.filter(a => /^Closed explore /.test(a.label ?? ''));
 		expect(closed.map(a => a.label)).toContain('Closed explore 2/5');
-		expect(result.activities.map(a => a.label ?? '')).toContain('Stopped — no effect');
+		expect(result.activities.map(a => a.label ?? '')).toContain('Closed explore — need effect');
+		expect(result.activities.map(a => a.label ?? '')).not.toContain('Stopped — no effect');
 		expect(closed.some(a => a.label === 'Closed explore 5/5')).toBe(false);
 	}, 90_000);
 
@@ -335,7 +336,8 @@ describe('harness contradictions', () => {
 		const toolTexts = lastMsgs
 			.filter(m => m.role === 'tool')
 			.map(m => (m.content ?? '').slice(0, 80));
-		expect(labels.some(l => /Stopped — no effect/i.test(l))).toBe(true);
+		expect(labels.some(l => /Closed explore — need effect/i.test(l))).toBe(true);
+		expect(labels.some(l => /Stopped — no effect/i.test(l))).toBe(false);
 		expect(toolTexts.some(t => t.includes('lines 1-100 of main.ts are still in this prompt'))).toBe(true);
 		expect(toolTexts.filter(t => t.includes('lines 1-100/200'))).toHaveLength(1);
 	}, 90_000);
@@ -392,8 +394,9 @@ describe('harness contradictions', () => {
 		const bodies = lastMsgs.filter(m => m.role === 'tool' && /lines 1-2\/2/.test(m.content ?? ''));
 		expect(bodies.length).toBe(1);
 		const labels = result.activities.map(a => a.label ?? '');
-		expect(labels).toContain('Stopped — no effect');
-		expect(blob).toMatch(/two rounds with no effect|already-read or same-path search refused/i);
+		expect(labels).toContain('Closed explore — need effect');
+		expect(labels).not.toContain('Stopped — no effect');
+		expect(blob).not.toMatch(/paused because|files were re-read without a change/i);
 	}, 90_000);
 
 	it('Ask mode refuses a write before any approval dialog', async () => {

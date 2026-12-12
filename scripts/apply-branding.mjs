@@ -53,6 +53,11 @@ product.configurationDefaults = {
 	...(product.configurationDefaults || {}),
 	'workbench.sideBar.location': 'left',
 	'workbench.secondarySideBar.defaultVisibility': 'visible',
+	// Same as the vscode:dev User setting: classic VS Dark, not Dark 2026 / Dark Modern.
+	'workbench.colorTheme': 'Visual Studio Dark',
+	'workbench.preferredDarkColorTheme': 'Visual Studio Dark',
+	// vscode:dev window zoom (Ctrl+= once); packaged installs were leaving this at 0.
+	'window.zoomLevel': 1,
 	// Legacy flag (older builds). Title-bar Chat/Copilot control now keys off agentsControl.
 	'chat.commandCenter.enabled': false,
 	'chat.agentsControl.enabled': 'hidden',
@@ -89,6 +94,19 @@ if (trusted && !Array.isArray(trusted)) {
 			delete trusted[provider];
 		}
 	}
+}
+
+const vsDarkOnboarding = {
+	id: 'vs-dark',
+	label: 'Visual Studio Dark',
+	themeId: 'Visual Studio Dark',
+	type: 'dark',
+};
+if (Array.isArray(product.onboardingThemes) && product.onboardingThemes.length) {
+	product.onboardingThemes = [
+		vsDarkOnboarding,
+		...product.onboardingThemes.filter(t => t && t.themeId !== vsDarkOnboarding.themeId),
+	];
 }
 
 if (product.defaultChatAgent) {

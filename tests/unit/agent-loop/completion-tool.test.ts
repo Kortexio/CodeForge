@@ -177,7 +177,7 @@ describe('completion tool gate', () => {
 		expect(result.reply).toContain('declares x');
 	});
 
-	it('two closed-explore rounds stop without another blocked: note', async () => {
+	it('two closed-explore rounds demand an effect and keep the turn open', async () => {
 		const result = await runLoop({
 			files: { 'a.ts': 'const x = 1;\n' },
 			task: 'Read a.ts repeatedly.',
@@ -191,11 +191,40 @@ describe('completion tool gate', () => {
 			hardCap: 14,
 		});
 		const labels = result.activities.map(a => a.label ?? '').join('\n');
-		const blob = result.requests.map(r => JSON.stringify(r.body.messages ?? [])).join('\n');
+		const msgs = result.requests.map(r => JSON.stringify(r.body.messages ?? [])).join('\n');
 		expect(labels).toMatch(/Closed explore/i);
-		expect(labels).toMatch(/Stopped — no effect/i);
+		expect(labels).toMatch(/Closed explore — need effect/i);
+		expect(labels).not.toMatch(/Stopped — no effect/i);
 		expect(result.reply).not.toMatch(/^done$/i);
-		// Market stop: no third recovery note after two refused reads.
-		expect(blob).not.toMatch(/IDENTICAL_STALL_RECOVERY|CLOSED_EXPLORE_EFFECT_NOTE/i);
+		expect(msgs).toMatch(/Call an effectful tool now/);
+		expect(msgs).not.toMatch(/paused because|files were re-read without a change/i);
+		expect(msgs).not.toMatch(/IDENTICAL_STALL_RECOVERY/);
+	});
+
+	it('two closed-explore rounds keep the turn open for an edit', async () => {
+		const result = await runLoop({
+			files: { 'a.ts': 'const x = 1;\n' },
+			task: 'Change x to 2.',
+			humanInLoop: true,
+			weakProfile: false,
+			guardrailOverrides: [{ id: 'guard.require-build-after-writes', enabled: false }],
+			config: { 'codeforge.ai.toolGroups': ['core', 'shell'] },
+			script: [
+				callTool('read', { path: 'a.ts' }),
+				callTool('read', { path: 'a.ts' }),
+				callTool('read', { path: 'a.ts' }),
+				callTool('edit', {
+					path: 'a.ts',
+					old_string: 'const x = 1;',
+					new_string: 'const x = 2;',
+				}),
+				reply({ content: 'x is 2.' }),
+				reply({ content: 'blocked: stopping after edit' }),
+			],
+			maxSteps: 12,
+		});
+		expect(result.files.get('a.ts')).toContain('x = 2');
+		expect(result.activities.map(a => a.label ?? '')).toContain('Closed explore — need effect');
+		expect(result.activities.map(a => a.label ?? '')).not.toContain('Stopped — no effect');
 	});
 });

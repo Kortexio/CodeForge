@@ -310,7 +310,9 @@ import {
 	isNoEffectRound,
 	resolveConsecutiveMistakeLimit,
 	resolveStallThreshold,
+	dropExploreTools,
 	shouldRecoverIdenticalStall,
+	shouldRecoverNoEffect,
 	shouldStopNoEffect,
 } from './loopDetector';
 import {
@@ -2600,6 +2602,10 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 	let identicalRecoveryUsed = false;
 	/** One closed-explore → demand effect (before hard stuck). */
 	let closedExploreEffectUsed = false;
+	/** First no-effect streak already converted into an effect-only round. */
+	let noEffectRecovered = false;
+	/** After that recovery, hide read/list/search until a write or wrap. */
+	let effectOnlyTools = false;
 	let lastVerifyCommand = '';
 	let lastVerifyError = '';
 	let submitExitThisStep: SubmitExitDecision | undefined;
@@ -3245,6 +3251,9 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 				}),
 				activeInternalPlan
 			);
+			if (effectOnlyTools) {
+				activeToolNames = dropExploreTools(activeToolNames);
+			}
 			if (phase !== lastPhase) {
 				opts.onActivity?.({
 					kind: 'context',
@@ -4594,6 +4603,7 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 						const effectfulNow = isEffectfulTool(name, cmdForRuntime, effectfulTools, args);
 						if (effectfulNow) {
 							effectfulCount += 1;
+							effectOnlyTools = false;
 							if (opts.runStats) opts.runStats.effectful += 1;
 						}
 						if (
@@ -6185,8 +6195,36 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 			loopDetector.endStep();
 			loopDetector.setUnchangedStreak(unchangedStreak);
 
-			// Two rounds with no effect: end the turn (no extra blocked: note).
-			if (shouldStopNoEffect(noEffectRounds) && step >= 1) {
+			// Ask/Explore/Plan: two no-effect rounds wrap. Agent: drop explore and keep
+			// going (edit/write/shell) until the step budget — no "paused because re-read" wrap.
+			const canForceEffect =
+				!opts.exploreOnly && !opts.askMode && !opts.planMode && step + 1 < stepBudget;
+			if (
+				shouldRecoverNoEffect({ noEffectRounds, recovered: noEffectRecovered }) &&
+				canForceEffect &&
+				step >= 1
+			) {
+				noEffectRecovered = true;
+				closedExploreEffectUsed = true;
+				noEffectRounds = 0;
+				closedExploreSteps = 0;
+				effectOnlyTools = true;
+				activeToolNames = dropExploreTools(activeToolNames);
+				messages.push({ role: 'user', content: CLOSED_EXPLORE_EFFECT_NOTE });
+				opts.onActivity?.({
+					kind: 'checkpoint',
+					label: 'Closed explore — need effect',
+					detail: 'read/search dropped; edit, write, shell, or blocked:',
+				});
+				opts.onStatus?.('Continue: edit/write/shell, or reply blocked:…');
+				continue;
+			}
+			if (
+				shouldStopNoEffect(noEffectRounds) &&
+				step >= 1 &&
+				!canForceEffect &&
+				!noEffectRecovered
+			) {
 				loopExit = 'stuck';
 				stuckCause = 'two rounds with no effect (think, refused explore, or unchanged browser)';
 				opts.onActivity?.({
@@ -6310,9 +6348,8 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 		const wrapFallback =
 			loopExit === 'stuck'
 				? [
-						'Paused: the same files were read again without a change, so the run stopped instead of looping.',
 						summarizeActionsForLlm(actions),
-						'I can continue by editing the code or running a check, not by re-reading those files.',
+						'Next: edit or run a check on the remaining work.',
 					]
 						.filter(Boolean)
 						.join('\n\n')
@@ -6372,9 +6409,11 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 					answer =
 						loopExit === 'stuck'
 							? [
-									'Paused: the same files were read again without a change, so the run stopped instead of looping.',
-									'I can continue by editing the code or running a check.',
-								].join(' ')
+									summarizeActionsForLlm(actions),
+									'Next: edit or run a check on the remaining work.',
+								]
+									.filter(Boolean)
+									.join('\n\n')
 							: [
 									`Stopped: ${reason}.`,
 									`I still tried to call tools (${names}) after being told to stop.`,

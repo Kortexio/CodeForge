@@ -16,6 +16,9 @@ describe('hide Copilot Chat chrome', () => {
 		expect(src).toMatch(/['"]workbench\.browser\.enableChatTools['"]\s*:\s*true/);
 		expect(src).toMatch(/['"]chat\.agent\.enabled['"]\s*:\s*true/);
 		expect(src).toMatch(/['"]chat\.unifiedAgentsBar\.enabled['"]\s*:\s*false/);
+		expect(src).toMatch(/['"]workbench\.colorTheme['"]\s*:\s*['"]Visual Studio Dark['"]/);
+		expect(src).toMatch(/['"]window\.zoomLevel['"]\s*:\s*1/);
+		expect(src).toMatch(/themeId:\s*['"]Visual Studio Dark['"]/);
 		// Workbench crashes if defaultChatAgent is deleted — only strip SCM hooks.
 		expect(src).toMatch(/delete product\.defaultChatAgent\.generateCommitMessageCommand/);
 		expect(src).toMatch(/delete product\.defaultChatAgent\.resolveMergeConflictsCommand/);
@@ -35,6 +38,9 @@ describe('hide Copilot Chat chrome', () => {
 		expect(defaults['chat.commandCenter.enabled']).toBe(false);
 		expect(defaults['workbench.browser.enableChatTools']).toBe(true);
 		expect(defaults['chat.agent.enabled']).toBe(true);
+		expect(defaults['workbench.colorTheme']).toBe('Visual Studio Dark');
+		expect(defaults['workbench.preferredDarkColorTheme']).toBe('Visual Studio Dark');
+		expect(defaults['window.zoomLevel']).toBe(1);
 		expect(defaults['chat.tools.global.autoApprove']).toBeUndefined();
 	});
 });

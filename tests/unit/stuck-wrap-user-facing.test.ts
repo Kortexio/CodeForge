@@ -12,4 +12,10 @@ describe('stuck wrap is for the model, not a user dump', () => {
 	it('still carries the internal cause for the wrap call', () => {
 		expect(prompt).toContain('already-read or same-path search refused without an edit');
 	});
+
+	it('asks for done + next step, not a pause-because-reread line', () => {
+		expect(prompt).not.toMatch(/paused because|files were re-read without a change/i);
+		expect(prompt).toMatch(/already done or known/i);
+		expect(prompt).toMatch(/next step/i);
+	});
 });

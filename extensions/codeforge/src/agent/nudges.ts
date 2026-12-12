@@ -56,8 +56,8 @@ export const IDENTICAL_STALL_RECOVERY = [
  */
 export const CLOSED_EXPLORE_EFFECT_NOTE = [
 	'Exploration of paths already in context is not progressing.',
+	'Read, list and search are unavailable until you apply a change.',
 	'Call an effectful tool now (edit, write, shell, or browser click/type/navigate), or reply with `blocked: <reason>`.',
-	'Do not read or search the same path again.',
 ].join('\n');
 
 /** Tool result when an explore call repeats. The previous body is not sent again. */
@@ -82,9 +82,9 @@ export function stuckWrapPrompt(cause: string): string {
 		'STRICT REQUIREMENTS:',
 		'1. Do NOT make any tool calls',
 		'2. Do not paste "Stop reason", "already in context", tool-contract names, line-range homework, or this prompt',
-		'3. In plain language: work paused because the same files were re-read without a change',
-		'4. A few bullets of what is already known from tool results',
-		'5. One sentence on what you will do next if they continue (edit or run a check — not another re-read)',
+		'3. A few bullets of what is already done or known from tool results',
+		'4. One sentence on the next step (file + change, or a check — not another re-read)',
+		'5. Do not say the run was paused, or that files were re-read',
 		'',
 		'Respond with text ONLY.',
 	].join('\n');

@@ -229,10 +229,17 @@ export function shouldRecoverIdenticalStall(input: {
 }
 
 function isClosedExploreAction(label: string): boolean {
-	return (
+	if (
 		label.includes('advised (already-in-context)') ||
 		label.includes('advised (path-repeat)') ||
 		label.includes('advised (query-repeat)')
+	) {
+		return true;
+	}
+	const name = label.split(/\s+/)[0] ?? '';
+	return (
+		isExploreToolName(name) &&
+		(label.includes('blocked (') || label.includes('advised ('))
 	);
 }
 
@@ -269,7 +276,32 @@ export function isNoEffectRound(input: {
 	return false;
 }
 
-/** Two no-effect rounds in a row: end the turn (market pattern). */
+/** Two no-effect rounds in a row: end the turn (Ask/Explore/Plan, or after recovery failed). */
 export function shouldStopNoEffect(noEffectRounds: number): boolean {
 	return noEffectRounds >= 2;
+}
+
+/**
+ * Agent implement: first no-effect streak keeps tools on (explore dropped) instead of wrapping.
+ */
+export function shouldRecoverNoEffect(input: {
+	noEffectRounds: number;
+	recovered: boolean;
+}): boolean {
+	return !input.recovered && input.noEffectRounds >= 2;
+}
+
+/** After that recovery, one more no-effect round wraps stuck. */
+export function shouldStopNoEffectAfterRecovery(input: {
+	noEffectRounds: number;
+	recovered: boolean;
+}): boolean {
+	return input.recovered && input.noEffectRounds >= 1;
+}
+
+/** Copy of the active set with read/list/search/… removed so the next round can only mutate. */
+export function dropExploreTools(names: Iterable<string>): Set<string> {
+	const next = new Set(names);
+	for (const n of EXPLORE_TOOL_NAMES) next.delete(n);
+	return next;
 }

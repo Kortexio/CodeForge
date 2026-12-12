@@ -8,7 +8,10 @@ import {
 	resolveConsecutiveMistakeLimit,
 	resolveStallThreshold,
 	shouldRecoverIdenticalStall,
+	shouldRecoverNoEffect,
 	shouldStopNoEffect,
+	shouldStopNoEffectAfterRecovery,
+	dropExploreTools,
 } from './loopDetector';
 
 function assert(cond: boolean, msg: string): void {
@@ -179,5 +182,12 @@ assert(
 );
 assert(!shouldStopNoEffect(1), 'one no-effect round continues');
 assert(shouldStopNoEffect(2), 'two no-effect rounds stop');
+assert(shouldRecoverNoEffect({ noEffectRounds: 2, recovered: false }), 'recover at two');
+assert(
+	shouldStopNoEffectAfterRecovery({ noEffectRounds: 1, recovered: true }),
+	'wrap after failed recovery'
+);
+assert(!dropExploreTools(['edit', 'read']).has('read'), 'drop explore');
+assert(dropExploreTools(['edit', 'read']).has('edit'), 'keep edit');
 
 console.log('loopDetector.selftest: ok');
