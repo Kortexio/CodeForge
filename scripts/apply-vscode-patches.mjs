@@ -774,6 +774,22 @@ patchFile('src/vs/sessions/sessions.common.main.ts', 'Agents window providers', 
 	},
 ]);
 
+// Agents Window hosts the existing Agent webview (codeforge.chat) for New Session and active chat.
+patchFile('src/vs/sessions/contrib/chat/browser/chatView.ts', 'CodeForge Agent chat leaf', [
+	{
+		from: `import { ISessionOpenTelemetryService } from '../../../services/sessions/browser/sessionOpenTelemetryService.js';\n`,
+		to: `import { ISessionOpenTelemetryService } from '../../../services/sessions/browser/sessionOpenTelemetryService.js';\nimport { CodeForgeAgentChatView } from '../../providers/codeforge/browser/codeforgeAgentChatView.js';\n`,
+	},
+	{
+		from: `\tcreateNewChatView(isNewChatInSession: boolean, options: IChatViewOptions, instantiationService = this.instantiationService): AbstractChatView {\n\t\treturn instantiationService.createInstance(NewChatView, isNewChatInSession, options);\n\t}`,
+		to: `\tcreateNewChatView(isNewChatInSession: boolean, options: IChatViewOptions, instantiationService = this.instantiationService): AbstractChatView {\n\t\t// CodeForge: New Session hosts the Agent webview (codeforge.chat), not the native NewChatWidget.\n\t\treturn instantiationService.createInstance(CodeForgeAgentChatView, isNewChatInSession ? 'newChatInSession' : 'newSession');\n\t}`,
+	},
+	{
+		from: `\tcreateChatView(instantiationService = this.instantiationService): AbstractChatView {\n\t\treturn instantiationService.createInstance(ChatView);\n\t}`,
+		to: `\tcreateChatView(instantiationService = this.instantiationService): AbstractChatView {\n\t\t// CodeForge: session chat is the Agent webview (codeforge.chat), not the native ChatWidget.\n\t\treturn instantiationService.createInstance(CodeForgeAgentChatView, 'chat');\n\t}`,
+	},
+]);
+
 patchFile('src/vs/sessions/sessions.desktop.main.ts', 'Agents window providers (desktop)', [
 	`import './contrib/providers/remoteAgentHost/browser/cloudSandboxAgentHost.contribution.js';`,
 	`import './contrib/providers/agentHost/browser/localAgentHost.contribution.js';`,
@@ -899,6 +915,14 @@ patchFile('src/vs/sessions/contrib/sessions/browser/customizationsToolbar.contri
 		to: `\tprivate _readCount(reader: Parameters<Parameters<typeof autorun>[0]>[0]): number {\n\t\tif (CODEFORGE_CUSTOMIZATIONS_OPEN_SETTINGS) {\n\t\t\treturn 0;\n\t\t}\n\t\tif (this._config.modelSection) {`,
 	},
 	{
+		from: `\t\t\ttext.textContent = localize('customizeActionLabel', "Customize");`,
+		to: `\t\t\t// CodeForge: this action opens CodeForge Settings (modal), not the customization overview.\n\t\t\ttext.textContent = CODEFORGE_CUSTOMIZATIONS_OPEN_SETTINGS\n\t\t\t\t? localize('settingsActionLabel', "Settings")\n\t\t\t\t: localize('customizeActionLabel', "Customize");`,
+	},
+	{
+		from: `\t\t\t\t\tid: Menus.SessionBarToolbar,\n\t\t\t\t\t\tgroup: 'navigation',\n\t\t\t\t\t\torder: 10,\n\t\t\t\t\t\twhen: ContextKeyExpr.and(SessionIsCreatedContext, ChatContextKeys.enabled, CUSTOMIZATION_ENTRY_POINTS_ENABLED),\n\t\t\t\t\t}, {\n\t\t\t\t\t\tid: Menus.SessionHeaderContext,\n\t\t\t\t\t\tgroup: '2_edit',\n\t\t\t\t\t\torder: 2,\n\t\t\t\t\t\twhen: ContextKeyExpr.and(SessionIsCreatedContext, ChatContextKeys.enabled, CUSTOMIZATION_ENTRY_POINTS_ENABLED),\n\t\t\t\t\t}],`,
+		to: `\t\t\t\t\tid: Menus.SessionBarToolbar,\n\t\t\t\t\t\tgroup: 'navigation',\n\t\t\t\t\t\torder: 10,\n\t\t\t\t\t\t// CodeForge: Settings stays available even before a session is created (Agent leaf hosts New Session).\n\t\t\t\t\t\twhen: ContextKeyExpr.and(\n\t\t\t\t\t\t\tChatContextKeys.enabled,\n\t\t\t\t\t\t\tCUSTOMIZATION_ENTRY_POINTS_ENABLED,\n\t\t\t\t\t\t\tCODEFORGE_CUSTOMIZATIONS_OPEN_SETTINGS ? undefined : SessionIsCreatedContext,\n\t\t\t\t\t\t),\n\t\t\t\t\t}, {\n\t\t\t\t\t\tid: Menus.SessionHeaderContext,\n\t\t\t\t\t\tgroup: '2_edit',\n\t\t\t\t\t\torder: 2,\n\t\t\t\t\t\twhen: ContextKeyExpr.and(\n\t\t\t\t\t\t\tChatContextKeys.enabled,\n\t\t\t\t\t\t\tCUSTOMIZATION_ENTRY_POINTS_ENABLED,\n\t\t\t\t\t\t\tCODEFORGE_CUSTOMIZATIONS_OPEN_SETTINGS ? undefined : SessionIsCreatedContext,\n\t\t\t\t\t\t),\n\t\t\t\t\t}],`,
+	},
+	{
 		from: `\t\t\tasync run(accessor: ServicesAccessor, session?: IActiveSession): Promise<void> {\n\t\t\t\tawait openCustomizationOverviewPage(`,
 		to: `\t\t\tasync run(accessor: ServicesAccessor, session?: IActiveSession): Promise<void> {\n\t\t\t\tif (CODEFORGE_CUSTOMIZATIONS_OPEN_SETTINGS) {\n\t\t\t\t\tawait accessor.get(ICommandService).executeCommand('codeforge.openSettings');\n\t\t\t\t\treturn;\n\t\t\t\t}\n\t\t\t\tawait openCustomizationOverviewPage(`,
 	},
@@ -984,6 +1008,79 @@ patchFile('src/vs/sessions/contrib/chat/browser/promptsService.ts', 'Sessions wi
 	{
 		from: `\tprotected override async getBuiltinPromptFiles(type: PromptsType, token: CancellationToken): Promise<readonly IBuiltinPromptPath[]> {\n\t\tif (type !== PromptsType.skill) {\n\t\t\treturn [];\n\t\t}\n\t\treturn this.getBuiltinSkillPaths();`,
 		to: `\tprotected override async getBuiltinPromptFiles(type: PromptsType, token: CancellationToken): Promise<readonly IBuiltinPromptPath[]> {\n\t\t// CodeForge: bundled vs/sessions/skills are not CodeForge skills.\n\t\tconst CODEFORGE_SKIP_BUILTIN_SESSION_SKILLS: boolean = true;\n\t\tif (CODEFORGE_SKIP_BUILTIN_SESSION_SKILLS || type !== PromptsType.skill) {\n\t\t\treturn [];\n\t\t}\n\t\treturn this.getBuiltinSkillPaths();`,
+	},
+]);
+
+// CodeForge Settings webview opens as a centered modal (like Preferences), not an editor split.
+patchFile('src/vs/workbench/contrib/webviewPanel/browser/webviewWorkbenchService.ts', 'Webview show options allow MODAL_GROUP', [
+	{
+		from: `import { GroupIdentifier } from '../../../common/editor.js';\nimport { DiffEditorInput } from '../../../common/editor/diffEditorInput.js';\nimport { EditorInput } from '../../../common/editor/editorInput.js';\nimport { IEditorGroup, IEditorGroupsService } from '../../../services/editor/common/editorGroupsService.js';\nimport { ACTIVE_GROUP_TYPE, IEditorService, SIDE_GROUP_TYPE } from '../../../services/editor/common/editorService.js';\n`,
+		to: `import { DiffEditorInput } from '../../../common/editor/diffEditorInput.js';\nimport { EditorInput } from '../../../common/editor/editorInput.js';\nimport { IEditorGroupsService } from '../../../services/editor/common/editorGroupsService.js';\nimport { IEditorService, PreferredGroup } from '../../../services/editor/common/editorService.js';\n`,
+	},
+	{
+		from: `export interface IWebViewShowOptions {\n\treadonly group?: IEditorGroup | GroupIdentifier | ACTIVE_GROUP_TYPE | SIDE_GROUP_TYPE;\n\treadonly preserveFocus?: boolean;\n}`,
+		to: `export interface IWebViewShowOptions {\n\t// PreferredGroup includes MODAL_GROUP so CodeForge Settings can open as a centered modal.\n\treadonly group?: PreferredGroup;\n\treadonly preserveFocus?: boolean;\n}`,
+	},
+	{
+		from: `\trevealWebview(\n\t\twebview: WebviewInput,\n\t\tgroup: IEditorGroup | GroupIdentifier | ACTIVE_GROUP_TYPE | SIDE_GROUP_TYPE,\n\t\tpreserveFocus: boolean\n\t): void;`,
+		to: `\trevealWebview(\n\t\twebview: WebviewInput,\n\t\tgroup: PreferredGroup,\n\t\tpreserveFocus: boolean\n\t): void;`,
+	},
+	{
+		from: `\tpublic revealWebview(\n\t\twebview: WebviewInput,\n\t\tgroup: IEditorGroup | GroupIdentifier | ACTIVE_GROUP_TYPE | SIDE_GROUP_TYPE,\n\t\tpreserveFocus: boolean\n\t): void {`,
+		to: `\tpublic revealWebview(\n\t\twebview: WebviewInput,\n\t\tgroup: PreferredGroup,\n\t\tpreserveFocus: boolean\n\t): void {`,
+	},
+]);
+
+patchFile('src/vs/workbench/api/browser/mainThreadWebviewPanels.ts', 'CodeForge Settings open as modal', [
+	{
+		from: `import { ACTIVE_GROUP, IEditorService, PreferredGroup, SIDE_GROUP } from '../../services/editor/common/editorService.js';\n`,
+		to: `import { ACTIVE_GROUP, IEditorService, MODAL_GROUP, PreferredGroup, SIDE_GROUP } from '../../services/editor/common/editorService.js';\n`,
+	},
+	{
+		from: `\tpublic $createWebviewPanel(\n\t\textensionData: extHostProtocol.WebviewExtensionDescription,\n\t\thandle: extHostProtocol.WebviewHandle,\n\t\tviewType: string,\n\t\tinitData: extHostProtocol.IWebviewInitData,\n\t\tshowOptions: extHostProtocol.WebviewPanelShowOptions,\n\t): void {\n\t\tconst targetGroup = this.getTargetGroupFromShowOptions(showOptions);`,
+		to: `\tpublic $createWebviewPanel(\n\t\textensionData: extHostProtocol.WebviewExtensionDescription,\n\t\thandle: extHostProtocol.WebviewHandle,\n\t\tviewType: string,\n\t\tinitData: extHostProtocol.IWebviewInitData,\n\t\tshowOptions: extHostProtocol.WebviewPanelShowOptions,\n\t): void {\n\t\t// CodeForge Settings: open as centered modal (same path as Preferences), not an editor split.\n\t\tconst targetGroup = viewType === 'codeforge.settings'\n\t\t\t? MODAL_GROUP\n\t\t\t: this.getTargetGroupFromShowOptions(showOptions);`,
+	},
+	{
+		from: `\tpublic $reveal(handle: extHostProtocol.WebviewHandle, showOptions: extHostProtocol.WebviewPanelShowOptions): void {\n\t\tconst webview = this.tryGetWebviewInput(handle);\n\t\tif (!webview || webview.isDisposed()) {\n\t\t\treturn;\n\t\t}\n\n\t\tconst targetGroup = this.getTargetGroupFromShowOptions(showOptions);\n\t\tthis._webviewWorkbenchService.revealWebview(webview, targetGroup, !!showOptions.preserveFocus);\n\t}`,
+		to: `\tpublic $reveal(handle: extHostProtocol.WebviewHandle, showOptions: extHostProtocol.WebviewPanelShowOptions): void {\n\t\tconst webview = this.tryGetWebviewInput(handle);\n\t\tif (!webview || webview.isDisposed()) {\n\t\t\treturn;\n\t\t}\n\n\t\tconst externalType = this.webviewPanelViewType.toExternal(webview.viewType);\n\t\tconst targetGroup = externalType === 'codeforge.settings'\n\t\t\t? MODAL_GROUP\n\t\t\t: this.getTargetGroupFromShowOptions(showOptions);\n\t\tthis._webviewWorkbenchService.revealWebview(webview, targetGroup, !!showOptions.preserveFocus);\n\t}`,
+	},
+]);
+
+// CodeForge Agents Window: use classic layout so Sessions (Agent) fills the center.
+patchFile('src/vs/sessions/browser/workbenchFactory.ts', 'Agents Window disables single-pane empty Auxiliary Bar', [
+	{
+		from: `import { getClientArea } from '../../base/browser/dom.js';\nimport { mainWindow } from '../../base/browser/window.js';\nimport { IConfigurationService } from '../../platform/configuration/common/configuration.js';\nimport { SyncDescriptor } from '../../platform/instantiation/common/descriptors.js';\nimport { ServiceCollection } from '../../platform/instantiation/common/serviceCollection.js';\nimport { ILogService } from '../../platform/log/common/log.js';\nimport { DOCK_DETAIL_PANEL_SETTING } from '../common/sessionConfig.js';\nimport { SinglePaneWorkbench } from './singlePaneWorkbench.js';\nimport { IWorkbenchOptions, Workbench } from './workbench.js';\n\n/**\n * Creates the Agents window workbench, choosing the single-pane variant when the\n * detail-panel setting is enabled on a non-phone viewport. Fixed at construction —\n * toggling the setting requires a window reload.\n */\nexport function createSessionsWorkbench(parent: HTMLElement, options: IWorkbenchOptions | undefined, serviceCollection: ServiceCollection, logService: ILogService): Workbench {\n\tconst configurationService = serviceCollection.get(IConfigurationService);\n\tconst isPhoneLayout = getClientArea(mainWindow.document.body).width < 640;\n\tconst singlePane = !(configurationService instanceof SyncDescriptor)\n\t\t&& !isPhoneLayout\n\t\t&& configurationService.getValue<boolean>(DOCK_DETAIL_PANEL_SETTING) === true;\n\treturn singlePane\n\t\t? new SinglePaneWorkbench(parent, options, serviceCollection, logService)\n\t\t: new Workbench(parent, options, serviceCollection, logService);\n}`,
+		to: `import { ILogService } from '../../platform/log/common/log.js';\nimport { ServiceCollection } from '../../platform/instantiation/common/serviceCollection.js';\nimport { IWorkbenchOptions, Workbench } from './workbench.js';\n\n/**\n * Creates the Agents window workbench.\n *\n * CodeForge: always use the classic layout so Agent (Sessions) fills the center.\n * Single-pane docks an empty Auxiliary Bar into the editor column\n * ("Drag a view here") and steals the main area.\n */\nexport function createSessionsWorkbench(parent: HTMLElement, options: IWorkbenchOptions | undefined, serviceCollection: ServiceCollection, logService: ILogService): Workbench {\n\treturn new Workbench(parent, options, serviceCollection, logService);\n}`,
+	},
+]);
+
+// CodeForge Agents Window: Sessions (Agent) fills the center; empty Auxiliary Bar stays hidden.
+patchFile('src/vs/sessions/browser/layoutPolicy.ts', 'Agents Window hides empty Auxiliary Bar', [
+	{
+		from: `\t\t\tcase 'tablet':\n\t\t\tcase 'desktop':\n\t\t\t\t// Tablet and desktop share the standard multi-part workbench defaults.\n\t\t\t\t// A dedicated tablet layout has not been designed yet.\n\t\t\t\treturn { sidebar: true, auxiliaryBar: true, panel: false, sessions: true, editor: false };`,
+		to: `\t\t\tcase 'tablet':\n\t\t\tcase 'desktop':\n\t\t\t\t// CodeForge: Agent lives in Sessions (center). Keep Auxiliary Bar hidden so\n\t\t\t\t// the empty "Drag a view here" pane does not steal the main area.\n\t\t\t\treturn { sidebar: true, auxiliaryBar: false, panel: false, sessions: true, editor: false };`,
+	},
+]);
+
+patchFile('src/vs/sessions/browser/workbench.ts', 'Agents Window part visibility defaults', [
+	{
+		from: `\tprotected readonly partVisibility: IPartVisibilityState = {\n\t\tsidebar: true,\n\t\tauxiliaryBar: true,\n\t\teditor: false,\n\t\tpanel: false,\n\t\tsessions: true,\n\t\tcustomViewGrid: false\n\t};`,
+		to: `\tprotected readonly partVisibility: IPartVisibilityState = {\n\t\tsidebar: true,\n\t\t// CodeForge: Agent is hosted in Sessions; empty Auxiliary Bar stays closed.\n\t\tauxiliaryBar: false,\n\t\teditor: false,\n\t\tpanel: false,\n\t\tsessions: true,\n\t\tcustomViewGrid: false\n\t};`,
+	},
+	{
+		from: `\tif (this.isSinglePaneLayoutEnabled) {\n\t\t\tthis.partVisibility.panel = savedPartVisibility.panel ?? this.partVisibility.panel;\n\t\t}\n\t}`,
+		to: `\tif (this.isSinglePaneLayoutEnabled) {\n\t\t\tthis.partVisibility.panel = savedPartVisibility.panel ?? this.partVisibility.panel;\n\t\t}\n\t\t// CodeForge: Agent is in Sessions. Never restore an empty Auxiliary Bar\n\t\t// ("Drag a view here") that would push the chat off center.\n\t\tthis.partVisibility.auxiliaryBar = false;\n\t}`,
+	},
+]);
+
+patchFile('src/vs/sessions/contrib/layout/browser/desktopSessionLayoutController.ts', 'Agents Window never auto-opens empty Auxiliary Bar', [
+	{
+		from: `\t\tif (this._hasActiveAuxViewContainers()) {\n\t\t\treturn;\n\t\t}\n\t\t// No active aux view containers. This is only a genuine "empty column" for a\n\t\t// workspace-less quick chat (Changes+Files permanently gated off). For a\n\t\t// workspace-backed session it is a transient startup/activation state (the\n\t\t// Files/Changes views gate on \`SessionHasWorkspaceContext\`, set async after\n\t\t// the session activates), and during early reload there is no active session\n\t\t// yet at all. Hiding in those transient cases collapses the restored-visible\n\t\t// side pane and, since this method only ever hides, it stays closed — the\n\t\t// reload flicker (opens then closes) and "Files not shown". So hide ONLY for\n\t\t// an actual quick chat; a real quick-chat switch still fires\n\t\t// \`onDidChangeActiveViewDescriptors\`, which re-runs this and hides then.\n\t\tconst activeSession = this._sessionsService.activeSession.get();\n\t\tif (activeSession?.isQuickChat?.get() !== true) {\n\t\t\treturn;\n\t\t}\n\t\tif (this._layoutService.isVisible(Parts.AUXILIARYBAR_PART)) {\n\t\t\t// Removing an empty column must not, as a side effect, pop the editor\n\t\t\t// open: the editor's visibility is governed by its own rules ([D3]/[D8]),\n\t\t\t// not by this cleanup. Suppress the docked swap-reveal for the hide.\n\t\t\tconst suppression = this._layoutService.suppressEditorPartAutoVisibility();\n\t\t\ttry {\n\t\t\t\tthis._hideAuxiliaryBarForRestore();\n\t\t\t} finally {\n\t\t\t\tsuppression.dispose();\n\t\t\t}\n\t\t}`,
+		to: `\t\tif (this._hasActiveAuxViewContainers()) {\n\t\t\treturn;\n\t\t}\n\t\t// CodeForge: always collapse an empty Auxiliary Bar so Agent stays centered.\n\t\t// Upstream only hid for quick chat (to avoid a Files restore race); here the\n\t\t// Agent is the primary surface and an empty "Drag a view here" column is worse.\n\t\tif (this._layoutService.isVisible(Parts.AUXILIARYBAR_PART)) {\n\t\t\tconst suppression = this._layoutService.suppressEditorPartAutoVisibility();\n\t\t\ttry {\n\t\t\t\tthis._hideAuxiliaryBarForRestore();\n\t\t\t} finally {\n\t\t\t\tsuppression.dispose();\n\t\t\t}\n\t\t}`,
+	},
+	{
+		from: `\tprivate _syncAuxiliaryBarVisibility(sessionResource: URI | undefined, hasWorkspace: boolean, isCreated: boolean): void {\n\t\t// [D3a] No resource / no workspace → do nothing.\n\t\tif (!sessionResource || !hasWorkspace) {\n\t\t\treturn;\n\t\t}\n\n\t\t// [D3b] New-session view: all uncreated sessions share one state.\n\t\tif (!isCreated) {\n\t\t\tif (this._newSessionViewState && !this._newSessionViewState.auxiliaryBarVisible) {\n\t\t\t\tthis._hideAuxiliaryBarForRestore();\n\t\t\t\treturn;\n\t\t\t}\n\t\t\tvoid this._openDefaultAuxiliaryBarContainer();\n\t\t\treturn;\n\t\t}\n\n\t\tconst savedState = this._viewStateBySession.get(sessionResource);\n\n\t\t// [D3c] Existing sessions are never auto-opened: hide unless explicitly left visible.\n\t\tif (!savedState || !savedState.auxiliaryBarVisible) {\n\t\t\tthis._hideAuxiliaryBarForRestore();\n\t\t\treturn;\n\t\t}\n\n\t\t// [D3c] Restore the user's last explicit choice, but only if that pane is still pinned.\n\t\tconst savedContainerId = savedState.auxiliaryBarActiveViewContainerId;\n\t\tif (savedContainerId && this._isAuxiliaryBarContainerPinned(savedContainerId)) {\n\t\t\tvoid this._viewsService.openViewContainer(savedContainerId, false);\n\t\t\treturn;\n\t\t}\n\n\t\tvoid this._openDefaultAuxiliaryBarContainer();\n\t}`,
+		to: `\tprivate _syncAuxiliaryBarVisibility(sessionResource: URI | undefined, _hasWorkspace: boolean, _isCreated: boolean): void {\n\t\tif (!sessionResource) {\n\t\t\treturn;\n\t\t}\n\n\t\t// CodeForge: Agent (Sessions) owns the center. Never auto-open the Auxiliary\n\t\t// Bar on session switch — an empty "Drag a view here" column steals the layout.\n\t\t// Users can still reveal Files/Changes manually via the side-pane toggle.\n\t\tthis._hideAuxiliaryBarForRestore();\n\t}`,
 	},
 ]);
 

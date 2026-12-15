@@ -642,6 +642,7 @@ export function getChatViewHtml(assets: ChatViewAssets): string {
             </svg>
             <span id="ctxPct">0%</span>
           </span>
+          <button type="button" class="icon-btn" id="settingsBtn" title="CodeForge Settings">⚙</button>
           <button class="send" id="sendButton" type="button" title="Send">↑</button>
         </div>
       </div>
@@ -1176,6 +1177,9 @@ export function getChatViewHtml(assets: ChatViewAssets): string {
     if (!composerBox.contains(e.target)) closeModeMenu();
   });
   modelChip.addEventListener('click', function () { vscode.postMessage({ type: 'configure' }); });
+  document.getElementById('settingsBtn').addEventListener('click', function () {
+    vscode.postMessage({ type: 'openSettings' });
+  });
   document.getElementById('attachBtn').addEventListener('click', function () {
     vscode.postMessage({ type: 'attachFiles' });
   });

@@ -13,6 +13,10 @@
  * folders. Skills, instructions, hooks and MCP in this window come from CodeForge.
  */
 export const CODEFORGE_AGENTS_WINDOW_SETTINGS: Readonly<Record<string, unknown>> = {
+	// Keep the session header Settings / Customize entry visible in Agents Window.
+	'chat.agentSessions.customizationEntryPoints': true,
+	// Agent fills the center; single-pane docks an empty Auxiliary Bar beside Sessions.
+	'sessions.layout.singlePaneDetailPanel': false,
 	'chat.useAgentSkills': false,
 	'chat.useAgentsMdFile': false,
 	'chat.useNestedAgentsMdFiles': false,

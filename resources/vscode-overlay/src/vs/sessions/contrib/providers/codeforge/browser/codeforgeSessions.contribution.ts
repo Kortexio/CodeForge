@@ -15,15 +15,12 @@ import { autorun, derived, IObservable } from '../../../../../base/common/observ
 import { ThemeIcon } from '../../../../../base/common/themables.js';
 import { localize, localize2 } from '../../../../../nls.js';
 import { IActionViewItemService } from '../../../../../platform/actions/browser/actionViewItemService.js';
-import { Action2, MenuId, registerAction2 } from '../../../../../platform/actions/common/actions.js';
+import { Action2, registerAction2 } from '../../../../../platform/actions/common/actions.js';
 import { ActionListItemKind, IActionListDelegate, IActionListItem } from '../../../../../platform/actionWidget/browser/actionList.js';
 import { IActionWidgetService } from '../../../../../platform/actionWidget/browser/actionWidget.js';
 import { ContextKeyExpr } from '../../../../../platform/contextkey/common/contextkey.js';
 import { IInstantiationService } from '../../../../../platform/instantiation/common/instantiation.js';
 import { IWorkbenchContribution, registerWorkbenchContribution2, WorkbenchPhase } from '../../../../../workbench/common/contributions.js';
-import { IsSessionsWindowContext } from '../../../../../workbench/common/contextkeys.js';
-import { ChatContextKeys } from '../../../../../workbench/contrib/chat/common/actions/chatContextKeys.js';
-import { ChatAgentLocation } from '../../../../../workbench/contrib/chat/common/constants.js';
 import { Menus } from '../../../../browser/menus.js';
 import { SessionProviderIdContext } from '../../../../common/contextkeys.js';
 import { ISessionContext } from '../../../../services/sessions/browser/sessionContext.js';
@@ -33,10 +30,10 @@ import { CODEFORGE_MODES, CODEFORGE_PERMISSIONS, CodeForgeMode, CodeForgePermiss
 import { CODEFORGE_PROVIDER_ID, CodeForgeSessionsProvider, registerHarnessStateChangedCommand } from './codeforgeSessionsProvider.js';
 
 const IsCodeForgeSession = ContextKeyExpr.equals(SessionProviderIdContext.key, CODEFORGE_PROVIDER_ID);
-const IsCodeForgeChatInput = ContextKeyExpr.and(IsCodeForgeSession, IsSessionsWindowContext, ChatContextKeys.location.isEqualTo(ChatAgentLocation.Chat));
 const MODE_PICKER_ID = 'sessions.codeforge.modePicker';
 const PERMISSION_PICKER_ID = 'sessions.codeforge.permissionPicker';
 
+// Mode/permission chips only on New Session. Active sessions host codeforge.chat, which has its own composer.
 registerAction2(class extends Action2 {
 	constructor() {
 		super({
@@ -45,7 +42,6 @@ registerAction2(class extends Action2 {
 			f1: false,
 			menu: [
 				{ id: Menus.NewSessionConfig, group: 'navigation', order: 0, when: IsCodeForgeSession },
-				{ id: MenuId.ChatInput, group: 'navigation', order: 1, when: IsCodeForgeChatInput },
 			],
 		});
 	}
@@ -60,7 +56,6 @@ registerAction2(class extends Action2 {
 			f1: false,
 			menu: [
 				{ id: Menus.NewSessionControl, group: 'navigation', order: 1, when: IsCodeForgeSession },
-				{ id: MenuId.ChatInputSecondary, group: 'navigation', order: 1, when: IsCodeForgeChatInput },
 			],
 		});
 	}
@@ -277,9 +272,7 @@ class CodeForgeSessionsContribution extends Disposable implements IWorkbenchCont
 		};
 
 		this._register(actionViewItemService.register(Menus.NewSessionConfig, MODE_PICKER_ID, modeChip));
-		this._register(actionViewItemService.register(MenuId.ChatInput, MODE_PICKER_ID, modeChip));
 		this._register(actionViewItemService.register(Menus.NewSessionControl, PERMISSION_PICKER_ID, permissionChip));
-		this._register(actionViewItemService.register(MenuId.ChatInputSecondary, PERMISSION_PICKER_ID, permissionChip));
 	}
 }
 

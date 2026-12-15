@@ -1,5 +1,5 @@
 /**
- * CodeForge AI Settings — Cursor-like editor panel
+ * CodeForge AI Settings — Cursor-like settings UI
  *
  * Tabs: Models · MCP · Guardrails · Agent · Profile · Benchmark · Plugins
  * - Models / MCP / Guardrails: catalog UIs (same surface the Settings TOC opens)
@@ -8,6 +8,7 @@
  * - Benchmark: calibrate weak vs strong model profiles (packaged harness suite)
  * - Plugins: marketplace (Discover / Featured) — Cursor Customize layout
  *
+ * Host opens this webview in MODAL_GROUP (centered overlay), not an editor split.
  * Quick model switch while coding stays on QuickPick (separate command).
  */
 
