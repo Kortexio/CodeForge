@@ -6,7 +6,7 @@ CodeForge is an open-source AI coding IDE built on Code-OSS (VS Code fork). It p
 
 - **License:** MIT
 - **Author:** Kortexio
-- **Version:** 0.3.3
+- **Version:** 0.3.4
 - **Primary source:** `extensions/codeforge/`
 
 ## Stack
