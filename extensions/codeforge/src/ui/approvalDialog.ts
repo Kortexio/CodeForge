@@ -140,7 +140,7 @@ export class ApprovalDialog {
 			`Tool: ${request.tool}`,
 			url ? `URL: ${url}` : '',
 			'',
-			'Allow the in-IDE browser? One grant covers navigate, click, type, and related browser tools. Desktop computer_* stays separate.',
+			'Allow the CodeForge browser (Playwright)? One grant covers navigate, click, type, and related browser tools. Desktop computer_* stays separate.',
 		]
 			.filter(Boolean)
 			.join('\n');

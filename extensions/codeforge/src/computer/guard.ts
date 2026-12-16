@@ -1,6 +1,6 @@
 /**
  * Computer-use availability and the per-turn grant.
- * allowAll / fullAgentFreedom do not grant this (see ApprovalPolicy).
+ * The per-turn grant is skipped when Allow all is on (see ApprovalPolicy.globalAllowAllEnabled).
  */
 
 import * as vscode from 'vscode';

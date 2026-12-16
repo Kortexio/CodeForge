@@ -161,6 +161,8 @@ export const BROWSER_CORE = [
 	'browser_type',
 	'browser_screenshot',
 	'browser_hover',
+	'browser_key',
+	'browser_mouse',
 	'browser_tabs',
 ] as const;
 

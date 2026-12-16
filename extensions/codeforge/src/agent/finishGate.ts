@@ -18,6 +18,8 @@ export const EFFECTFUL_TOOLS = new Set([
 	'browser_click',
 	'browser_type',
 	'browser_hover',
+	'browser_key',
+	'browser_mouse',
 	'computer_click',
 	'computer_type',
 	'computer_key',
@@ -257,7 +259,7 @@ export function decideSubmitAndExit(input: {
 		const listed = runtimeIssues.slice(0, 8).join('\n');
 		return {
 			action: 'continue',
-			detail: `verified=true but the in-IDE browser After-state has local app errors:\n${listed}`,
+			detail: `verified=true but the browser After-state has local app errors:\n${listed}`,
 		};
 	}
 	if (input.oracleNone) {
@@ -340,6 +342,8 @@ export const RUNTIME_OBSERVE_TOOLS = new Set([
 	'browser_click',
 	'browser_type',
 	'browser_hover',
+	'browser_key',
+	'browser_mouse',
 	'browser_tabs',
 ]);
 

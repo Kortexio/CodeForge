@@ -1,7 +1,10 @@
 /**
  * Pure apply_patch parser/applier (Cursor / OpenAI-style *** Begin Patch).
- * Used for gpt-* models; local/Qwen models keep edit/write only.
+ * gpt-* (non-OSS, non-gpt-4) stay patch-only. Strong non-gpt may expose patch
+ * alongside edit/write. Weak non-gpt keep edit/write only.
  */
+
+import type { ContractClass } from './modelProfile';
 
 export type PatchHunk =
 	| { type: 'add'; path: string; contents: string }
@@ -17,9 +20,23 @@ export type ApplyPatchResult =
 	| { ok: true; path: string; text: string; kind: 'add' | 'update' | 'delete' }
 	| { ok: false; error: string };
 
+/** Which mutate tools the model sees for this run. */
+export type MutationSurface = 'patch-only' | 'edit-write' | 'edit-write-patch';
+
 export function modelUsesApplyPatch(modelId: string): boolean {
 	const id = String(modelId || '').toLowerCase();
 	return id.includes('gpt-') && !id.includes('oss') && !id.includes('gpt-4');
+}
+
+/**
+ * Tool surface for mutations.
+ * gpt family → patch-only. Strong non-gpt → edit+write+patch. Weak → edit+write.
+ * Smoke that decides class must forceMutationSurface 'edit-write' so Qwen is not scored on apply_patch.
+ */
+export function mutationSurface(modelId: string, contractClass: ContractClass): MutationSurface {
+	if (modelUsesApplyPatch(modelId)) return 'patch-only';
+	if (contractClass === 'strong') return 'edit-write-patch';
+	return 'edit-write';
 }
 
 /** Parse patch text into hunks. Throws / returns error string on failure. */

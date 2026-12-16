@@ -26,6 +26,8 @@ describe('tool groups (phase 4)', () => {
 		expect(names).not.toContain('git_status');
 		expect(names).not.toContain('web_search');
 		expect(names).toContain('browser_navigate');
+		expect(names).toContain('browser_key');
+		expect(names).toContain('browser_mouse');
 		expect(names).not.toContain('browser_scroll');
 		expect(names).not.toContain('browser_close');
 		expect(names).not.toContain('computer_screenshot');

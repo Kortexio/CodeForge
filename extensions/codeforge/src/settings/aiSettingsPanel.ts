@@ -52,7 +52,10 @@ import {
 	defaultModelProfile,
 	loadModelProfile,
 	profileFilePath,
+	resolveContractClass,
+	resolveContractClassChoice,
 	saveModelProfile,
+	type ContractClassChoice,
 	type ModelProfile,
 	type ModelProfileRef,
 } from '../agent/modelProfile';
@@ -63,6 +66,7 @@ import {
 	guessHfRepoId,
 	knownNonThinkingPreset,
 } from '../agent/hfSamplingImport';
+import { migrateWeakModelModeToContractClass } from '../agent/contractClassMigration';
 
 export type AiSettingsTab =
 	| 'models'
@@ -168,6 +172,10 @@ export class AiSettingsPanel {
 	}
 
 	private calibrateBusy = false;
+	/** Stealth smoke (reps 1) currently running for this key, if any. */
+	private stealthSmokeKey: string | null = null;
+	private stealthCancel: vscode.CancellationTokenSource | undefined;
+	private readonly smokeAttemptedKey = 'codeforge.smokeAttempted';
 	private readonly webviewNonce = randomBytes(16).toString('base64');
 	private readonly freedomSnapshotKey = 'codeforge.ai.fullFreedom.snapshot';
 
@@ -181,8 +189,18 @@ export class AiSettingsPanel {
 	) {
 		this.panel = panel;
 		this.panel.iconPath = undefined;
+		migrateWeakModelModeToContractClass(
+			this.extensionContext,
+			this.store.getState().servers.map(s => ({ id: s.id, models: s.models }))
+		);
 		this.panel.webview.html = this.html(initialTab);
 		this.postState();
+		{
+			const st = this.store.getState();
+			if (st.activeServerId && st.activeModel) {
+				this.maybeStartStealthSmoke(st.activeServerId, st.activeModel);
+			}
+		}
 
 		this.disposables.push(
 			this.panel.webview.onDidReceiveMessage(async (msg: { type: string; [k: string]: unknown }) => {
@@ -203,6 +221,132 @@ export class AiSettingsPanel {
 		void this.panel.webview.postMessage({ type: 'selectTab', tab });
 	}
 
+	private smokeAttempted(): Record<string, boolean> {
+		return this.extensionContext.globalState.get<Record<string, boolean>>(this.smokeAttemptedKey) ?? {};
+	}
+
+	private markSmokeAttempted(serverId: string, model: string): void {
+		const next = { ...this.smokeAttempted(), [`${serverId}::${model}`]: true };
+		void this.extensionContext.globalState.update(this.smokeAttemptedKey, next);
+	}
+
+	private wasSmokeAttempted(serverId: string, model: string): boolean {
+		return !!this.smokeAttempted()[`${serverId}::${model}`];
+	}
+
+	/** Snapshot for the Models card: class select + stealth banner. */
+	private activeModelContractState(): {
+		serverId: string | null;
+		model: string | null;
+		choice: ContractClassChoice;
+		effective: 'weak' | 'strong';
+		calibrating: boolean;
+		showBanner: boolean;
+		smokeModel: string | null;
+	} {
+		const state = this.store.getState();
+		const serverId = state.activeServerId;
+		const model = state.activeModel;
+		if (!serverId || !model) {
+			return {
+				serverId: null,
+				model: null,
+				choice: 'auto',
+				effective: 'weak',
+				calibrating: false,
+				showBanner: false,
+				smokeModel: null,
+			};
+		}
+		const profile = loadModelProfile(serverId, model, {
+			createIfMissing: true,
+			applyHysteresis: false,
+		});
+		const choice = resolveContractClassChoice(profile.contractClass);
+		const effective = resolveContractClass(profile);
+		const smokeKey = `${serverId}::${model}`;
+		const calibrating = this.stealthSmokeKey === smokeKey;
+		const showBanner = choice === 'auto' && effective === 'weak';
+		return {
+			serverId,
+			model,
+			choice,
+			effective,
+			calibrating,
+			showBanner,
+			smokeModel: this.stealthSmokeKey ? this.stealthSmokeKey.split('::').slice(1).join('::') : null,
+		};
+	}
+
+	/**
+	 * Stealth smoke: reps 1, --weak off. No modal. Marks attempted so cancel/complete
+	 * does not re-fire on the next chip click.
+	 */
+	private maybeStartStealthSmoke(serverId: string, model: string): void {
+		const m = String(model || '').trim();
+		if (!serverId || !m) return;
+		if (!findBenchScript(this.extensionPath)) return;
+		const profile = loadModelProfile(serverId, m, {
+			createIfMissing: true,
+			applyHysteresis: false,
+		});
+		if (resolveContractClassChoice(profile.contractClass) !== 'auto') return;
+		const cal = profile.calibration;
+		if (cal && !cal.stale && (cal.classification === 'strong' || cal.classification === 'weak')) {
+			// Already classified (smoke or full bench) — do not re-run stealth.
+			this.markSmokeAttempted(serverId, m);
+			return;
+		}
+		if (this.wasSmokeAttempted(serverId, m)) return;
+		if (this.calibrateBusy) {
+			this.postState();
+			return;
+		}
+		this.markSmokeAttempted(serverId, m);
+		void this.runStealthSmoke({ serverId, model: m });
+	}
+
+	private async runStealthSmoke(opts: { serverId: string; model: string }): Promise<void> {
+		if (this.calibrateBusy) return;
+		this.calibrateBusy = true;
+		this.stealthSmokeKey = `${opts.serverId}::${opts.model}`;
+		this.stealthCancel = new vscode.CancellationTokenSource();
+		this.postState();
+		try {
+			await runModelProfileCalibration({
+				model: opts.model,
+				reps: 1,
+				serverId: opts.serverId,
+				extensionPath: this.extensionPath,
+				token: this.stealthCancel.token,
+				onLine: line => {
+					const noteworthy =
+						line.startsWith('===') ||
+						/^(PASS|FAIL|Merged|Wrote|# Calibration)/.test(line) ||
+						line.startsWith('| ');
+					if (noteworthy) {
+						this.panel.webview.postMessage({
+							type: 'stealthSmokeProgress',
+							message: line,
+							model: opts.model,
+						});
+					}
+				},
+			});
+		} finally {
+			this.calibrateBusy = false;
+			this.stealthSmokeKey = null;
+			this.stealthCancel?.dispose();
+			this.stealthCancel = undefined;
+			this.postState();
+			this.postProfileList();
+		}
+	}
+
+	private cancelStealthSmoke(): void {
+		this.stealthCancel?.cancel();
+	}
+
 	private postState() {
 		const state = this.store.getState();
 		void this.panel.webview.postMessage({
@@ -214,6 +358,7 @@ export class AiSettingsPanel {
 				available: !!findBenchScript(this.extensionPath),
 				busy: this.calibrateBusy,
 			},
+			modelContract: this.activeModelContractState(),
 		});
 	}
 
@@ -301,7 +446,6 @@ export class AiSettingsPanel {
 				const entries: Array<[keyof AgentPrefs, unknown]> = [
 					['enabled', next.enabled],
 					['mode', next.mode],
-					['weakModelMode', next.weakModelMode],
 					['collapseToolCards', next.collapseToolCards],
 					['autoApprove', next.autoApprove],
 					['autoApproveEdits', next.autoApproveEdits],
@@ -346,10 +490,15 @@ export class AiSettingsPanel {
 				if (server.apiKey === MASKED_SECRET || server.apiKey === undefined) {
 					server.apiKey = prev.apiKey;
 				}
+				const prevModels = new Set(prev.models || []);
+				const addedModels = (server.models || []).filter(m => !prevModels.has(m));
 				state.servers[idx] = server;
 				await this.store.save(state);
 				if (msg.notify) {
 					void vscode.window.showInformationMessage(`Saved "${server.name}"`);
+				}
+				for (const m of addedModels) {
+					this.maybeStartStealthSmoke(server.id, m);
 				}
 				return;
 			}
@@ -373,8 +522,40 @@ export class AiSettingsPanel {
 			}
 
 			case 'setActive': {
-				await this.store.setActiveModel(String(msg.serverId), String(msg.model));
-				void vscode.window.showInformationMessage(`Active model: ${String(msg.model)}`);
+				const serverId = String(msg.serverId);
+				const model = String(msg.model);
+				await this.store.setActiveModel(serverId, model);
+				void vscode.window.showInformationMessage(`Active model: ${model}`);
+				this.maybeStartStealthSmoke(serverId, model);
+				return;
+			}
+
+			case 'setContractClass': {
+				const serverId = String(msg.serverId || '').trim();
+				const model = String(msg.model || '').trim();
+				const choice = resolveContractClassChoice(msg.choice);
+				if (!serverId || !model) return;
+				const profile = loadModelProfile(serverId, model, {
+					createIfMissing: true,
+					applyHysteresis: false,
+				});
+				profile.contractClass = choice;
+				saveModelProfile(profile);
+				this.postState();
+				return;
+			}
+
+			case 'cancelStealthSmoke': {
+				this.cancelStealthSmoke();
+				return;
+			}
+
+			case 'openBenchmarkTab': {
+				const model = String(msg.model || '').trim();
+				this.selectTab('benchmark');
+				if (model) {
+					void this.panel.webview.postMessage({ type: 'preselectCalibrateModel', model });
+				}
 				return;
 			}
 
@@ -383,8 +564,10 @@ export class AiSettingsPanel {
 				const server = state.servers.find(s => s.id === serverId);
 				if (!server) return;
 				try {
+					const prevModels = new Set(server.models || []);
 					const { models, contextWindow, visionModels } = await fetchRemoteModels(server);
 					if (models.length) {
+						const newIds = models.filter(m => !prevModels.has(m));
 						server.models = Array.from(new Set([...models, ...server.models]));
 						let ctxNote = '';
 						if (contextWindow && contextWindow >= 2048) {
@@ -402,6 +585,10 @@ export class AiSettingsPanel {
 						void vscode.window.showInformationMessage(
 							`Loaded ${models.length} models from ${server.name}.${ctxNote}${visionNote}`
 						);
+						const active = state.activeServerId === serverId ? state.activeModel : null;
+						if (active && (newIds.includes(active) || !prevModels.has(active))) {
+							this.maybeStartStealthSmoke(serverId, active);
+						}
 					} else {
 						void vscode.window.showWarningMessage('No models returned. Check base URL / API key.');
 					}
@@ -1019,8 +1206,24 @@ export class AiSettingsPanel {
   }
   .badge.on { color: var(--btn-fg); background: var(--btn); border-color: transparent; }
   .card-body { padding: 14px; display: grid; gap: 12px; }
-  .row { display: grid; grid-template-columns: 140px 1fr; gap: 10px; align-items: center; }
-  .row label { color: var(--muted); font-size: 0.9em; }
+  .row { display: grid; grid-template-columns: 140px 1fr; gap: 10px; align-items: start; }
+  .row > label { color: var(--muted); font-size: 0.9em; padding-top: 8px; line-height: 1.2; }
+  .row > input,
+  .row > select { align-self: center; }
+  .contract-banner {
+    margin-top: 8px;
+    padding: 8px 10px;
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    background: color-mix(in srgb, var(--input) 80%, transparent);
+  }
+  .contract-calibrating {
+    display: flex;
+    gap: 8px;
+    flex-wrap: wrap;
+    align-items: center;
+    margin-top: 8px;
+  }
   input, select, textarea {
     width: 100%; border: 1px solid var(--input-border); background: var(--input);
     color: var(--input-fg); border-radius: 6px; padding: 7px 10px; font: inherit;
@@ -1221,7 +1424,7 @@ export class AiSettingsPanel {
 
     <section id="tab-agent" class="split ${tabActive('agent')}">
       <h1>Agent</h1>
-      <p class="subtitle">Same preferences as Settings → AI → Agent / Approvals / Context / Completion. Changes sync both ways. Web, browser, and computer tools are always on for Agent. Computer use still asks for a desktop grant each turn. Allow all does not skip that grant. Optional tool groups (git, wiki, media, files) stay in Settings.</p>
+      <p class="subtitle">Same preferences as Settings → AI → Agent / Approvals / Context / Completion. Changes sync both ways. Web, browser, and computer tools are always on for Agent. Allow all skips every approval, including the desktop grant and machine administration. Optional tool groups (git, wiki, media, files) stay in Settings.</p>
       <div class="card" id="agentForm"><div class="card-body">
         <div class="row"><label><input type="checkbox" id="agentEnabled" /> Enable AI Agent</label></div>
         <div class="row"><label>Mode</label>
@@ -1230,12 +1433,6 @@ export class AiSettingsPanel {
             <option value="explore">explore</option>
             <option value="plan">plan</option>
             <option value="agent">agent</option>
-          </select>
-        </div>
-        <div class="row"><label>Small-model harness</label>
-          <select id="agentWeakMode">
-            <option value="off">off (full tools)</option>
-            <option value="on">on (phase filter + tighter guards)</option>
           </select>
         </div>
         <div class="row"><label><input type="checkbox" id="agentCollapse" /> Collapse completed tool cards</label></div>
@@ -1412,6 +1609,15 @@ export class AiSettingsPanel {
   let governance = { skills: [], rules: [], policies: [], guardrails: [] };
   let agent = {};
   let calibrateMeta = { available: false, busy: false };
+  let modelContract = {
+    serverId: null,
+    model: null,
+    choice: 'auto',
+    effective: 'weak',
+    calibrating: false,
+    showBanner: false,
+    smokeModel: null,
+  };
   let lastCalibrateReport = '';
   let profileList = [];
   let profileDirty = false;
@@ -1482,7 +1688,7 @@ export class AiSettingsPanel {
   });
 
   function markAgentDirty() { agentDirty = true; }
-  ['agentEnabled','agentMode','agentWeakMode','agentCollapse','agentTrace','agentCheckpoint','agentHardCap','agentAutoApprove','agentAutoApproveEdits','agentPreviewEdits','agentShellSandbox','agentFullFreedom','agentTabCompletion']
+  ['agentEnabled','agentMode','agentCollapse','agentTrace','agentCheckpoint','agentHardCap','agentAutoApprove','agentAutoApproveEdits','agentPreviewEdits','agentShellSandbox','agentFullFreedom','agentTabCompletion']
     .forEach(id => {
       const el = document.getElementById(id);
       if (el) el.addEventListener('change', markAgentDirty);
@@ -1517,7 +1723,6 @@ export class AiSettingsPanel {
       prefs: {
         enabled: document.getElementById('agentEnabled').checked,
         mode: document.getElementById('agentMode').value,
-        weakModelMode: document.getElementById('agentWeakMode').value,
         collapseToolCards: document.getElementById('agentCollapse').checked,
         autoApprove,
         autoApproveEdits: document.getElementById('agentAutoApproveEdits').checked,
@@ -1576,8 +1781,6 @@ export class AiSettingsPanel {
       (agent.mode === 'ask' || agent.mode === 'plan' || agent.mode === 'explore')
         ? agent.mode
         : 'agent';
-    const weakMode = agent.weakModelMode === 'on' || agent.weakModelMode === 'force' ? 'on' : 'off';
-    document.getElementById('agentWeakMode').value = weakMode;
     document.getElementById('agentCollapse').checked = !!agent.collapseToolCards;
     document.getElementById('agentTrace').value = agent.traceLevel || 'basic';
     document.getElementById('agentCheckpoint').value = agent.agentCheckpointSteps ?? 30;
@@ -2104,11 +2307,27 @@ export class AiSettingsPanel {
       }
       return;
     }
+    if (e.data.type === 'preselectCalibrateModel') {
+      const sel = document.getElementById('calibrateModel');
+      if (sel && e.data.model) {
+        const opt = Array.from(sel.options).find(o => o.value === e.data.model);
+        if (opt) sel.value = e.data.model;
+      }
+      return;
+    }
+    if (e.data.type === 'stealthSmokeProgress') {
+      document.querySelectorAll('[data-contract-slot]').forEach(slot => {
+        const status = slot.querySelector('[data-smoke-status]');
+        if (status) status.textContent = e.data.message || 'Calibrating…';
+      });
+      return;
+    }
     if (e.data.type === 'state') {
       state = e.data.state;
       governance = e.data.governance || governance;
       agent = e.data.agent || agent;
       if (e.data.calibrate) calibrateMeta = e.data.calibrate;
+      if (e.data.modelContract) modelContract = e.data.modelContract;
       withPreservedScroll(() => {
         render();
         renderGov();
@@ -2258,6 +2477,87 @@ export class AiSettingsPanel {
     return card ? card.getAttribute('data-id') : null;
   }
 
+  function fillContractSlot(card, server) {
+    const row = card.querySelector('[data-contract-row]');
+    const slot = card.querySelector('[data-contract-slot]');
+    if (!row || !slot) return;
+    slot.innerHTML = '';
+    const isActive = server.id === state.activeServerId && !!state.activeModel;
+    const mc = modelContract;
+    const show =
+      isActive && mc.serverId === server.id && mc.model === state.activeModel;
+    row.style.display = show ? '' : 'none';
+    if (!show) return;
+
+    const sel = document.createElement('select');
+    sel.setAttribute('aria-label', 'I/O contract class');
+    sel.innerHTML =
+      '<option value="auto">Auto (benchmark)</option>' +
+      '<option value="weak">Weak</option>' +
+      '<option value="strong">Strong</option>';
+    sel.value = mc.choice === 'weak' || mc.choice === 'strong' ? mc.choice : 'auto';
+    sel.addEventListener('change', () => {
+      vscode.postMessage({
+        type: 'setContractClass',
+        serverId: server.id,
+        model: state.activeModel,
+        choice: sel.value,
+      });
+    });
+    slot.appendChild(sel);
+
+    const hint = document.createElement('div');
+    hint.className = 'hint';
+    const eff = mc.effective === 'strong' ? 'Strong' : 'Weak';
+    hint.textContent =
+      mc.choice === 'auto'
+        ? 'Effective: ' + eff + ' (from benchmark when fresh)'
+        : 'Effective: ' + eff + ' (fixed)';
+    slot.appendChild(hint);
+
+    if (mc.calibrating) {
+      const cal = document.createElement('div');
+      cal.className = 'contract-calibrating';
+      const status = document.createElement('span');
+      status.className = 'hint';
+      status.style.marginTop = '0';
+      status.setAttribute('data-smoke-status', '1');
+      status.textContent = 'Calibrating…';
+      const cancel = document.createElement('button');
+      cancel.type = 'button';
+      cancel.className = 'secondary';
+      cancel.textContent = 'Cancel';
+      cancel.addEventListener('click', () => vscode.postMessage({ type: 'cancelStealthSmoke' }));
+      cal.appendChild(status);
+      cal.appendChild(cancel);
+      slot.appendChild(cal);
+    }
+
+    if (mc.showBanner) {
+      const banner = document.createElement('div');
+      banner.className = 'contract-banner';
+      const text = document.createElement('div');
+      text.className = 'hint';
+      text.style.marginTop = '0';
+      text.textContent =
+        'This model is on the weak I/O contract. A 1-rep smoke is not enough to promote it, or has not finished yet. Run the full Benchmark (reps 3) to promote.';
+      const actions = document.createElement('div');
+      actions.className = 'actions';
+      actions.style.marginTop = '8px';
+      const open = document.createElement('button');
+      open.type = 'button';
+      open.className = 'secondary';
+      open.textContent = 'Open Benchmark';
+      open.addEventListener('click', () => {
+        vscode.postMessage({ type: 'openBenchmarkTab', model: state.activeModel });
+      });
+      actions.appendChild(open);
+      banner.appendChild(text);
+      banner.appendChild(actions);
+      slot.appendChild(banner);
+    }
+  }
+
   function syncCardActiveState(card, server) {
     const isActive = server.id === state.activeServerId;
     const head = card.querySelector('.card-head');
@@ -2280,6 +2580,7 @@ export class AiSettingsPanel {
       chip.classList.toggle('active', on);
       chip.setAttribute('aria-pressed', on ? 'true' : 'false');
     });
+    fillContractSlot(card, server);
   }
 
   function clearChildrenExcept(root, keep) {
@@ -2360,6 +2661,10 @@ export class AiSettingsPanel {
               <div class="hint">Click a model to make it active. Use QuickPick in the editor to switch while working.</div>
             </div>
           </div>
+          <div class="row" data-contract-row style="display:none">
+            <label>Class</label>
+            <div data-contract-slot></div>
+          </div>
           <div class="actions">
             <button class="primary" data-act="save">Save</button>
             <button class="secondary" data-act="toggle">\${server.enabled ? 'Disable' : 'Enable'}</button>
@@ -2402,6 +2707,7 @@ export class AiSettingsPanel {
         });
         modelsEl.appendChild(chip);
       });
+      fillContractSlot(card, server);
 
       const persistServer = () => {
         vscode.postMessage({ type: 'updateServer', server: readServer(card, server) });

@@ -38,7 +38,13 @@ import {
 	mentionsErrorFile,
 	toolNamesFor,
 } from '../../extensions/codeforge/src/agent/toolsets';
-import { parseBlockedClaim, specSelfCheckNote } from '../../extensions/codeforge/src/agent/nudges';
+import {
+	isCanvasScreenshotPunt,
+	luminanceGrid,
+	parseBlockedClaim,
+	specSelfCheckNote,
+	unsupportedEvidenceNote,
+} from '../../extensions/codeforge/src/agent/nudges';
 import {
 	appendProjectStatus,
 	buildDigest,
@@ -202,6 +208,37 @@ describe('whole-file read', () => {
 		expect(out).not.toContain('more: startLine');
 		expect(readCoversWholeFile(out)).toBe(false);
 		expect(readBodyIntact(out)).toBe(false);
+	});
+
+	it('strong contract returns the whole file when it fits, even if the call asked for 100 lines', () => {
+		const text = Array.from({ length: 200 }, (_, i) => `line ${i + 1}`).join('\n');
+		const out = formatFileRead({
+			path: 'src/main.ts',
+			text,
+			startLine: 1,
+			limit: 100,
+			wholeWhenFits: true,
+		});
+		expect(out).toContain('lines 1-200/200');
+		expect(out).toContain('line 200');
+		expect(readCoversWholeFile(out)).toBe(true);
+		expect(readBodyIntact(out)).toBe(true);
+	});
+
+	it('strong contract still returns one range when the file exceeds the cap', () => {
+		const line = 'a'.repeat(80);
+		const text = Array.from({ length: 2000 }, () => line).join('\n');
+		expect(text.length).toBeGreaterThan(READ_WHOLE_FILE_MAX_CHARS);
+		const out = formatFileRead({
+			path: 'huge.ts',
+			text,
+			startLine: 10,
+			limit: 80,
+			wholeWhenFits: true,
+		});
+		expect(out).toContain('lines 10-89/2000');
+		expect(out).not.toContain('exceeds the read cap');
+		expect(readCoversWholeFile(out)).toBe(false);
 	});
 
 	it('refuses a file over the character cap without a body or a next page', () => {
@@ -665,6 +702,25 @@ describe('nudges', () => {
 		expect(parseBlockedClaim('Resumo...\nblocked: falta o SDK .NET 9')).toBe('falta o SDK .NET 9');
 		expect(parseBlockedClaim('bloqueado: sem acesso à rede')).toBe('sem acesso à rede');
 		expect(parseBlockedClaim('not blocked here')).toBeUndefined();
+	});
+
+	it('rejects a blocked finish that punts a captured canvas to the user', () => {
+		expect(
+			isCanvasScreenshotPunt(
+				'browser tools cannot capture the canvas-based rendering (Three.js). Open the URL in your browser to test'
+			)
+		).toBe(true);
+		expect(isCanvasScreenshotPunt('falta o SDK .NET 9')).toBe(false);
+	});
+
+	it('rejects a finish that invents a coordinate or a move the screenshot did not show', () => {
+		const grid = '............\n............\n............\n............\n............\n............';
+		const shot = `Luminance grid (left to right):\n${grid}\n`;
+		expect(luminanceGrid(shot)).toBe(grid);
+		const lie = 'P1 se moveu de (2.5, 3.5) para (3.5, 3.5).';
+		expect(unsupportedEvidenceNote(lie, shot, { previous: grid, latest: grid })).toMatch(/2\.5, 3\.5/);
+		expect(unsupportedEvidenceNote(lie, `${shot} (2.5, 3.5) (3.5, 3.5)`, { previous: 'a', latest: 'b' })).toBeUndefined();
+		expect(unsupportedEvidenceNote('The build passed.', shot)).toBeUndefined();
 	});
 
 	it('spec self-check requires executing boundary values, not re-reading', () => {

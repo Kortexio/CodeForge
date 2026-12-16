@@ -35,7 +35,12 @@ import {
 	resolveReachableVisionRoute,
 	visionModelsForServer,
 } from '../agent/visionRouting';
-import { SessionStore, type MessageTimings, type SessionMessage } from '../sessions/sessionStore';
+import {
+	SessionStore,
+	type ChatSession,
+	type MessageTimings,
+	type SessionMessage,
+} from '../sessions/sessionStore';
 import { searchSessions, stateDbEnabled } from '../storage/stateDb';
 import { splitStructuredSummary, stripCheckpointForChat } from '../agent/structuredCompaction';
 import { getApprovalPolicy, PermissionLevel } from '../policy/approvalPolicy';
@@ -73,7 +78,7 @@ import {
 	generateAgentsMd,
 	loadAgentsMdForPrompt,
 } from '../agent/projectInstructions';
-import { isWeakModel, resolveWeakModelMode } from '../agent/weakModelProfile';
+import { loadModelProfile, resolveContractClass } from '../agent/modelProfile';
 import {
 	createProtocolAggregator,
 	flushRunTelemetry,
@@ -202,6 +207,8 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
 	private _runs = new Map<string, ChatRun>();
 	private _runScope = new AsyncLocalStorage<ChatRun>();
 	private _viewedSessionId: string | null = null;
+	/** Last workspace root the chat UI was bound to (rebind on Add Folder / root change). */
+	private _boundWorkspaceRoot: string | null | undefined = undefined;
 	private _slotQueue: Array<{ run: ChatRun; text: string; mode?: AgentMode }> = [];
 	private _bridge: VSCodeAIBridge;
 	private _store: AiSettingsStore;
@@ -549,6 +556,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
 			this.pushConfig();
 		});
 		void this.refreshNotepadNotes().then(() => this.pushConfig());
+		this._boundWorkspaceRoot = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath ?? null;
 		getEditJournal().onDidChange(() => {
 			void this.refreshEditSummary();
 		});
@@ -558,6 +566,9 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
 				const rel = this.workspaceRelative(editor.document.uri);
 				if (!rel) return;
 				this._recentFiles = [rel, ...this._recentFiles.filter(f => f !== rel)].slice(0, 10);
+			}),
+			vscode.workspace.onDidChangeWorkspaceFolders(() => {
+				void this.rebindChatToWorkspace();
 			})
 		);
 		vscode.workspace.onDidChangeConfiguration(e => {
@@ -974,11 +985,116 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
 
 	private async restoreActiveSessionIfNeeded(): Promise<void> {
 		if (this._messages.length || this._currentSessionId) return;
-		const activeId = this._sessions.getActiveId();
-		const session = (activeId && this._sessions.get(activeId)) || this._sessions.latest();
+		const session = this.sessionForCurrentWorkspace();
 		if (session?.messages.length) {
 			await this.loadSession(session.id);
 		}
+	}
+
+	/** Active / latest session that belongs to the current workspace root. */
+	private sessionForCurrentWorkspace(): ChatSession | undefined {
+		const root = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
+		const forWs = this._sessions.list({ workspaceOnly: true });
+		const activeId = this._sessions.getActiveId();
+		if (activeId) {
+			const active = forWs.find(s => s.id === activeId);
+			if (active) return active;
+			const raw = this._sessions.get(activeId);
+			if (raw && root && raw.workspaceFolder && raw.workspaceFolder !== root) {
+				/* global active pointer from another folder — ignore */
+			} else if (raw && forWs.some(s => s.id === raw.id)) {
+				return raw;
+			}
+		}
+		return forWs[0];
+	}
+
+	/**
+	 * Add Folder / root change keeps the same Extension Host. Rebind the Agent chat
+	 * to this workspace's session so the previous project's conversation does not stick.
+	 */
+	private async rebindChatToWorkspace(): Promise<void> {
+		const folders = vscode.workspace.workspaceFolders ?? [];
+		const root = folders[0]?.uri.fsPath ?? null;
+		const folderSet = new Set(folders.map(f => f.uri.fsPath));
+		const rootChanged = root !== this._boundWorkspaceRoot;
+		const viewed = this._viewedSessionId ? this._sessions.get(this._viewedSessionId) : undefined;
+		const viewedMissing =
+			!!viewed?.workspaceFolder && folderSet.size > 0 && !folderSet.has(viewed.workspaceFolder);
+		if (!rootChanged && !viewedMissing) {
+			this.filterOpenTabsForWorkspace(root ?? undefined);
+			this.pushTabs();
+			this.pushConfig();
+			return;
+		}
+		this._boundWorkspaceRoot = root;
+		this.filterOpenTabsForWorkspace(root ?? undefined);
+
+		void agentsMdExists().then(v => {
+			this._hasAgentsMd = v;
+			this.pushConfig();
+		});
+		void this.refreshNotepadNotes().then(() => this.pushConfig());
+
+		if (this.anyRunning()) {
+			void vscode.window.showWarningMessage(
+				'Workspace folders changed while the agent is running. Stop the agent to switch the chat to this folder.'
+			);
+			this.pushTabs();
+			this.pushConfig();
+			return;
+		}
+
+		const viewedOk =
+			!!viewed &&
+			(!root || !viewed.workspaceFolder || viewed.workspaceFolder === root) &&
+			!viewedMissing;
+		if (viewedOk) {
+			this.pushTabs();
+			this.pushConfig();
+			this.updateView();
+			return;
+		}
+
+		const session = this.sessionForCurrentWorkspace();
+		if (session?.messages.length) {
+			await this.loadSession(session.id, { reveal: false });
+			return;
+		}
+
+		// Empty chat for this folder — do not wipe another workspace's active map entry
+		// (setActiveId uses the current root only).
+		this.stopPython();
+		this._currentSessionId = null;
+		this._messages = [];
+		this._timeline = [];
+		this._queue.clear();
+		this._running = false;
+		this._cancelled = false;
+		this._abort?.abort();
+		this._abort = undefined;
+		this._currentTurn = 0;
+		this._contextUsage = null;
+		this._editSummary = null;
+		this._pendingAttachments = [];
+		this._turnReasoning = '';
+		this._turnTimings = undefined;
+		void this._sessions.setActiveId(null);
+		if (this._view) this._view.title = 'Agent';
+		this.updateView();
+		this.pushQueue();
+		this.pushConfig();
+		this.pushTabs();
+	}
+
+	private filterOpenTabsForWorkspace(root: string | undefined): void {
+		this._openSessionIds = this._openSessionIds.filter(id => {
+			const s = this._sessions.get(id);
+			if (!s) return false;
+			if (!root) return true;
+			return !s.workspaceFolder || s.workspaceFolder === root;
+		});
+		this.persistOpenTabs();
 	}
 
 	private async maybeResumeForContinue(task: string): Promise<void> {
@@ -1583,13 +1699,17 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
 	}
 
 	private detectWeakHarness(
-		_server?: { baseUrl?: string; numCtx?: number } | null,
-		_model?: string | null
+		server?: { id?: string; baseUrl?: string; numCtx?: number } | null,
+		model?: string | null
 	): boolean {
-		const mode = resolveWeakModelMode(
-			vscode.workspace.getConfiguration('codeforge.ai').get<string>('weakModelMode')
-		);
-		return isWeakModel({}, mode);
+		const serverId = server?.id?.trim();
+		const modelId = model?.trim();
+		if (!serverId || !modelId) return false;
+		const profile = loadModelProfile(serverId, modelId, {
+			createIfMissing: true,
+			applyHysteresis: false,
+		});
+		return resolveContractClass(profile) === 'weak';
 	}
 
 	private pushConfig() {

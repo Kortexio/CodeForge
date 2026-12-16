@@ -1,7 +1,12 @@
 /**
  * Unit checks for apply_patch parser/applier.
  */
-import { applyUpdateToText, modelUsesApplyPatch, parsePatch } from './applyPatch';
+import {
+	applyUpdateToText,
+	modelUsesApplyPatch,
+	mutationSurface,
+	parsePatch,
+} from './applyPatch';
 
 function assert(cond: boolean, msg: string): void {
 	if (!cond) throw new Error(msg);
@@ -11,6 +16,14 @@ assert(modelUsesApplyPatch('gpt-5.1'), 'gpt uses patch');
 assert(!modelUsesApplyPatch('gpt-4o'), 'gpt-4 excluded');
 assert(!modelUsesApplyPatch('qwen3.6-35b'), 'qwen no patch');
 assert(!modelUsesApplyPatch('gpt-oss-120b'), 'oss no patch');
+
+assert(mutationSurface('gpt-5.1', 'strong') === 'patch-only', 'gpt → patch-only');
+assert(mutationSurface('gpt-5.1', 'weak') === 'patch-only', 'gpt weak still patch-only');
+assert(
+	mutationSurface('qwen3.6-35b', 'strong') === 'edit-write-patch',
+	'strong qwen → edit-write-patch'
+);
+assert(mutationSurface('qwen3.6-35b', 'weak') === 'edit-write', 'weak qwen → edit-write');
 
 const parsed = parsePatch(`*** Begin Patch
 *** Update File: src/a.ts

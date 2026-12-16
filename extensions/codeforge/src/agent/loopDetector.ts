@@ -37,6 +37,8 @@ export const EFFECTFUL_TOOL_NAMES = [
 	'browser_navigate',
 	'browser_click',
 	'browser_type',
+	'browser_key',
+	'browser_mouse',
 	'browser_snapshot',
 	'browser_screenshot',
 ] as const;

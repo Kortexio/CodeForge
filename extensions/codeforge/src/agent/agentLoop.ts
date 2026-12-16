@@ -30,7 +30,13 @@ import {
 	updateTokenCalibration,
 } from './contextOverflow';
 import { buildToolSystemContract, toolDescription } from './toolContracts';
-import { markThinkingSupported, resolveProfileForRun, type ModelProfile } from './modelProfile';
+import {
+	markThinkingSupported,
+	resolveContractClass,
+	resolveProfileForRun,
+	type ContractClass,
+	type ModelProfile,
+} from './modelProfile';
 import { promptPartBreakdown } from './promptParts';
 import { applyHarnessKnobs, learnedHarnessBlock, loadHarnessArtifact } from './harnessRevision';
 import { stampForProfile } from './harnessFingerprint';
@@ -171,14 +177,20 @@ import {
 	ACK_ECHO_NOTE,
 	EMPTY_TURN_NOTE,
 	finalReplyNote,
-	LENGTH_CAP_NOTE,
 	LENGTH_CAP_SUMMARY_NOTE,
+	lengthCapNote,
 	oracleRejectNote,
 	parseBlockedClaim,
+	isCanvasScreenshotPunt,
+	CANVAS_SCREENSHOT_BLOCKED_NOTE,
+	CANVAS_SCREENSHOT_REQUIRED_NOTE,
+	isUserInputPunt,
+	CANVAS_INPUT_NOTE,
+	luminanceGrid,
+	unsupportedEvidenceNote,
 	runtimeVerifyNote,
 	specSelfCheckNote,
-	TRUNCATED_TOOL_JSON_FINAL_NOTE,
-	TRUNCATED_TOOL_JSON_NOTE,
+	truncatedToolJsonNote,
 	CLOSED_EXPLORE_EFFECT_NOTE,
 	IDENTICAL_STALL_RECOVERY,
 	repeatedExploreRefusal,
@@ -352,9 +364,10 @@ export function oracleNote(result: OracleResult, reason: string): string {
 import { applyEdit, bestSimilarScore, closestWindow, numberedExcerpt, readLinePrefixStripped } from './editTool';
 import {
 	applyPatchHunk,
-	modelUsesApplyPatch,
+	mutationSurface,
 	parsePatch,
 	pathsRequiringRead,
+	type MutationSurface,
 } from './applyPatch';
 
 function dotnetCommandLine(args: Record<string, unknown>): string {
@@ -378,6 +391,8 @@ const MUTATING = new Set([
 	'browser_click',
 	'browser_type',
 	'browser_hover',
+	'browser_key',
+	'browser_mouse',
 	'browser_tabs',
 	'computer_screenshot',
 	'computer_click',
@@ -1346,6 +1361,44 @@ export const AGENT_TOOLS = [
 	{
 		type: 'function' as const,
 		function: {
+			name: 'browser_key',
+			description: toolDescription('browser_key'),
+			parameters: {
+				type: 'object',
+				properties: {
+					key: { type: 'string', description: 'Enter, Space, Escape, ArrowUp, or a character such as w' },
+					action: { type: 'string', description: 'press | down | up | hold' },
+					times: { type: 'number', description: 'Repeat press. Max 30.' },
+					hold_ms: { type: 'number', description: 'Hold duration when action is hold. Default 200, max 3000.' },
+				},
+				required: ['key'],
+			},
+		},
+	},
+	{
+		type: 'function' as const,
+		function: {
+			name: 'browser_mouse',
+			description: toolDescription('browser_mouse'),
+			parameters: {
+				type: 'object',
+				properties: {
+					action: { type: 'string', description: 'click | move | down | up | drag | wheel' },
+					x: { type: 'number' },
+					y: { type: 'number' },
+					to_x: { type: 'number' },
+					to_y: { type: 'number' },
+					button: { type: 'string', description: 'left | right | middle' },
+					dx: { type: 'number' },
+					dy: { type: 'number' },
+				},
+				required: ['action', 'x', 'y'],
+			},
+		},
+	},
+	{
+		type: 'function' as const,
+		function: {
 			name: 'browser_tabs',
 			description: toolDescription('browser_tabs'),
 			parameters: {
@@ -1849,17 +1902,21 @@ function toolsForRound(
 	skillCatalog?: string,
 	shellCmdExeHints = true,
 	/** The run's workspace: search_history reads this workspace's sessions only. */
-	historyRoot?: string
+	historyRoot?: string,
+	contractClass: ContractClass = 'weak',
+	surface: MutationSurface = 'edit-write'
 ): typeof AGENT_TOOLS {
 	const registry = getToolRegistry();
 	const catalog = skillCatalog ?? formatSkillCatalogForTool();
-	const usePatch = modelId ? modelUsesApplyPatch(modelId) : false;
+	const patchOnly = surface === 'patch-only';
+	const hidePatch = surface === 'edit-write';
+	const descKnobs = { shellCmdExeHints, contractClass };
 	const native = AGENT_TOOLS.filter(t => {
 		if (!activeToolNames.has(t.function.name)) return false;
 		if (t.function.name === 'search_history' && !includeHistorySearch(historyRoot)) return false;
-		// gpt-* (non-oss): expose apply_patch, hide edit/write. Others: hide apply_patch.
-		if (usePatch && (t.function.name === 'edit' || t.function.name === 'write')) return false;
-		if (!usePatch && t.function.name === 'apply_patch') return false;
+		// patch-only (gpt): apply_patch, hide edit/write. edit-write: hide patch. edit-write-patch: all three.
+		if (patchOnly && (t.function.name === 'edit' || t.function.name === 'write')) return false;
+		if (hidePatch && t.function.name === 'apply_patch') return false;
 		return true;
 	}).map(t => {
 		if (t.function.name === 'shell') {
@@ -1867,7 +1924,16 @@ function toolsForRound(
 				...t,
 				function: {
 					...t.function,
-					description: toolDescription('shell', { shellCmdExeHints }),
+					description: toolDescription('shell', descKnobs),
+				},
+			} as (typeof AGENT_TOOLS)[number];
+		}
+		if (t.function.name === 'read' || t.function.name === 'write' || t.function.name === 'edit') {
+			return {
+				...t,
+				function: {
+					...t.function,
+					description: toolDescription(t.function.name, descKnobs),
 				},
 			} as (typeof AGENT_TOOLS)[number];
 		}
@@ -2068,8 +2134,15 @@ export interface AgentLoopOptions {
 	depth?: number;
 	/** Sub-runs started by this turn's delegate_task calls, settled when their wave ends. Set by the turn. */
 	subRuns?: SubRunRecord[];
-	/** Weak-model harness for this run (auto-detected or forced). */
+	/**
+	 * @deprecated Prefer forceContractClass / profile.contractClass.
+	 * When true without forceContractClass, forces the weak I/O class.
+	 */
 	weakProfile?: boolean;
+	/** Override effective contract class (smoke / calibrate arms). */
+	forceContractClass?: ContractClass;
+	/** Override mutate tool surface (smoke measures edit+write without apply_patch). */
+	forceMutationSurface?: MutationSurface;
 	/**
 	 * Plan mode: allow explore + wiki tools only (no production writes/shell mutators).
 	 */
@@ -2104,6 +2177,14 @@ export interface AgentLoopOptions {
 const PLAN_MODE_TOOLS = new Set<string>(PLAN_ALLOWED_TOOLS);
 const ASK_MODE_TOOLS = new Set<string>(ASK_ALLOWED_TOOLS);
 const EXPLORE_MODE_TOOLS = new Set<string>(EXPLORE_ALLOWED_TOOLS);
+
+/** Effective I/O class for this run. forceContractClass and the legacy weakProfile flag win. */
+function contractClassOf(opts: AgentLoopOptions): ContractClass {
+	if (opts.forceContractClass) return opts.forceContractClass;
+	if (opts.weakProfile === true) return 'weak';
+	if (opts.weakProfile === false) return 'strong';
+	return opts.modelProfile ? resolveContractClass(opts.modelProfile) : 'weak';
+}
 
 export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string> {
 	const checkpointSize = opts.maxSteps ?? 30;
@@ -2157,7 +2238,6 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 	const mcp = getMcp();
 	const mcpTools = mcp?.listTools() ?? [];
 	const governance = getGovernanceStore();
-	const weakProfile = opts.weakProfile === true;
 	const loadedProfile: ModelProfile =
 		opts.modelProfile ??
 		resolveProfileForRun(opts.serverId || 'default', opts.model, opts.sampling);
@@ -2187,6 +2267,10 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 	if (modelProfile.toolTransport === 'text' && opts.proseToolsOnly !== false) {
 		opts.proseToolsOnly = true;
 	}
+	const contractClass = contractClassOf(opts);
+	const mutateSurface: MutationSurface =
+		opts.forceMutationSurface ?? mutationSurface(opts.model, contractClass);
+	const weakProfile = contractClass === 'weak';
 	const largeFileLines = modelProfile.mutations.largeFileExistingLines;
 	const writeMaxLines = modelProfile.mutations.writeMaxContentLines;
 	const gates = new GuardrailSession(governance.runtimeConfig({ weakProfile }));
@@ -2210,9 +2294,7 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 		? skillsMatchingHints(governance.getState().skills, agentMode.skillHints).map(s => s.id)
 		: [];
 	const forceSkills = [
-		...(weakProfile && modelProfile.prompt.forcedWeakSkill
-			? ['skill.harness-weak-models']
-			: []),
+		...(weakProfile ? ['skill.harness-weak-models'] : []),
 		...hintedSkillIds,
 	];
 	const forcedSkillSection = buildForcedSkillSection(forceSkills);
@@ -2220,7 +2302,10 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 		? `MCP: ${mcpTools.length} tool(s) available via mcp_call (server__tool). Read the tool schema under ${mcpDescriptorsDir()} before mcp_call.`
 		: '';
 	const agentsMdSection = await loadAgentsMdForPrompt();
-	const governanceSection = governance.buildPromptSection(opts.task, { charBudget: 1800 });
+	const governanceSection = governance.buildPromptSection(opts.task, {
+		charBudget: 1800,
+		contractClass,
+	});
 	const devServerUrl = vscode.workspace
 		.getConfiguration('codeforge.ai')
 		.get<string>('devServerUrl')
@@ -2276,6 +2361,7 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 	const toolContract = buildToolSystemContract(seedActiveTools, {
 		renameSearchRule: modelProfile.prompt.renameSearchRule,
 		shellCmdExeHints: modelProfile.prompt.shellCmdExeHints,
+		contractClass,
 	});
 	const frozenShellHints = modelProfile.prompt.shellCmdExeHints;
 
@@ -2288,7 +2374,9 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 		: opts.exploreOnly
 		? [
 				'### EXPLORE MODE (active)',
-				'Find answers in the repo with retrieve, then one full read of each hit file. search is a follow-up for a known symbol.',
+				weakProfile
+					? 'Find answers in the repo with retrieve, then one full read of each hit file. search is a follow-up for a known symbol.'
+					: 'Find answers in the repo with retrieve, then one full read of each hit file. A file that fits comes back whole; do not page it. Batch independent reads of different paths in one step.',
 				'Do not write, edit, delete, or run shell/dotnet.',
 				'Return a short findings summary and cite paths as path:startLine-endLine.',
 			].join('\n')
@@ -2331,7 +2419,9 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 			seedActiveTools.has('skill') ? 'Call `skill` for playbooks.' : '',
 			seedActiveTools.has('todo_write') ? 'Use todo_write for multi-step work.' : '',
 			seedActiveTools.has('delegate_task')
-				? 'Use delegate_task mode explore for a broad search across the repo. The tool returns the report, not the files it read. A focused lookup uses retrieve, then one read of each hit.'
+				? weakProfile
+					? 'Use delegate_task mode explore for a broad search across the repo. The tool returns the report, not the files it read. A focused lookup uses retrieve, then one read of each hit.'
+					: 'Use delegate_task mode explore for a broad search across the repo. The tool returns the report, not the files it read. A focused lookup uses retrieve, then one full read of each hit. A file that fits comes back whole.'
 				: '',
 		]
 			.filter(Boolean)
@@ -2572,6 +2662,17 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 	let uiChangeCount = 0;
 	/** Consecutive browser act results with UI UNCHANGED. */
 	let unchangedStreak = 0;
+	/** browser_screenshot returned this run (canvas pixels live in that image). */
+	let sawBrowserScreenshot = false;
+	/** One refusal when a blocked finish punts a captured canvas frame to the user. */
+	let canvasScreenshotNudges = 0;
+	/** One refusal when the model tells the user to click or focus the canvas. */
+	let canvasInputNudges = 0;
+	/** Tool outputs this turn, used to reject a finish that invents measurements. */
+	let evidenceBlob = '';
+	let prevShotGrid: string | undefined;
+	let lastShotGrid: string | undefined;
+	let evidenceNudges = 0;
 	/** Consecutive model rounds with no progress (think / refused explore / UI unchanged). */
 	let noEffectRounds = 0;
 	let statusUpdated = false;
@@ -3116,7 +3217,9 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 						opts.model,
 						frozenSkillCatalog,
 						frozenShellHints,
-						opts.workspaceRoot
+						opts.workspaceRoot,
+						contractClass,
+						mutateSurface
 					),
 					buildVerificationLedger()
 				);
@@ -3268,7 +3371,9 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 				opts.model,
 				frozenSkillCatalog,
 				frozenShellHints,
-				opts.workspaceRoot
+				opts.workspaceRoot,
+				contractClass,
+				mutateSurface
 			);
 			if (!protocolSizedOnce) {
 				protocolSizedOnce = true;
@@ -3444,15 +3549,16 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 							preview: errText.slice(0, 2000),
 						})
 					);
-					const note =
+					const note = truncatedToolJsonNote(
+						contractClass,
+						mutateSurface,
 						truncatedToolRetries >= 3
-							? TRUNCATED_TOOL_JSON_FINAL_NOTE
-							: TRUNCATED_TOOL_JSON_NOTE;
+					);
 					messages.push({ role: 'user', content: note });
 					opts.onStatus?.(
 						truncatedToolRetries >= 3
-							? 'Invalid tool JSON — last retry with a tiny edit…'
-							: 'Invalid tool JSON — asking for a smaller edit…'
+							? 'Invalid tool JSON — last retry with a shorter mutation…'
+							: 'Invalid tool JSON — asking for a shorter mutation…'
 					);
 					opts.onActivity?.({
 						kind: 'checkpoint',
@@ -3736,7 +3842,10 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 					}
 					if (lengthTruncationNudges < TOOL_LENGTH_RETRIES && step + 1 <= stepBudget) {
 						lengthTruncationNudges += 1;
-						messages.push({ role: 'user', content: LENGTH_CAP_NOTE });
+						messages.push({
+							role: 'user',
+							content: lengthCapNote(contractClass, mutateSurface),
+						});
 						opts.onActivity?.({
 							kind: 'checkpoint',
 							label: 'Truncated tool args — retry smaller tool',
@@ -3781,7 +3890,9 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 					lengthTruncationNudges += 1;
 					emitProtocol('lengthExits', '1');
 					messages.push({ role: 'assistant', content: clipData(content || '(truncated)', 1500) });
-					const note = partialTool ? LENGTH_CAP_NOTE : LENGTH_CAP_SUMMARY_NOTE;
+					const note = partialTool
+						? lengthCapNote(contractClass, mutateSurface)
+						: LENGTH_CAP_SUMMARY_NOTE;
 					if (!partialTool) preferShortCompletion = true;
 					trace?.info('harness', String(note.length));
 					messages.push({ role: 'user', content: note });
@@ -3870,6 +3981,63 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 
 				// Done is decided by the oracle: after changes, build/test must be green (or the model says blocked).
 				const blocked = parseBlockedClaim(summary);
+				const evidenceNote = unsupportedEvidenceNote(summary, evidenceBlob, {
+					previous: prevShotGrid,
+					latest: lastShotGrid,
+				});
+				if (evidenceNote && evidenceNudges < 1 && step + 1 < stepBudget && !opts.askMode) {
+					evidenceNudges += 1;
+					messages.push({ role: 'assistant', content: summary });
+					messages.push({ role: 'user', content: evidenceNote });
+					opts.onActivity?.({
+						kind: 'checkpoint',
+						label: 'Finish refused — claim is not in the tool results',
+						detail: 'evidence only',
+					});
+					opts.onStatus?.('State only what a tool result showed.');
+					continue;
+				}
+				if (
+					isUserInputPunt(summary) &&
+					canvasInputNudges < 1 &&
+					step + 1 < stepBudget &&
+					!opts.askMode
+				) {
+					canvasInputNudges += 1;
+					messages.push({ role: 'assistant', content: summary });
+					messages.push({ role: 'user', content: CANVAS_INPUT_NOTE });
+					opts.onActivity?.({
+						kind: 'checkpoint',
+						label: 'Finish refused — send the key',
+						detail: 'browser_key clicks the canvas and holds the key',
+					});
+					opts.onStatus?.('Call browser_key. Do not ask the user to click the canvas.');
+					continue;
+				}
+				const visualPunt = isCanvasScreenshotPunt(blocked ?? summary);
+				if (visualPunt && step + 1 < stepBudget && !opts.askMode) {
+					const needShot = !sawBrowserScreenshot && canvasScreenshotNudges < 1;
+					const useShot = sawBrowserScreenshot && canvasScreenshotNudges < 2;
+					if (needShot || useShot) {
+						canvasScreenshotNudges += 1;
+						messages.push({ role: 'assistant', content: summary });
+						messages.push({
+							role: 'user',
+							content: sawBrowserScreenshot
+								? CANVAS_SCREENSHOT_BLOCKED_NOTE
+								: CANVAS_SCREENSHOT_REQUIRED_NOTE,
+						});
+						opts.onActivity?.({
+							kind: 'checkpoint',
+							label: sawBrowserScreenshot
+								? 'Finish refused — use the screenshot'
+								: 'Finish refused — screenshot the canvas',
+							detail: 'canvas pixels are in browser_screenshot',
+						});
+						opts.onStatus?.('Call browser_screenshot. Do not ask the user to open the URL.');
+						continue;
+					}
+				}
 				// Exploration-only then prose: refuse finish (structural tool counts — not user-phrase matchers).
 				if (
 					finishAgentTurn({
@@ -5007,14 +5175,27 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 						clipToolOutput
 					),
 				});
+				if (success) {
+					evidenceBlob = `${evidenceBlob}\n${output}`.slice(-12_000);
+					if (name === 'browser_screenshot') {
+						const grid = luminanceGrid(output);
+						if (grid) {
+							prevShotGrid = lastShotGrid;
+							lastShotGrid = grid;
+						}
+					}
+				}
+				if (name === 'browser_screenshot' && success) sawBrowserScreenshot = true;
 				if (name === 'browser_screenshot' || name === 'computer_screenshot') {
 					const shot = consumePendingVision();
 					if (success && shot && opts.visionCapable) {
+						const mime = /^data:([^;,]+)/.exec(shot)?.[1] || 'image/png';
 						messages.push({
 							role: 'user',
-							content: buildUserContent('Screenshot from the tool above.', [
-								{ mime: 'image/png', dataUrl: shot },
-							]),
+							content: buildUserContent(
+								'Screenshot from the tool above. Canvas and WebGL pixels are in this image. The text snapshot does not describe them.',
+								[{ mime, dataUrl: shot }]
+							),
 						});
 					}
 				}
@@ -5869,13 +6050,16 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 						continue;
 					}
 					if (!computerTurnGranted(computerTurnId)) {
+						if (getApprovalPolicy().globalAllowAllEnabled()) {
+							grantComputerTurn(computerTurnId);
+						} else {
 						const approval = await ApprovalDialog.show({
 					sessionTitle: opts.sessionTitle,
 							tool: 'computer_session',
 							arguments: {},
 							risk: 'high',
 							reason:
-								'This turn may control the mouse and keyboard of this PC until it ends. That bypasses the shell sandbox. Allow all does not cover this.',
+								'This turn may control the mouse and keyboard of this PC until it ends. That bypasses the shell sandbox.',
 						});
 						if (!approval.approved) {
 							await flushLane();
@@ -5889,19 +6073,21 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 							continue;
 						}
 						grantComputerTurn(computerTurnId);
+						}
 					}
 				} else if (isSystemTool(name)) {
 					const sys = systemToolApproval(name, args);
-					const autoOk = sys.autoApprovable && (gateApproved || getApprovalPolicy().isAutoApproved(name));
+					const policy = getApprovalPolicy();
+					const autoOk =
+						policy.globalAllowAllEnabled() ||
+						(sys.autoApprovable && (gateApproved || policy.isAutoApproved(name)));
 					if (sys.needed && !autoOk) {
 						const approval = await ApprovalDialog.show({
 					sessionTitle: opts.sessionTitle,
 							tool: name,
 							arguments: summarizeArgs(name, args),
 							risk: sys.risk,
-							reason: sys.autoApprovable
-								? describeSystemCall(name, args)
-								: `${describeSystemCall(name, args)}. This changes the machine outside the workspace; Allow all does not cover it.`,
+							reason: describeSystemCall(name, args),
 						});
 						trace?.record({
 							type: 'approval',
@@ -6389,7 +6575,9 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 					opts.model,
 					frozenSkillCatalog,
 					frozenShellHints,
-					opts.workspaceRoot
+					opts.workspaceRoot,
+					contractClass,
+					mutateSurface
 				),
 				'none'
 			);
@@ -6782,7 +6970,7 @@ async function executeToolCall(
 				return await browser.browserNavigate(String(args.url));
 			case 'browser_snapshot': {
 				const snap = await browser.browserSnapshot();
-				return `URL: ${snap.url}\nTitle: ${snap.title}\n\n${snap.text}\n\n(Snapshot is the source of truth for the next click/type.)`;
+				return `URL: ${snap.url}\nTitle: ${snap.title}\n\n${snap.text}\n\n(Snapshot is the source of truth for the next click/type. Canvas and WebGL pixels are only in browser_screenshot.)`;
 			}
 			case 'browser_click':
 				return await browser.browserClick(String(args.selector));
@@ -6792,8 +6980,28 @@ async function executeToolCall(
 				return await browser.browserScreenshot(opts.sessionId ?? undefined);
 			case 'browser_hover':
 				return await browser.browserHover(String(args.selector ?? ''));
+			case 'browser_key':
+				return await browser.browserKey(String(args.key ?? ''), {
+					action: args.action ? String(args.action) : undefined,
+					times: args.times != null ? Number(args.times) : undefined,
+					holdMs: args.hold_ms != null ? Number(args.hold_ms) : undefined,
+				});
+			case 'browser_mouse':
+				return await browser.browserMouse({
+					action: args.action ? String(args.action) : undefined,
+					x: args.x != null ? Number(args.x) : undefined,
+					y: args.y != null ? Number(args.y) : undefined,
+					toX: args.to_x != null ? Number(args.to_x) : undefined,
+					toY: args.to_y != null ? Number(args.to_y) : undefined,
+					button: args.button ? String(args.button) : undefined,
+					dx: args.dx != null ? Number(args.dx) : undefined,
+					dy: args.dy != null ? Number(args.dy) : undefined,
+				});
 			case 'browser_tabs':
-				return await browser.browserTabs(String(args.action ?? 'list'));
+				return await browser.browserTabs(
+					String(args.action ?? 'list'),
+					args.id ? String(args.id) : undefined
+				);
 			case 'computer_screenshot':
 				return await computer.computerScreenshot(opts.sessionId ?? undefined);
 			case 'computer_click':
@@ -7002,6 +7210,10 @@ async function executeToolCall(
 					const modeRaw = String(args.mode ?? 'general').toLowerCase();
 					const wantExplore = modeRaw === 'explore';
 					const wantPlan = modeRaw === 'plan';
+					const parentClass = contractClassOf(opts);
+					const parentSurface: MutationSurface =
+						opts.forceMutationSurface ?? mutationSurface(opts.model, parentClass);
+					const parentWeak = parentClass === 'weak';
 					// Each sub-run owns its journal: its writes go through a bridge view that records in
 					// `childJournal`, and settleSubRuns() merges or reverts them when the wave ends.
 					// Governance stays shared and read-only.
@@ -7017,8 +7229,12 @@ async function executeToolCall(
 						bridge: opts.bridge.withJournal(childJournal),
 						subRuns: undefined,
 						task: wantExplore
-							? `${String(args.task)}\n\n(Explore mode: read-only. Start with retrieve. Read each file once, in full. End with findings and path:startLine-endLine cites.)`
+							? parentWeak
+								? `${String(args.task)}\n\n(Explore mode: read-only. Start with retrieve. Read each file once, in full. End with findings and path:startLine-endLine cites.)`
+								: `${String(args.task)}\n\n(Explore mode: read-only. Start with retrieve. Read each file once, in full when it fits. Do not page a file that fits. End with findings and path:startLine-endLine cites.)`
 							: String(args.task),
+						forceContractClass: parentClass,
+						forceMutationSurface: parentSurface,
 						history: args.context
 							? [{ role: 'user', content: String(args.context) }]
 							: [],
@@ -7116,6 +7332,7 @@ async function executeToolCall(
 					arguments: args,
 					abortSignal: opts.abortSignal,
 					similarEdit: opts.modelProfile?.mutations.similarEditMatch !== false,
+					readWholeWhenFits: contractClassOf(opts) === 'strong',
 				});
 				return result.success ? result.output : `Error: ${result.error ?? 'failed'}`;
 			}

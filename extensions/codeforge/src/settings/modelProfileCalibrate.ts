@@ -10,11 +10,14 @@ import * as os from 'os';
 import * as path from 'path';
 import * as vscode from 'vscode';
 import { benchProcessEnv } from './benchSpawn';
-import { resolveWeakModelMode, type WeakModelMode } from '../agent/weakModelProfile';
 
-/** Calibrate and revise measure the harness the chat runs (`codeforge.ai.weakModelMode`). */
-function chatWeakMode(): WeakModelMode {
-	return resolveWeakModelMode(vscode.workspace.getConfiguration('codeforge.ai').get('weakModelMode'));
+/**
+ * Calibrate/revise always measure the strong edit+write surface (`--weak off`).
+ * Classification decides whether chat later uses weak or strong contracts.
+ * The deprecated global weakModelMode setting is no longer the measurement arm.
+ */
+function calibrateWeakArm(): 'off' {
+	return 'off';
 }
 
 export type CalibrateOpts = {
@@ -121,7 +124,7 @@ export function runModelProfileCalibration(opts: CalibrateOpts): Promise<Calibra
 		String(reps),
 		'--skipBuild',
 		'--weak',
-		chatWeakMode(),
+		calibrateWeakArm(),
 	];
 	if (opts.serverId) {
 		args.push('--server', opts.serverId);
@@ -355,7 +358,7 @@ export function runHarnessRevision(opts: CalibrateOpts): Promise<CalibrateResult
 		: path.join(path.resolve(benchDir, '..'), 'extensions', 'codeforge');
 	const repoRoot = packaged ? extRoot : path.resolve(benchDir, '..');
 	const extOut = path.join(extRoot, 'out');
-	const args = [bench, 'revise', '--model', model, '--reps', String(reps), '--skipBuild', '--weak', chatWeakMode()];
+	const args = [bench, 'revise', '--model', model, '--reps', String(reps), '--skipBuild', '--weak', calibrateWeakArm()];
 	if (opts.serverId) args.push('--server', opts.serverId);
 
 	return new Promise(resolve => {

@@ -4,7 +4,10 @@
  */
 
 import * as vscode from 'vscode';
+import { getArtifactStore } from '../storage/artifacts';
+import { setPendingVision } from './visionHandoff';
 import {
+	CANVAS_FRAME_NOTE,
 	collectIssueLinesFromSummary,
 	formatActionWithObservation,
 	preferLoopbackHostname,
@@ -14,7 +17,25 @@ import {
 const MISSING =
 	'Integrated browser tools are unavailable. Enable the in-IDE browser (workbench.browser.enableChatTools). Do not install Playwright in the workspace.';
 
-export type WorkbenchInvoker = (name: string, input: Record<string, unknown>) => Promise<string>;
+export type WorkbenchToolResult = {
+	text: string;
+	image?: { mime: string; data: Uint8Array };
+};
+
+export type WorkbenchInvoker = (
+	name: string,
+	input: Record<string, unknown>
+) => Promise<string | WorkbenchToolResult>;
+
+/** A missing workbench tool. A missing page id is a different error and must stay visible. */
+export function isMissingBrowserToolError(message: string): boolean {
+	if (/page ["'][^"']+["'] not found/i.test(message)) return false;
+	if (/no browser page found/i.test(message)) return false;
+	if (/no page id provided/i.test(message)) return false;
+	return /unknown tool|not (?:a )?registered|enableChatTools|tool .* not found|\bunavailable\b/i.test(
+		message
+	);
+}
 
 let pageId: string | undefined;
 let lastState: PageState = { url: '', title: '', text: '' };
@@ -26,19 +47,46 @@ export function setWorkbenchInvokerForTests(invoker: WorkbenchInvoker | undefine
 	lastState = { url: '', title: '', text: '' };
 }
 
-function textFromToolResult(result: vscode.LanguageModelToolResult): string {
-	const parts = result.content ?? [];
-	return parts
-		.map(part => {
-			if (part instanceof vscode.LanguageModelTextPart) return part.value;
-			const value = (part as { value?: unknown }).value;
-			return typeof value === 'string' ? value : '';
-		})
-		.join('');
+function asToolResult(raw: string | WorkbenchToolResult): WorkbenchToolResult {
+	return typeof raw === 'string' ? { text: raw } : raw;
 }
 
-async function invoke(name: string, input: Record<string, unknown>): Promise<string> {
-	if (invokerOverride) return invokerOverride(name, input);
+export function toolResultFromParts(
+	parts: ReadonlyArray<{ value?: unknown; mimeType?: string; data?: Uint8Array }>
+): WorkbenchToolResult {
+	let text = '';
+	let image: WorkbenchToolResult['image'];
+	for (const part of parts) {
+		if (typeof part.value === 'string') {
+			text += part.value;
+			continue;
+		}
+		const mime = part.mimeType;
+		const data = part.data;
+		if (!image && mime?.startsWith('image/') && data && data.byteLength > 0) {
+			image = { mime, data };
+		}
+	}
+	return { text, image };
+}
+
+function textFromToolResult(result: vscode.LanguageModelToolResult): WorkbenchToolResult {
+	const parts = result.content ?? [];
+	return toolResultFromParts(
+		parts.map(part => {
+			if (part instanceof vscode.LanguageModelTextPart) return { value: part.value };
+			const dataPart = part as { mimeType?: string; data?: Uint8Array; value?: unknown };
+			return {
+				value: typeof dataPart.value === 'string' ? dataPart.value : undefined,
+				mimeType: dataPart.mimeType,
+				data: dataPart.data,
+			};
+		})
+	);
+}
+
+async function invoke(name: string, input: Record<string, unknown>): Promise<WorkbenchToolResult> {
+	if (invokerOverride) return asToolResult(await invokerOverride(name, input));
 	const lm = vscode.lm;
 	if (!lm?.invokeTool) throw new Error(MISSING);
 	try {
@@ -49,9 +97,7 @@ async function invoke(name: string, input: Record<string, unknown>): Promise<str
 		return textFromToolResult(result);
 	} catch (err) {
 		const msg = err instanceof Error ? err.message : String(err);
-		if (/not found|unknown tool|not (?:a )?registered|enableChatTools|unavailable/i.test(msg)) {
-			throw new Error(MISSING);
-		}
+		if (isMissingBrowserToolError(msg)) throw new Error(MISSING);
 		throw err;
 	}
 }
@@ -78,7 +124,7 @@ function stateFromSummary(summary: string, urlHint?: string): PageState {
 
 async function readPage(urlHint?: string): Promise<PageState> {
 	if (!pageId) throw new Error('No in-IDE browser page. Call browser_navigate first.');
-	const summary = await invoke('read_page', { pageId });
+	const summary = (await invoke('read_page', { pageId })).text;
 	const state = stateFromSummary(summary, urlHint);
 	lastState = state;
 	return state;
@@ -91,16 +137,35 @@ function targetArgs(selector: string): Record<string, string> {
 	return { selector, element: selector };
 }
 
+async function openOrNavigate(target: string): Promise<string> {
+	if (!pageId) {
+		try {
+			rememberPage((await invoke('list_browser_pages', {})).text);
+		} catch {
+			/* no pages yet */
+		}
+	}
+	try {
+		const opened = pageId
+			? await invoke('navigate_page', { pageId, type: 'url', url: target })
+			: await invoke('open_browser_page', { url: target });
+		return opened.text;
+	} catch (err) {
+		const msg = err instanceof Error ? err.message : String(err);
+		if (!pageId || !/not found/i.test(msg)) throw err;
+		pageId = undefined;
+		return (await invoke('open_browser_page', { url: target })).text;
+	}
+}
+
 export async function navigate(url: string): Promise<string> {
 	const target = preferLoopbackHostname(url);
 	const before = lastState;
-	const opened = pageId
-		? await invoke('navigate_page', { pageId, type: 'url', url: target })
-		: await invoke('open_browser_page', { url: target });
+	const opened = await openOrNavigate(target);
 	rememberPage(opened);
 	if (!pageId) {
 		try {
-			rememberPage(await invoke('list_browser_pages', {}));
+			rememberPage((await invoke('list_browser_pages', {})).text);
 		} catch {
 			/* open may have failed before a page existed */
 		}
@@ -161,13 +226,45 @@ export async function hover(selector: string): Promise<string> {
 	});
 }
 
-export async function screenshot(): Promise<string> {
+export async function screenshot(sessionId?: string): Promise<string> {
 	if (!pageId) throw new Error('No in-IDE browser page. Call browser_navigate first.');
 	const before = lastState;
 	const shot = await invoke('screenshot_page', { pageId });
-	const after = await readPage();
+	const lines: string[] = [];
+	if (shot.image) {
+		const dataUrl = `data:${shot.image.mime};base64,${Buffer.from(shot.image.data).toString('base64')}`;
+		setPendingVision(dataUrl);
+		try {
+			const artifact = await getArtifactStore().create(
+				'screenshot',
+				`browser-${Date.now()}.jpg`,
+				Buffer.from(shot.image.data),
+				sessionId
+			);
+			lines.push(
+				`Captured the in-IDE browser page (${shot.image.mime}, ${shot.image.data.byteLength} bytes) as artifact ${artifact.id} at ${artifact.path}.`
+			);
+		} catch (err) {
+			const msg = err instanceof Error ? err.message : String(err);
+			lines.push(
+				`Captured the in-IDE browser page (${shot.image.mime}, ${shot.image.data.byteLength} bytes). Artifact save failed: ${msg}`
+			);
+		}
+	} else if (shot.text.trim()) {
+		lines.push(shot.text.trim());
+	} else {
+		lines.push('Captured the in-IDE browser page.');
+	}
+	lines.push(CANVAS_FRAME_NOTE);
+	let after = lastState;
+	try {
+		after = await readPage();
+	} catch (err) {
+		const msg = err instanceof Error ? err.message : String(err);
+		lines.push(`Accessibility snapshot failed: ${msg}`);
+	}
 	return formatActionWithObservation({
-		actionLine: shot.trim() || 'Captured the in-IDE browser page.',
+		actionLine: lines.join('\n'),
 		before,
 		after,
 		warnIfUnchanged: false,
@@ -175,8 +272,10 @@ export async function screenshot(): Promise<string> {
 }
 
 export async function listPages(): Promise<string> {
-	const listed = await invoke('list_browser_pages', {});
-	return listed.trim() || '(no in-IDE browser pages)';
+	const listed = (await invoke('list_browser_pages', {})).text;
+	const text = listed.trim() || '(no in-IDE browser pages)';
+	rememberPage(text);
+	return text;
 }
 
 export async function integratedBrowserReady(): Promise<boolean> {

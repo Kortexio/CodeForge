@@ -1412,6 +1412,7 @@ async function cmdCalibrate(flags) {
 		applyCalibrationFromStats,
 		candidateToolTransport,
 		classifyCalibration,
+		resolveContractClassChoice,
 		MIN_REPS_FOR_TRANSPORT_CHANGE,
 	} = require(path.join(LAYOUT.extOut, 'agent', 'modelProfile.js'));
 	const { decideCandidate, decideCostCandidate, assertLedger } = require(path.join(
@@ -1751,7 +1752,17 @@ async function cmdCalibrate(flags) {
 		}
 
 		const passRate = chosen.passes / chosen.runs;
-		let profile = startProfile;
+		const calStats = {
+			passRate,
+			badArgsRate: chosen.badArgsRate,
+			lengthExits: chosen.lengthExits,
+			totalRuns: chosen.runs,
+			nativeToolCalls: chosen.native,
+		};
+		const classification = classifyCalibration(calStats);
+		// Re-read so a Class fix mid-smoke is respected for knobs.
+		let profile = loadModelProfile(serverId, model, { applyHysteresis: false });
+		const userClassChoice = resolveContractClassChoice(profile.contractClass);
 		profile.calibration = {
 			at: new Date().toISOString(),
 			suite: suite.join(','),
@@ -1763,26 +1774,30 @@ async function cmdCalibrate(flags) {
 				nativeToolCalls: chosen.native / chosen.runs,
 				lengthExits: chosen.lengthExits / chosen.runs,
 			},
+			classification,
 		};
-		const { profile: next, classification } = applyCalibrationFromStats(profile, {
-			passRate,
-			badArgsRate: chosen.badArgsRate,
-			lengthExits: chosen.lengthExits,
-			totalRuns: chosen.runs,
-			nativeToolCalls: chosen.native,
-		});
-		profile = next;
-		profile.calibration.classification = classification;
-		profile.calibration.contract = contractFingerprint();
-		profile.thinking = {
-			...profile.thinking,
-			...(typeof probe.supported === 'boolean' ? { supported: probe.supported } : {}),
-			toolRounds: false,
-			escalate: escalateOn,
-		};
-		if (toolTransport === 'text') profile.toolTransport = 'text';
-		else delete profile.toolTransport;
-		profile.loop = { ...profile.loop, exploreCap: exploreCapOn, stallThreshold: stallKept };
+		// Knobs (weak/strong mutations, thinking, transport, loop) only while Class is still Auto.
+		// Fixed weak/strong keeps user choice; classification is always recorded above.
+		if (userClassChoice === 'auto') {
+			const applied = applyCalibrationFromStats(profile, calStats);
+			profile = applied.profile;
+			profile.calibration = {
+				...profile.calibration,
+				classification,
+				contract: contractFingerprint(),
+			};
+			profile.thinking = {
+				...profile.thinking,
+				...(typeof probe.supported === 'boolean' ? { supported: probe.supported } : {}),
+				toolRounds: false,
+				escalate: escalateOn,
+			};
+			if (toolTransport === 'text') profile.toolTransport = 'text';
+			else delete profile.toolTransport;
+			profile.loop = { ...profile.loop, exploreCap: exploreCapOn, stallThreshold: stallKept };
+		} else {
+			profile.calibration.contract = contractFingerprint();
+		}
 		saveModelProfile(profile);
 		const capKnob = `exploreCap=${weakMode === 'on' ? 'weak harness' : exploreCapOn ? 'on' : 'off'} stallThreshold=${stallKept}`;
 		const knobs =

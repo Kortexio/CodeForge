@@ -274,6 +274,11 @@ export type ModelProfile = {
 		forcedWeakSkill: boolean;
 	};
 	/**
+	 * User choice for this model: auto (bench decides), weak, or strong.
+	 * Omitted / unknown → auto. Install default is auto with no classification → weak.
+	 */
+	contractClass?: ContractClassChoice;
+	/**
 	 * How tool calls are transported:
 	 * - native: server parses tool_calls (default; strong models)
 	 * - text: tools described in prompt; model emits XML/`tool_calls` in content; CodeForge parses
@@ -483,6 +488,37 @@ export type CalibrationStats = {
 };
 
 export type CalibrationClass = 'weak' | 'strong';
+
+/** User override for the I/O contract class of one model. */
+export type ContractClassChoice = 'auto' | 'weak' | 'strong';
+
+/** Effective contract class for a run (texts, tool surface, gates). */
+export type ContractClass = 'weak' | 'strong';
+
+/**
+ * Normalize a stored / UI value. Unknown → auto.
+ * Legacy weakModelMode: on/force → weak; off/auto → auto.
+ */
+export function resolveContractClassChoice(raw: unknown): ContractClassChoice {
+	const v = String(raw ?? 'auto').toLowerCase();
+	if (v === 'weak' || v === 'on' || v === 'force') return 'weak';
+	if (v === 'strong') return 'strong';
+	return 'auto';
+}
+
+/**
+ * Effective I/O class for this profile.
+ * User weak/strong wins over bench and hysteresis. Auto uses calibration when fresh.
+ */
+export function resolveContractClass(profile: ModelProfile): ContractClass {
+	const choice = resolveContractClassChoice(profile.contractClass);
+	if (choice === 'weak') return 'weak';
+	if (choice === 'strong') return 'strong';
+	const cal = profile.calibration;
+	if (!cal || cal.stale || cal.classification !== 'strong') return 'weak';
+	if (profile.prompt.forcedWeakSkill) return 'weak';
+	return 'strong';
+}
 
 /**
  * Classify from protocol + pass rate — not from model name.
