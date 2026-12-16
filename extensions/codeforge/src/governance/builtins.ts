@@ -140,6 +140,17 @@ export function builtinPolicies(): PolicyItem[] {
 			content:
 				'After a failed build, work on the reported errors (targeted read/fix) until the build succeeds.',
 		},
+		{
+			id: 'policy.evidence-only',
+			kind: 'policy',
+			title: 'Evidence only',
+			description: 'Final claims must match a tool result from this turn',
+			enabled: true,
+			builtin: true,
+			updatedAt: now(),
+			content:
+				'State only what a tool result in this turn shows. A luminance grid, an exit code, or a file body is the fact. Do not say a character moved, a screen changed, or a test passed unless that result shows the change. A coordinate or measurement that is absent from the tool results is not a result. If the user contradicts a claim, the tool result wins. Do not ask the user to click, focus, or open the page.',
+		},
 	];
 }
 

@@ -9,6 +9,8 @@
 Built on [Code-OSS](https://github.com/microsoft/vscode). Your models. Your machine. No Docker. No vendor lock-in.
 
 > **Download:** [Latest Windows installer](https://github.com/Kortexio/CodeForge/releases/latest) · **Source:** [`extensions/codeforge/`](extensions/codeforge/)
+>
+> Windows installers are code-signed by the [SignPath Foundation](https://signpath.org/).
 
 ---
 

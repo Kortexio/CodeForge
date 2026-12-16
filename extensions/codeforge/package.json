@@ -351,7 +351,7 @@
             "on"
           ],
           "default": "off",
-          "markdownDescription": "Small-model harness: **on** = phase tool filtering + tighter guardrails; **off** = full tool surface (default). Legacy values: `force`→on, `auto`→off. Per-model knobs: [CodeForge Settings → Profile](command:codeforge.openSettings?%5B%22profile%22%5D); calibrate via [Benchmark](command:codeforge.openSettings?%5B%22benchmark%22%5D)."
+          "markdownDescription": "**Deprecated.** Per-model I/O class lives under [CodeForge Settings → Models](command:codeforge.openSettings?%5B%22models%22%5D) (`Class`: Auto / Weak / Strong). Legacy **on** migrates existing profiles to Weak once; **off** leaves Auto. Full calibrate: [Benchmark](command:codeforge.openSettings?%5B%22benchmark%22%5D)."
         },
         "codeforge.ai.collapseToolCards": {
           "type": "boolean",
@@ -421,7 +421,7 @@
         "codeforge.ai.fullAgentFreedom": {
           "type": "boolean",
           "default": false,
-          "markdownDescription": "Maximum autonomy: unrestricted shell sandbox, **Allow all** (`codeforge.ai.allowAll`), auto-approve file edits and browser tools, and session shell auto-approve. Desktop computer_* still asks. Use only on trusted machines and workspaces."
+          "markdownDescription": "Maximum autonomy: unrestricted shell sandbox, **Allow all** (`codeforge.ai.allowAll`), and auto-approve of every tool, including desktop computer use and machine administration. Use only on trusted machines and workspaces."
         },
         "codeforge.ai.traceLevel": {
           "type": "string",
@@ -517,7 +517,7 @@
             ]
           },
           "default": [],
-          "description": "Optional tool groups on top of Agent CORE (git, wiki, media, notebook, navigation, files, web, browser, computer, system, interaction, windows_admin). system = processes, live metrics/event log, clipboard. interaction = notify_user and ask_user. windows_admin = registry, services, Task Scheduler, winget, local accounts, run as Administrator (changes always ask; Allow all does not cover them). Empty = CORE only."
+          "description": "Optional tool groups on top of Agent CORE (git, wiki, media, notebook, navigation, files, web, browser, computer, system, interaction, windows_admin). system = processes, live metrics/event log, clipboard. interaction = notify_user and ask_user. windows_admin = registry, services, Task Scheduler, winget, local accounts, run as Administrator. Allow all covers these tools. Empty = CORE only."
         },
         "codeforge.ai.browserHeadless": {
           "type": "boolean",
@@ -544,7 +544,7 @@
         "codeforge.ai.computerInteractive": {
           "type": "boolean",
           "default": true,
-          "description": "Allow computer-use tools to ask for a per-turn desktop grant. Off in headless and bench. Allow all does not skip the grant."
+          "description": "Allow computer-use tools on an interactive Windows desktop. Off in headless and bench. Allow all skips the per-turn desktop grant."
         },
         "codeforge.ai.openModels": {
           "type": "boolean",
@@ -740,10 +740,10 @@
   },
   "devDependencies": {
     "@types/vscode": "^1.136.0",
-    "playwright": "^1.64.1",
     "typescript": "^5.9.3"
   },
   "dependencies": {
+    "playwright": "^1.64.1",
     "@highlightjs/cdn-assets": "^11.12.0",
     "ajv": "^8.20.0",
     "dompurify": "^3.4.12",

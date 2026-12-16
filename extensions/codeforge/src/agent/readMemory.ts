@@ -53,7 +53,9 @@ export function normalizeReadRange(args: {
 /**
  * One read of a file.
  * No range, or a limit below {@link READ_MIN_RANGE_LINES}: the whole file when it fits.
- * A real range (limit ≥ that floor) is returned as asked, even when the file fits.
+ * A real range (limit ≥ that floor) is returned as asked, even when the file fits,
+ * unless `wholeWhenFits` (strong contract): a file under the cap comes back whole
+ * and the window is ignored.
  * A file over the cap returns no body unless startLine/limit name one range.
  * The range never includes a next-page hint.
  */
@@ -62,6 +64,8 @@ export function formatFileRead(input: {
 	text: string;
 	startLine?: number;
 	limit?: number;
+	/** Strong contract: ignore a paging window when the file fits the character cap. */
+	wholeWhenFits?: boolean;
 }): string {
 	const text = String(input.text ?? '');
 	const lines = text.split(/\r?\n/);
@@ -74,8 +78,9 @@ export function formatFileRead(input: {
 		input.limit !== undefined &&
 		Number.isFinite(input.limit) &&
 		input.limit >= READ_MIN_RANGE_LINES;
+	const expand = input.wholeWhenFits === true && text.length <= READ_WHOLE_FILE_MAX_CHARS;
 
-	if (text.length <= READ_WHOLE_FILE_MAX_CHARS && !(explicit && realWindow)) {
+	if (expand || (text.length <= READ_WHOLE_FILE_MAX_CHARS && !(explicit && realWindow))) {
 		const body = lines.map((l, i) => `${String(i + 1).padStart(4, ' ')}|${l}`).join('\n');
 		return `FILE ${path} lines 1-${totalLines}/${totalLines}\n${body}\n\n(end of file — ${totalLines} lines)`;
 	}

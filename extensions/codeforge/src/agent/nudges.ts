@@ -3,7 +3,10 @@
  * Pure (no vscode) so they are unit-testable.
  */
 
-/** Completion hit max_tokens before a tool call was complete (a technical event). */
+import type { MutationSurface } from './applyPatch';
+import type { ContractClass } from './modelProfile';
+
+/** Completion hit max_tokens before a tool call was complete (a technical event). Weak edit/write. */
 export const LENGTH_CAP_NOTE = [
 	'Your last reply hit the output token limit (stop reason: length).',
 	'Do not apologize or repeat yourself. Break the remaining work into smaller pieces.',
@@ -11,6 +14,20 @@ export const LENGTH_CAP_NOTE = [
 	'- For a new large file: write a minimal compilable skeleton (<60 lines), then add pieces with edit.',
 	'- For project scaffolding, prefer the project\'s own CLI generator over hand-writing large config files.',
 	'- Keep tool arguments short; never paste a whole large file in one write/edit.',
+].join('\n');
+
+/** Length cap while mutate surface is patch-only (no edit tool). */
+export const LENGTH_CAP_NOTE_PATCH = [
+	'Your last reply hit the output token limit (stop reason: length).',
+	'Do not apologize or repeat yourself. Break the remaining work into smaller pieces.',
+	'Continue with ONE apply_patch call only, with a short focused hunk (not a whole-file dump).',
+].join('\n');
+
+/** Length cap for strong contract class. */
+export const LENGTH_CAP_NOTE_STRONG = [
+	'Your last reply hit the output token limit (stop reason: length).',
+	'Do not apologize or repeat yourself.',
+	'Continue with ONE focused tool call: prefer apply_patch (when exposed) for multi-hunk work, or one edit/write with a substantial contiguous span — not line-by-line.',
 ].join('\n');
 
 /** Length cap while finishing in prose (no tool call in progress). */
@@ -120,12 +137,61 @@ export const TRUNCATED_TOOL_JSON_NOTE = [
 	'- Do not use XML like <parameter=...> or </new_string>.',
 ].join('\n');
 
+export const TRUNCATED_TOOL_JSON_NOTE_PATCH = [
+	'The gateway rejected your last tool call: arguments were not valid JSON (cut off mid-string, missing quote, or XML tags mixed in).',
+	'Retry with ONE apply_patch call only: a short focused hunk, valid JSON wrapping the patch string if required by the gateway.',
+	'Do not call edit — that tool is not available on this run.',
+].join('\n');
+
+export const TRUNCATED_TOOL_JSON_NOTE_STRONG = [
+	'The gateway rejected your last tool call: arguments were not valid JSON (cut off mid-string, missing quote, or XML tags mixed in).',
+	'Retry with ONE native tool call: prefer apply_patch (when exposed) or one edit with a unique contiguous function/block span — not a one-line old_string.',
+	'Arguments must be valid JSON. Do not use XML like <parameter=...> or </new_string>.',
+].join('\n');
+
 export const TRUNCATED_TOOL_JSON_FINAL_NOTE = [
 	'Still getting invalid tool JSON from the gateway.',
 	'Read the target file again, then apply one tiny edit (one function or one listener block only).',
 	'If creating projects, use the project\'s own CLI generator for scaffolding instead of large write payloads.',
 	'If you cannot patch safely, reply with a short summary of what is broken and the exact lines to change.',
 ].join('\n');
+
+export const TRUNCATED_TOOL_JSON_FINAL_NOTE_PATCH = [
+	'Still getting invalid tool JSON from the gateway.',
+	'Retry one short apply_patch hunk only. Do not call edit.',
+	'If you cannot patch safely, reply with a short summary of what is broken and the exact lines to change.',
+].join('\n');
+
+export const TRUNCATED_TOOL_JSON_FINAL_NOTE_STRONG = [
+	'Still getting invalid tool JSON from the gateway.',
+	'Read the target again, then one apply_patch or one substantial contiguous edit — not line-by-line.',
+	'If you cannot patch safely, reply with a short summary of what is broken and the exact change.',
+].join('\n');
+
+/** Pick length-cap recovery text from contract class + mutate surface. */
+export function lengthCapNote(
+	contractClass: ContractClass,
+	surface: MutationSurface
+): string {
+	if (surface === 'patch-only') return LENGTH_CAP_NOTE_PATCH;
+	if (contractClass === 'strong') return LENGTH_CAP_NOTE_STRONG;
+	return LENGTH_CAP_NOTE;
+}
+
+/** Pick truncated-tool-JSON recovery text. */
+export function truncatedToolJsonNote(
+	contractClass: ContractClass,
+	surface: MutationSurface,
+	final: boolean
+): string {
+	if (surface === 'patch-only') {
+		return final ? TRUNCATED_TOOL_JSON_FINAL_NOTE_PATCH : TRUNCATED_TOOL_JSON_NOTE_PATCH;
+	}
+	if (contractClass === 'strong') {
+		return final ? TRUNCATED_TOOL_JSON_FINAL_NOTE_STRONG : TRUNCATED_TOOL_JSON_NOTE_STRONG;
+	}
+	return final ? TRUNCATED_TOOL_JSON_FINAL_NOTE : TRUNCATED_TOOL_JSON_NOTE;
+}
 
 /**
  * Structural one-shot: production code changed after reading a spec (or without touching tests).
@@ -247,7 +313,7 @@ export function runtimeVerifyNote(opts?: {
 			url
 				? `- If this is a UI: call browser_navigate on ${url}, then read the After-state.`
 				: '- If this is a UI: call browser_navigate on the dev server URL or the URL printed by the start command, then read the After-state.',
-			'Do not ask the user to open the URL. Do not add Playwright to the workspace.',
+			'Do not ask the user to open the URL. Playwright is bundled with CodeForge; do not add it to the workspace. For a canvas or WebGL page, call browser_screenshot — the text snapshot does not contain the frame.',
 			'A shell start command is not this check.',
 			library,
 			'Do not count the recorded verification command as this check — it already ran.',
@@ -331,4 +397,83 @@ export function parseBlockedClaim(text: string): string | undefined {
 	if (!normalized || EMPTY_BLOCKED_REASONS.has(normalized)) return undefined;
 	return reason;
 }
+
+/**
+ * A blocked finish that punts a canvas/WebGL page to the user after browser_screenshot
+ * already ran. The accessibility tree names the canvas and stays unchanged; the pixels
+ * are in the screenshot.
+ */
+export function isCanvasScreenshotPunt(reason: string): boolean {
+	const t = reason.toLowerCase();
+	const canvas = /canvas|webgl|three\.?js/.test(t);
+	const punt =
+		/open the url|abra (?:a |o )?url|seu navegador|your browser|cannot capture|can't capture|não consegu|nao consegu|unable to (?:capture|see|verify)|verifica\w* visual/.test(
+			t
+		);
+	return canvas && punt;
+}
+
+export const CANVAS_SCREENSHOT_BLOCKED_NOTE = [
+	'browser_screenshot already captured this turn.',
+	'The tool result includes the visual frame: pixel size and a luminance grid. Canvas, WebGL and 2D canvas pixels are in that image.',
+	'The text snapshot only names the canvas element and stays the same when the frame changes.',
+	'That is not blocked. Do not ask the user to open the URL. Finish from the visual frame.',
+].join(' ');
+
+/** The model told the user to click or focus the canvas instead of calling browser_key. */
+export function isUserInputPunt(text: string): boolean {
+	const t = text.toLowerCase();
+	const target = /canvas|webgl|foco|focus/.test(t);
+	const punt =
+		/precisa clicar|precisa de clique|need(?:s)? to click|click the canvas|clique no canvas|usuário precisa|usuario precisa|user (?:must|needs to)|problema de ux|ux problem/.test(
+			t
+		);
+	return target && punt;
+}
+
+const COORD_RE = /\(\d+(?:\.\d+)?,\s*\d+(?:\.\d+)?\)/g;
+
+/** Luminance grid body from a browser_screenshot result, when present. */
+export function luminanceGrid(toolOutput: string): string | undefined {
+	const m = toolOutput.match(/Luminance grid[^\n]*\n((?:[.:\-=+*#%@]+\n?){4,8})/);
+	return m?.[1].trim();
+}
+
+/**
+ * A finish that states a measurement or a visual change the tool results do not show.
+ * Returns the harness note, or undefined when the reply stays inside the evidence.
+ */
+export function unsupportedEvidenceNote(
+	reply: string,
+	toolEvidence: string,
+	grids?: { previous?: string; latest?: string }
+): string | undefined {
+	const evidence = toolEvidence.replace(/\s+/g, '');
+	const invented = (reply.match(COORD_RE) ?? []).filter(raw => !evidence.includes(raw.replace(/\s+/g, '')));
+	const motion = /se moveu|moved from|personagem|wasd funciona|gameplay funcionando/i.test(reply);
+	const sameFrame =
+		Boolean(grids?.previous) && Boolean(grids?.latest) && grids?.previous === grids?.latest;
+	if (!invented.length && !(motion && sameFrame)) return undefined;
+	const lines = [
+		'The reply states a result that no tool output in this turn shows.',
+		invented.length ? `These coordinates are not in a tool result: ${invented.join(', ')}.` : '',
+		sameFrame && motion
+			? 'The last two screenshot luminance grids are the same, so the frame did not change.'
+			: '',
+		'State only figures and changes that appear in a tool result. Call the tool again if the fact is missing.',
+	];
+	return lines.filter(Boolean).join(' ');
+}
+
+export const CANVAS_INPUT_NOTE = [
+	'browser_key clicks the canvas, then holds the key for 400ms so the game loop sees it.',
+	'An instant tap does not move a character. Do not tell the user to click the canvas. This is not a UX problem for them.',
+	'Call browser_key for the movement key, then browser_screenshot, and compare the frame.',
+].join(' ');
+
+export const CANVAS_SCREENSHOT_REQUIRED_NOTE = [
+	'The text snapshot does not contain canvas pixels. browser_screenshot does. CodeForge Playwright captures the painted frame.',
+	'Call browser_screenshot now. The result includes the visual frame (size and luminance grid).',
+	'Do not tell the user to open the URL. Do not say the tools cannot capture a canvas.',
+].join(' ');
 

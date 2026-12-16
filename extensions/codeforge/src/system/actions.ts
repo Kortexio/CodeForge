@@ -75,7 +75,7 @@ const READ_ACTIONS: Record<string, ReadonlySet<string>> = {
 export interface SystemApproval {
     /** Show the approval dialog before running. */
     needed: boolean;
-    /** Allow all / always-allow may skip the dialog. False for machine administration. */
+    /** Assisted mode may skip the dialog. Allow all skips every system dialog in the agent loop. */
     autoApprovable: boolean;
     risk: 'medium' | 'high' | 'critical';
 }

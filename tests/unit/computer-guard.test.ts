@@ -22,10 +22,11 @@ describe('computer grant and web fetch guards', () => {
 		setApprovalDialogOpenForTests(false);
 	});
 
-	it('does not auto-approve computer tools when allow-all is on', () => {
+	it('auto-approves computer tools when allow-all is on', () => {
 		jest.spyOn(policy, 'globalAllowAllEnabled').mockReturnValue(true);
-		expect(policy.isAutoApproved('computer_click')).toBe(false);
-		expect(policy.isAutoApproved('computer_session')).toBe(false);
+		expect(policy.isAutoApproved('computer_click')).toBe(true);
+		expect(policy.isAutoApproved('computer_session')).toBe(true);
+		expect(policy.isAutoApproved('run_elevated')).toBe(true);
 		expect(policy.isAutoApproved('shell')).toBe(true);
 	});
 

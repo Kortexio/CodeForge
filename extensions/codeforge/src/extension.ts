@@ -55,6 +55,7 @@ import { getAgentModeRegistry } from './agent/agentModes';
 import { EXPLORE_MODE } from './agent/exploreMode';
 import { PRODUCT_MODE } from './agent/productMode';
 import { warnIfPlaywrightMissing } from './browser/agent';
+import { migrateWeakModelModeToContractClass } from './agent/contractClassMigration';
 
 let chatViewProvider: ChatViewProvider;
 let sessionsTreeProvider: SessionsTreeProvider;
@@ -74,6 +75,10 @@ export async function activate(context: vscode.ExtensionContext): Promise<CodeFo
     setEmbeddingsSettingsStore(settingsStore);
     await settingsStore.bootstrapSecrets();
     await settingsStore.unifyProfiles(line => outputChannel.appendLine(line));
+    migrateWeakModelModeToContractClass(
+        context,
+        settingsStore.getState().servers.map(s => ({ id: s.id, models: s.models }))
+    );
     sessionStore = new SessionStore(context);
     initApprovalPolicy(context);
     const editJournal = initEditJournal();

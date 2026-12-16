@@ -28,6 +28,8 @@ export interface BridgeToolCall {
     abortSignal?: AbortSignal;
     /** Profile knob. Undefined keeps the edit tool default (similar match on). */
     similarEdit?: boolean;
+    /** Strong contract: a file under the read cap comes back whole, ignoring a paging window. */
+    readWholeWhenFits?: boolean;
 }
 
 export interface BridgeToolResult {
@@ -120,12 +122,13 @@ export class VSCodeAIBridge {
         switch (toolCall.name) {
             case 'read': {
 				const range = normalizeReadRange(args);
-				return this.readFile(
-					String(args.path),
-					range.droppedWindow
-						? undefined
-						: { startLine: range.startLine, limit: range.limit }
-				);
+				const window = range.droppedWindow
+					? undefined
+					: { startLine: range.startLine, limit: range.limit };
+				return this.readFile(String(args.path), {
+					...window,
+					wholeWhenFits: toolCall.readWholeWhenFits === true,
+				});
 			}
             case 'write':
                 return this.writeFile(String(args.path), String(args.content ?? ''));
@@ -174,7 +177,7 @@ export class VSCodeAIBridge {
 
     private async readFile(
 		filePath: string,
-		opts?: { startLine?: number; limit?: number }
+		opts?: { startLine?: number; limit?: number; wholeWhenFits?: boolean }
 	): Promise<string> {
         const uri = this.resolveUri(filePath);
         try {
@@ -197,6 +200,7 @@ export class VSCodeAIBridge {
 				text,
 				startLine: opts?.startLine,
 				limit: opts?.limit,
+				wholeWhenFits: opts?.wholeWhenFits,
 			});
         } catch (err) {
             const message = err instanceof Error ? err.message : String(err);

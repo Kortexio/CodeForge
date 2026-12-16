@@ -333,6 +333,10 @@ async function main() {
 			maxSteps: Number(flags.maxSteps || 30),
 			hardCap: Number(flags.hardCap || 100),
 			weakProfile: weak,
+			// Smoke/calibrate --weak off must measure strong edit+write texts without apply_patch
+			// (empty profile would otherwise resolve to weak and never promote).
+			forceContractClass: weak ? 'weak' : 'strong',
+			...(weak ? {} : { forceMutationSurface: 'edit-write' }),
 			isolated: true,
 			sampling,
 			serverId: llm.serverId,

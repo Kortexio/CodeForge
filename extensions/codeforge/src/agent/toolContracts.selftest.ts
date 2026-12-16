@@ -21,6 +21,8 @@ assert(/Browser:|snapshot/i.test(TOOL_SYSTEM_CONTRACT), 'full contract mentions 
 assert(/UI UNCHANGED|After page state/i.test(toolDescription('browser_click')), 'click contract observe-after');
 assert(/Implementation finish|exploration-only|blocked:/i.test(TOOL_SYSTEM_CONTRACT), 'system finish contract');
 assert(/Runnable UI\/apps|launch the app/i.test(TOOL_SYSTEM_CONTRACT), 'runtime verify finish line');
+assert(/bundles Playwright/.test(TOOL_SYSTEM_CONTRACT), 'playwright is bundled with CodeForge');
+assert(/browser_screenshot/.test(TOOL_SYSTEM_CONTRACT), 'canvas frames use browser_screenshot');
 assert(/After diagnosing|bug list/i.test(toolDescription('edit')), 'edit pushes apply after diagnosis');
 
 const coreOnly = buildToolSystemContract(CORE);
@@ -117,6 +119,8 @@ const expected = [
 	'browser_type',
 	'browser_screenshot',
 	'browser_hover',
+	'browser_key',
+	'browser_mouse',
 	'browser_tabs',
 	'computer_screenshot',
 	'computer_click',
@@ -165,5 +169,26 @@ assert(/Windows: prefer process/.test(withAdmin), 'Windows section when admin to
 assert(/run_elevated/.test(withAdmin) && /ask_user with options/.test(withAdmin), 'elevation and ask_user rules');
 assert(/old_string/i.test(toolDescription('edit')), 'edit contract mentions old_string');
 assert(/read/i.test(toolDescription('edit')), 'edit contract requires read');
+
+const weakEdit = toolDescription('edit', { contractClass: 'weak' });
+const strongEdit = toolDescription('edit', { contractClass: 'strong' });
+const weakWrite = toolDescription('write', { contractClass: 'weak' });
+const strongWrite = toolDescription('write', { contractClass: 'strong' });
+const weakRead = toolDescription('read', { contractClass: 'weak' });
+const strongRead = toolDescription('read', { contractClass: 'strong' });
+assert(weakEdit !== strongEdit, 'edit strong ≠ weak');
+assert(weakWrite !== strongWrite, 'write strong ≠ weak');
+assert(weakRead !== strongRead, 'read strong ≠ weak');
+assert(/short unique old_string/i.test(weakEdit), 'weak edit is defensive');
+assert(/whole function or block/i.test(strongEdit), 'strong edit is bold');
+assert(/skeleton/i.test(weakWrite), 'weak write mentions skeleton');
+assert(/Batch independent reads/i.test(strongRead), 'strong read batches');
+assert(/whole body comes back/i.test(strongRead), 'strong read returns the whole file when it fits');
+assert(!/generous limit/i.test(strongRead), 'strong read does not invite paging a file that fits');
+const strongSys = buildToolSystemContract(['read', 'write', 'edit', 'apply_patch'], {
+	contractClass: 'strong',
+});
+assert(/when exposed/i.test(strongSys) && /apply_patch/i.test(strongSys), 'strong system mentions patch when exposed');
+assert(!/gpt-\* only/i.test(strongSys), 'system contract no longer says gpt-* only');
 
 console.log('toolContracts.selftest: ok');

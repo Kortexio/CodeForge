@@ -1,10 +1,15 @@
 /**
- * Legacy Playwright helpers still used by desktop vision handoff.
- * The Agent browser does not launch Chromium; it uses the in-IDE tab.
+ * Playwright session owned by the CodeForge extension.
+ * Chromium launches from this package, for any workspace. Never `npm i` in the user project.
  */
 
+import { execFile } from 'child_process';
+import * as path from 'path';
+import { promisify } from 'util';
 import { formatPageState, type PageState } from './observe';
 import { setPendingVision } from './visionHandoff';
+
+const execFileAsync = promisify(execFile);
 
 export interface BrowserIssue {
 	kind: 'console' | 'pageerror' | 'requestfailed';
@@ -33,8 +38,22 @@ export interface PageLike {
 	hover?: (sel: string) => Promise<void>;
 	selectOption?: (sel: string, value: string) => Promise<unknown>;
 	waitForTimeout?: (ms: number) => Promise<void>;
-	keyboard?: { press: (key: string) => Promise<void> };
-	mouse?: { wheel: (dx: number, dy: number) => Promise<void> };
+	keyboard?: {
+		press: (key: string) => Promise<void>;
+		down?: (key: string) => Promise<void>;
+		up?: (key: string) => Promise<void>;
+	};
+	mouse?: {
+		click?: (x: number, y: number, opts?: { button?: 'left' | 'right' | 'middle' }) => Promise<void>;
+		move?: (x: number, y: number) => Promise<void>;
+		down?: (opts?: { button?: 'left' | 'right' | 'middle' }) => Promise<void>;
+		up?: (opts?: { button?: 'left' | 'right' | 'middle' }) => Promise<void>;
+		wheel?: (dx: number, dy: number) => Promise<void>;
+	};
+	locator?: (sel: string) => {
+		focus: () => Promise<void>;
+		click?: () => Promise<void>;
+	};
 	getByRole?: (role: string, opts?: { name?: string }) => {
 		click: () => Promise<void>;
 		fill: (text: string) => Promise<void>;
@@ -68,6 +87,41 @@ const issues: BrowserIssue[] = [];
 const refs = new Map<string, A11yRef>();
 let mirrorListener: ((frame: MirrorFrame) => void) | undefined;
 let playwrightWarned = false;
+let loaderOverride: (() => Promise<PlaywrightModule>) | undefined;
+
+/** Extension package root (`extensions/codeforge`), whether loaded from `src/` or `out/`. */
+export function extensionPackageDir(): string {
+	return path.resolve(__dirname, '..', '..');
+}
+
+/** Install Chromium into the Playwright cache. cwd is the extension, not the user workspace. */
+export function chromiumInstallSpec(): { command: string; args: string[]; cwd: string } {
+	const cwd = extensionPackageDir();
+	return {
+		command: process.execPath,
+		args: [path.join(cwd, 'node_modules', 'playwright', 'cli.js'), 'install', 'chromium'],
+		cwd,
+	};
+}
+
+export async function installBundledChromium(): Promise<void> {
+	const spec = chromiumInstallSpec();
+	await execFileAsync(spec.command, spec.args, {
+		cwd: spec.cwd,
+		timeout: 600_000,
+		windowsHide: true,
+	});
+}
+
+export function setPlaywrightLoaderForTests(
+	loader: (() => Promise<PlaywrightModule>) | undefined
+): void {
+	loaderOverride = loader;
+}
+
+function missingBrowserBinary(message: string): boolean {
+	return /Executable doesn't exist|download new browsers/i.test(message);
+}
 
 export function onBrowserMirror(listener: (frame: MirrorFrame) => void): void {
 	mirrorListener = listener;
@@ -96,16 +150,17 @@ export function rememberPlaywrightMissing(): boolean {
 }
 
 export async function loadPlaywright(): Promise<PlaywrightModule> {
+	if (loaderOverride) return loaderOverride();
 	try {
-		// eslint-disable-next-line @typescript-eslint/no-var-requires -- optional runtime dependency
+		// eslint-disable-next-line @typescript-eslint/no-var-requires -- bundled with the extension
 		return require('playwright') as PlaywrightModule;
 	} catch {
 		try {
-			// eslint-disable-next-line @typescript-eslint/no-var-requires -- optional runtime dependency
+			// eslint-disable-next-line @typescript-eslint/no-var-requires -- bundled with the extension
 			return require('playwright-core') as PlaywrightModule;
 		} catch {
 			throw new Error(
-				'Playwright is not installed. Run `npm i playwright` in the extension folder, or use an MCP browser server. Prefer native browser_* tools once Playwright loads.'
+				'Playwright is missing from the CodeForge extension. Reinstall the extension dependencies (`npm --prefix extensions/codeforge ci`). Do not add Playwright to the workspace.'
 			);
 		}
 	}
@@ -149,8 +204,29 @@ export function activePage(): PageLike | null {
 	return pages.get(activeId) ?? null;
 }
 
-export async function ensurePage(_headless: boolean): Promise<PageLike> {
-	throw new Error('The in-IDE browser is driven by vscode.lm.invokeTool. Do not launch Chromium.');
+async function launchChromium(pw: PlaywrightModule, headless: boolean): Promise<BrowserLike> {
+	try {
+		return await pw.chromium.launch({ headless });
+	} catch (err) {
+		if (loaderOverride) throw err;
+		const msg = err instanceof Error ? err.message : String(err);
+		if (!missingBrowserBinary(msg)) throw err;
+		await installBundledChromium();
+		return pw.chromium.launch({ headless });
+	}
+}
+
+export async function ensurePage(headless: boolean): Promise<PageLike> {
+	const existing = activePage();
+	if (existing) return existing;
+	const pw = await loadPlaywright();
+	browser = await launchChromium(pw, headless);
+	const page = await browser.newPage();
+	attachListeners(page);
+	tabSeq += 1;
+	activeId = `tab-${tabSeq}`;
+	pages.set(activeId, page);
+	return page;
 }
 
 export async function resetBrowserSession(): Promise<void> {

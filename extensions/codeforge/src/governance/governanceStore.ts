@@ -283,7 +283,11 @@ export class GovernanceStore {
 
 	buildPromptSection(
 		task: string,
-		opts?: { forceSkillIds?: string[]; charBudget?: number }
+		opts?: {
+			forceSkillIds?: string[];
+			charBudget?: number;
+			contractClass?: 'weak' | 'strong';
+		}
 	): string {
 		return buildGovernancePrompt(this.getState(), task, opts);
 	}
@@ -344,14 +348,31 @@ export class GovernanceStore {
  * each block goes in whole, or as its description, or not at all.
  * Guardrails are not listed — they act at tool time and speak through tool results.
  */
+/** Strip “one concern at a time” wording for strong I/O contracts. */
+function strongWorkflowText(text: string): string {
+	return text
+		.replace(/\s*→\s*change one concern at a time[^.]*\./gi, ' → change the needed code.')
+		.replace(/\s*→\s*edit one concern at a time\s*→/gi, ' → edit →')
+		.replace(/\bone concern at a time\b/gi, 'the needed changes')
+		.replace(/\s{2,}/g, ' ')
+		.trim();
+}
+
 export function buildGovernancePrompt(
 	state: GovernanceState,
 	task: string,
-	opts?: { forceSkillIds?: string[]; charBudget?: number }
+	opts?: {
+		forceSkillIds?: string[];
+		charBudget?: number;
+		contractClass?: 'weak' | 'strong';
+	}
 ): string {
 	const q = task.toLowerCase();
 	const budget = opts?.charBudget ?? 6000;
-	const rules = state.rules.filter(r => r.enabled);
+	const strong = opts?.contractClass === 'strong';
+	const rules = state.rules.filter(
+		r => r.enabled && !(strong && r.id === 'rule.small-diffs')
+	);
 	const forced = new Set(opts?.forceSkillIds ?? []);
 	const enabledSkills = state.skills.filter(s => s.enabled);
 	const matched = enabledSkills.filter(
@@ -379,13 +400,29 @@ export function buildGovernancePrompt(
 	}
 	const skillBlocks: string[] = [];
 	for (const s of ordered) {
-		const fit = fitInstruction(s.title, s.content, s.description, remaining);
+		const content =
+			strong && s.id === 'skill.agent-workflow' ? strongWorkflowText(s.content) : s.content;
+		const description =
+			strong && s.id === 'skill.agent-workflow' && s.description
+				? strongWorkflowText(s.description)
+				: s.description;
+		const fit = fitInstruction(s.title, content, description, remaining);
 		if (!fit) continue;
 		skillBlocks.push(fit.text);
 		remaining -= fit.text.length + 1;
 	}
+	const policyLines: string[] = [];
+	for (const p of state.policies.filter(item => item.enabled)) {
+		const line = `- ${p.title}: ${p.content.trim()}`;
+		const alt = p.description ? `- ${p.title}: ${p.description.trim()}` : '';
+		const pick = line.length <= remaining ? line : alt && alt.length <= remaining ? alt : '';
+		if (!pick) continue;
+		policyLines.push(pick);
+		remaining -= pick.length + 1;
+	}
 	const parts: string[] = [];
 	if (ruleLines.length) parts.push('## Active Rules', ...ruleLines);
+	if (policyLines.length) parts.push('## Active Policies', ...policyLines);
 	if (skillBlocks.length) parts.push('## Relevant Skills', ...skillBlocks);
 	return parts.join('\n');
 }

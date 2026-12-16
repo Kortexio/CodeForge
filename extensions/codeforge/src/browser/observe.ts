@@ -136,3 +136,10 @@ export function formatActionWithObservation(opts: {
 	lines.push('', '### After (page state — source of truth)', formatPageState(opts.after));
 	return lines.join('\n');
 }
+
+/** Appended to browser_screenshot. The a11y tree does not contain canvas pixels. */
+export const CANVAS_FRAME_NOTE = [
+	'Canvas, WebGL and 2D canvas pixels are in the screenshot image, not in the accessibility snapshot.',
+	'A snapshot that only names a canvas element is normal and stays the same when the frame changes. It does not mean the capture failed.',
+	'Do not ask the user to open the URL. Do not reply blocked for that reason.',
+].join(' ');

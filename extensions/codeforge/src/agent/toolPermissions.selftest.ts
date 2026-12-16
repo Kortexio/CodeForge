@@ -159,6 +159,7 @@ assert(
 	'later allow overrides earlier deny for shell'
 );
 
+// Chat maps resolveContractClass(profile) === 'weak' → weakProfile on runAgentWithTools.
 const weakNames = toolNamesFor('implement', 'add a feature', {
 	weakProfile: true,
 	allNames: ALL,

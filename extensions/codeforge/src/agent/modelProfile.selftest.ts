@@ -18,6 +18,7 @@ import {
 	mergeModelProfile,
 	resolveProfileForRun,
 	markThinkingSupported,
+	resolveContractClass,
 	saveModelProfile,
 } from './modelProfile';
 
@@ -240,6 +241,47 @@ assert(unmarked.thinking.supported === true, 'supported true');
 assert(markThinkingSupported(unmarked, thinkPath) === false, 'already measured is a no-op');
 const persisted = JSON.parse(fs.readFileSync(thinkPath, 'utf8')) as { thinking: { supported?: boolean } };
 assert(persisted.thinking.supported === true, 'supported persisted');
+
+// resolveContractClass precedence
+{
+	const base = defaultModelProfile('s', 'cls');
+	base.calibration = {
+		at: '2026-01-01',
+		suite: 'T2',
+		passRate: 1,
+		meanScore: 100,
+		classification: 'weak',
+	};
+	base.contractClass = 'strong';
+	assert(resolveContractClass(base) === 'strong', 'user strong ignores bench weak');
+
+	base.contractClass = 'weak';
+	base.calibration.classification = 'strong';
+	base.prompt.forcedWeakSkill = false;
+	assert(resolveContractClass(base) === 'weak', 'user weak ignores bench strong');
+
+	base.contractClass = 'auto';
+	delete base.calibration;
+	assert(resolveContractClass(base) === 'weak', 'auto without classification is weak');
+
+	base.calibration = {
+		at: '2026-01-01',
+		suite: 'T2',
+		passRate: 1,
+		meanScore: 100,
+		classification: 'strong',
+		stale: true,
+	};
+	base.prompt.forcedWeakSkill = false;
+	assert(resolveContractClass(base) === 'weak', 'auto stale is weak');
+
+	base.calibration.stale = false;
+	base.prompt.forcedWeakSkill = true;
+	assert(resolveContractClass(base) === 'weak', 'auto strong + forcedWeakSkill is weak');
+
+	base.prompt.forcedWeakSkill = false;
+	assert(resolveContractClass(base) === 'strong', 'auto strong fresh is strong');
+}
 
 fs.rmSync(tmp, { recursive: true, force: true });
 console.log('modelProfile.selftest: ok');

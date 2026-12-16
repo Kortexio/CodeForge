@@ -23,6 +23,8 @@ export const BROWSER_TOOLS = new Set([
 	'browser_type',
 	'browser_screenshot',
 	'browser_hover',
+	'browser_key',
+	'browser_mouse',
 	'browser_tabs',
 ]);
 
@@ -80,9 +82,6 @@ export class ApprovalPolicy {
 	}
 
 	isAutoApproved(tool: string): boolean {
-		if (normalizeTool(tool).startsWith('computer_')) {
-			return false;
-		}
 		if (this.globalAllowAllEnabled()) {
 			return true;
 		}
@@ -156,7 +155,7 @@ export class ApprovalPolicy {
 		}
 	}
 
-	/** Auto mode: edits + shell + browser for this session (no HITL prompts). Computer stays gated. */
+	/** Session grant for edits, shell and browser. Allow all (`codeforge.ai.allowAll`) covers every tool, including the desktop. */
 	async allowAutoSession(): Promise<void> {
 		await this.allowAllEdits('session');
 		await this.allowAllBrowser('session');

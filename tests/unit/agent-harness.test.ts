@@ -411,6 +411,8 @@ describe('instruction blocks are never cut', () => {
 		for (const r of state.rules) {
 			expect(out).toContain(r.content.trim());
 		}
+		expect(out).toContain('## Active Policies');
+		expect(out).toContain('State only what a tool result in this turn shows.');
 		expect(out).not.toMatch(/Hard guardrails/);
 	});
 

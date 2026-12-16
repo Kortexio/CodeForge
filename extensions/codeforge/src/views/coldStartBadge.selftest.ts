@@ -32,6 +32,10 @@ assert.ok(
 	'chatView subscribes to index-ready'
 );
 assert.ok(
+	chatView.includes('onDidChangeWorkspaceFolders') && chatView.includes('rebindChatToWorkspace'),
+	'folder change rebinds Agent chat to the current workspace session'
+);
+assert.ok(
 	/onWorkspaceIndexReady\(\(\{\s*indexed\s*\}\)\s*=>\s*\{[\s\S]*?pushConfig\(\)/.test(
 		chatView
 	),

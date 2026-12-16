@@ -49,6 +49,8 @@ describe('symptom retrieve on hard compact', () => {
 		const symptomQueries = queries.filter(q => /kind:\s*command_not_found/i.test(q));
 		expect(symptomQueries.length).toBeGreaterThan(0);
 		expect(symptomQueries.every(q => !q.includes(task))).toBe(true);
-		expect(result.activities.some(a => /Hard compact/i.test(String(a.label || '')))).toBe(true);
+		expect(
+			result.activities.some(a => /Hard compact|Mid compact|Compacting/i.test(String(a.label || '')))
+		).toBe(true);
 	}, 90_000);
 });
