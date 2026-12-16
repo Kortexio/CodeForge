@@ -12,6 +12,7 @@ import { consumePendingVision } from '../../extensions/codeforge/src/browser/vis
 import {
 	chromiumInstallSpec,
 	extensionPackageDir,
+	packageDirFromModuleDir,
 	resetBrowserSession,
 	setPlaywrightLoaderForTests,
 	type PageLike,
@@ -170,7 +171,11 @@ describe('CodeForge Playwright browser', () => {
 		expect(spec.cwd.replace(/\\/g, '/')).toMatch(/extensions\/codeforge$/);
 		expect(spec.args[0].replace(/\\/g, '/')).toMatch(/node_modules\/playwright\/cli\.js$/);
 		expect(spec.args.slice(1)).toEqual(['install', 'chromium']);
+		expect(spec.env.ELECTRON_RUN_AS_NODE).toBe('1');
+		expect(spec.env.PLAYWRIGHT_BROWSERS_PATH).toBe('0');
 		expect(spec.cwd).not.toBe(process.cwd());
+		expect(packageDirFromModuleDir(path.join('extensions', 'codeforge', 'dist')).replace(/\\/g, '/')).toMatch(/extensions\/codeforge$/);
+		expect(packageDirFromModuleDir(path.join('extensions', 'codeforge', 'out', 'browser')).replace(/\\/g, '/')).toMatch(/extensions\/codeforge$/);
 		const pkg = JSON.parse(
 			fs.readFileSync(path.join(extensionPackageDir(), 'package.json'), 'utf8')
 		) as { dependencies?: Record<string, string>; devDependencies?: Record<string, string> };

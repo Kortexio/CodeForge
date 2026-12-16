@@ -4,6 +4,7 @@
  */
 
 import { execFile } from 'child_process';
+import * as fs from 'fs';
 import * as path from 'path';
 import { promisify } from 'util';
 import { formatPageState, type PageState } from './observe';
@@ -89,18 +90,48 @@ let mirrorListener: ((frame: MirrorFrame) => void) | undefined;
 let playwrightWarned = false;
 let loaderOverride: (() => Promise<PlaywrightModule>) | undefined;
 
-/** Extension package root (`extensions/codeforge`), whether loaded from `src/` or `out/`. */
-export function extensionPackageDir(): string {
-	return path.resolve(__dirname, '..', '..');
+/**
+ * Extension package root (`extensions/codeforge`).
+ * tsc loads `out/browser/session.js` (two levels down). The Windows package loads `dist/extension.js`.
+ */
+export function packageDirFromModuleDir(moduleDir: string): string {
+	const base = path.basename(moduleDir);
+	if (base === 'dist' || base === 'out') return path.resolve(moduleDir, '..');
+	return path.resolve(moduleDir, '..', '..');
 }
 
-/** Install Chromium into the Playwright cache. cwd is the extension, not the user workspace. */
-export function chromiumInstallSpec(): { command: string; args: string[]; cwd: string } {
+export function extensionPackageDir(): string {
+	return packageDirFromModuleDir(__dirname);
+}
+
+/** Chromium shipped next to playwright-core inside the extension package. */
+export function bundledBrowsersDir(): string {
+	return path.join(extensionPackageDir(), 'node_modules', 'playwright-core', '.local-browsers');
+}
+
+/** Point Playwright at the browsers inside the package when they were installed there. */
+export function applyBundledBrowsersPath(): void {
+	const dir = bundledBrowsersDir();
+	if (fs.existsSync(dir)) process.env.PLAYWRIGHT_BROWSERS_PATH = dir;
+}
+
+/** Install Chromium into the extension package, not the user workspace. */
+export function chromiumInstallSpec(): {
+	command: string;
+	args: string[];
+	cwd: string;
+	env: NodeJS.ProcessEnv;
+} {
 	const cwd = extensionPackageDir();
 	return {
 		command: process.execPath,
 		args: [path.join(cwd, 'node_modules', 'playwright', 'cli.js'), 'install', 'chromium'],
 		cwd,
+		env: {
+			...process.env,
+			ELECTRON_RUN_AS_NODE: '1',
+			PLAYWRIGHT_BROWSERS_PATH: '0',
+		},
 	};
 }
 
@@ -108,9 +139,11 @@ export async function installBundledChromium(): Promise<void> {
 	const spec = chromiumInstallSpec();
 	await execFileAsync(spec.command, spec.args, {
 		cwd: spec.cwd,
+		env: spec.env,
 		timeout: 600_000,
 		windowsHide: true,
 	});
+	applyBundledBrowsersPath();
 }
 
 export function setPlaywrightLoaderForTests(
@@ -150,6 +183,7 @@ export function rememberPlaywrightMissing(): boolean {
 }
 
 export async function loadPlaywright(): Promise<PlaywrightModule> {
+	applyBundledBrowsersPath();
 	if (loaderOverride) return loaderOverride();
 	try {
 		// eslint-disable-next-line @typescript-eslint/no-var-requires -- bundled with the extension

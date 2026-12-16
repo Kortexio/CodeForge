@@ -38,9 +38,41 @@ function copyPackage(name, fromNm, destNm, seen) {
 	}
 }
 
+/** Runtime packages the Windows zip and installer must contain. Playwright stays external to the esbuild bundle. */
+export const BUNDLED_RUNTIME_PACKAGES = ['ajv', 'playwright'];
+
 /** Selftests ship fixture tokens (sk-…, ghp_…) and are not part of the product. */
 export function isBenchSelftestOutput(filePath) {
 	return /\.selftest\.js(\.map)?$/i.test(filePath);
+}
+
+export function copyBundledRuntime(fromNm, destNm) {
+	fs.mkdirSync(destNm, { recursive: true });
+	const seen = new Set();
+	for (const name of BUNDLED_RUNTIME_PACKAGES) {
+		copyPackage(name, fromNm, destNm, seen);
+	}
+	return seen;
+}
+
+/** Download Chromium into the packaged extension so the zip does not depend on a later install. */
+export function installPackagedChromium(extDest) {
+	const cli = path.join(extDest, 'node_modules', 'playwright', 'cli.js');
+	if (!fs.existsSync(cli)) {
+		throw new Error(`playwright cli missing at ${cli}`);
+	}
+	const result = spawnSync(process.execPath, [cli, 'install', 'chromium'], {
+		cwd: extDest,
+		stdio: 'inherit',
+		env: {
+			...process.env,
+			ELECTRON_RUN_AS_NODE: '1',
+			PLAYWRIGHT_BROWSERS_PATH: '0',
+		},
+	});
+	if (result.status !== 0) {
+		throw new Error(`playwright install chromium exited ${result.status}`);
+	}
 }
 
 export function copyBenchOut(outSrc, outDest) {
@@ -77,11 +109,17 @@ export function bundleBenchRuntime(portableRoot) {
 	}
 
 	const destNm = path.join(extDest, 'node_modules');
-	fs.mkdirSync(destNm, { recursive: true });
-	const seen = new Set();
-	copyPackage('ajv', srcNm, destNm, seen);
+	const seen = copyBundledRuntime(srcNm, destNm);
+	installPackagedChromium(extDest);
 	if (!fs.existsSync(path.join(destNm, 'ajv', 'package.json'))) {
 		throw new Error('ajv was not copied into the packaged extension');
+	}
+	if (!fs.existsSync(path.join(destNm, 'playwright', 'cli.js'))) {
+		throw new Error('playwright was not copied into the packaged extension');
+	}
+	const browsers = path.join(destNm, 'playwright-core', '.local-browsers');
+	if (!fs.existsSync(browsers)) {
+		throw new Error(`chromium was not installed into ${browsers}`);
 	}
 	if (!fs.existsSync(path.join(outDest, 'agent', 'agentLoop.js'))) {
 		throw new Error('packaged out/agent/agentLoop.js is missing');
