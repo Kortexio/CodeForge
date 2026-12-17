@@ -2070,7 +2070,7 @@ export interface AgentLoopOptions {
 	history?: AgentHistoryMessage[];
 	cancelled: () => boolean;
 	abortSignal?: AbortSignal;
-	onStatus?: (text: string) => void;
+	onStatus?: (text: string, visibility?: 'chat' | 'log') => void;
 	/** Live assistant prose for this round (already buffered); rendered in the pending bubble. */
 	onStreamingText?: (textSoFar: string) => void;
 	onActivity?: (event: AgentActivityEvent) => void;
@@ -3255,7 +3255,8 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 			}
 
 			opts.onStatus?.(
-				`Thinking… (step ${step + 1}/${stepBudget}${adaptive ? `, cap ${hardCap}` : ''})`
+				`Thinking… (step ${step + 1}/${stepBudget}${adaptive ? `, cap ${hardCap}` : ''})`,
+				'chat'
 			);
 			opts.onActivity?.({
 				kind: 'thinking',
@@ -4513,6 +4514,7 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 					kind: 'checkpoint',
 					label: turnOutcome === 'done' ? 'Turn summary' : 'Blocked',
 					detail: blocked ?? (stillRed ? 'oracle still red' : summarizeActionsForLlm(actions).slice(0, 400)),
+					...(turnOutcome === 'done' ? {} : { attention: true }),
 				});
 				emitTurnMetrics();
 				// Cursor / Claude Focus: the bubble is the last answer, not concatenated tool-round CoT.
@@ -4525,12 +4527,7 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 						try { setSessionTldr(opts.sessionId, tldr); } catch { /* search still uses the message body */ }
 					}
 				}
-				void appendTranscript(opts.workspaceRoot, transcriptId, {
-					type: 'assistant',
-					text: finalProse.slice(0, 8000),
-					at: new Date().toISOString(),
-				});
-				let reply = finalProse + doneNote;
+				let transcriptTail = doneNote;
 				if (
 					experimentOn &&
 					!blocked &&
@@ -4550,7 +4547,7 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 							coachedFeatures: habitsFile.coachedFeatures,
 						})
 					) {
-						opts.onStatus?.('Coach: proposing habit…');
+						opts.onStatus?.('Coach: proposing habit…', 'log');
 						opts.onActivity?.({
 							kind: 'checkpoint',
 							label: 'Method coach',
@@ -4567,7 +4564,7 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 								history: [],
 								maxSteps: 4,
 								depth: depth + 1,
-								onStatus: text => opts.onStatus?.(`[coach] ${text}`),
+								onStatus: text => opts.onStatus?.(`[coach] ${text}`, 'log'),
 								onActivity: ev =>
 									opts.onActivity?.({ ...ev, label: `[coach] ${ev.label}` }),
 							});
@@ -4577,17 +4574,22 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 								rounds,
 								lockForCoach
 							);
-							reply += `\n\n### Method coach\n${applied.summary}`;
+							transcriptTail += `\n\n### Method coach\n${applied.summary}`;
 						} catch (err) {
 							const msg = err instanceof Error ? err.message : String(err);
-							reply += `\n\n### Method coach\n(failed: ${msg})`;
+							transcriptTail += `\n\n### Method coach\n(failed: ${msg})`;
 						}
 					}
 				}
+				await appendTranscript(opts.workspaceRoot, transcriptId, {
+					type: 'assistant',
+					text: `${finalProse}${transcriptTail}`.slice(0, 8000),
+					at: new Date().toISOString(),
+				});
 				opts.onLoopExit?.(turnOutcome === 'done' ? 'done' : 'stuck');
 				// Clear the live "Thinking… step N" line so the webview does not stay pending.
 				opts.onStatus?.('');
-				return reply;
+				return finalProse;
 			}
 
 			messages.push({
@@ -5457,7 +5459,8 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 							decision.action === 'done'
 								? 'submit_and_exit'
 								: `submit_and_exit (${decision.action})`,
-						detail: toolOut.slice(0, 400),
+						// The summary is the answer bubble. The chat row stays one line.
+						detail: decision.action === 'done' ? '' : toolOut.slice(0, 400),
 						tool: name,
 						toolCallId: call.id,
 						toolStatus: decision.action === 'done' ? 'ok' : 'failed',
@@ -6305,23 +6308,16 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 						opts.workspaceRoot &&
 						(await workspaceHasBuildMarkers(opts.workspaceRoot))
 					);
-				return [
-					submitSummary,
-					intentionalNone ? finalReplyNote('none', oracleCfg!.none) : '',
-				]
-					.filter(Boolean)
-					.join('');
+				const noneNote = intentionalNone ? finalReplyNote('none', oracleCfg!.none) : '';
+				await appendTranscript(opts.workspaceRoot, transcriptId, {
+					type: 'assistant',
+					text: `${submitSummary}${noneNote}`.slice(0, 8000),
+					at: new Date().toISOString(),
+				});
+				return submitSummary;
 			}
 
 			if (toolCalls.length) {
-				if (assistantContent.trim()) {
-					opts.onActivity?.({
-						kind: 'prose',
-						label: assistantContent.trim().slice(0, 240),
-						detail: assistantContent.trim().slice(0, 4000),
-						toolCallId: `prose:${step + 1}`,
-					});
-				}
 				opts.onStreamingText?.('');
 			}
 
@@ -7255,7 +7251,7 @@ async function executeToolCall(
 										name: `[sub] ${update.name}`,
 									})
 							: undefined,
-						onStatus: text => opts.onStatus?.(`[subagent] ${text}`),
+						onStatus: text => opts.onStatus?.(`[subagent] ${text}`, 'log'),
 						onActivity: ev => {
 							if (ev.kind === 'tool' && (ev.toolStatus === 'ok' || ev.toolStatus === 'failed')) {
 								childTools += 1;

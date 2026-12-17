@@ -29,4 +29,29 @@ describe('agent streaming text', () => {
 		}
 		expect(result.reply).toContain('one constant.');
 	}, 60_000);
+
+	it('clears a streamed tool-round preamble', async () => {
+		const preamble = 'I will read the file before answering. '.repeat(8);
+		const result = await runLoop({
+			files: { 'a.ts': 'const x = 1;\n' },
+			task: 'Read a.ts.',
+			weakProfile: false,
+			humanInLoop: true,
+			script: [
+				reply({
+					content: preamble,
+					streamPieces: [preamble.slice(0, 140), preamble.slice(140)],
+					tool_calls: [{ name: 'read', arguments: { path: 'a.ts' } }],
+				}),
+				reply({ content: 'The file declares one constant.', streamPieces: [] }),
+			],
+			maxSteps: 4,
+		});
+		const clearAt = result.streamed.indexOf('');
+		expect(clearAt).toBeGreaterThan(0);
+		expect(result.streamed.slice(0, clearAt).some(text => text.includes('I will read'))).toBe(true);
+		expect(result.streamed[result.streamed.length - 1]).toBe('');
+		expect(result.reply).toContain('one constant.');
+		expect(result.reply).not.toContain('I will read');
+	}, 60_000);
 });

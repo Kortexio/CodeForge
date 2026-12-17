@@ -1350,12 +1350,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
 		this._lastStreamPaint = 0;
 		const pending = this._messages[this._messages.length - 1];
 		if (pending?.role === 'assistant') {
-			pending.liveStatus =
-				this._mode === 'ask'
-					? 'Thinking'
-					: this._mode === 'plan'
-						? 'Planning next moves'
-						: 'Planning next moves';
+			pending.liveStatus = 'Thinking';
 			this._liveStatusBase = pending.liveStatus;
 			this._lastStepAt = Date.now();
 		}
@@ -2017,11 +2012,12 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
 				event.kind === 'compact'
 					? compactionActivityLabel(event.toolStatus, label)
 					: undefined;
-			this.setPendingLiveStatus(
-				compactLabel ||
-					label ||
-					(event.kind === 'context' ? 'Gathering context…' : 'Thinking…')
-			);
+			if (event.kind === 'thinking') {
+				const toolRunning = this._timeline.some(
+					t => t.turn === this._currentTurn && t.toolStatus === 'running'
+				);
+				if (!toolRunning) this.setPendingLiveStatus('Thinking');
+			}
 			this.upsertTimelineItem({
 				id: phaseActivityId(event.kind, event.toolCallId),
 				kind: event.kind,
@@ -2040,15 +2036,6 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
 		}
 
 		if (event.kind === 'checkpoint') {
-			if (/^Phase:\s*plan/i.test(label) || /\bplanning\b/i.test(label)) {
-				this.setPendingLiveStatus(label || 'Planning…');
-			} else if (
-				/Incomplete intent|Thin final|retry tools|ask for findings|Oracle|Verification|context |Phase:/i.test(
-					label
-				)
-			) {
-				this.setPendingLiveStatus(label);
-			}
 			this.upsertTimelineItem({
 				id: event.toolCallId || `checkpoint:${label.slice(0, 40)}:${this._currentTurn}`,
 				harness: isHarnessActivity(event),
@@ -2067,7 +2054,10 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
 		if (event.kind === 'tool') {
 			const toolLabel = label || `Running ${event.tool || 'tool'}…`;
 			// Keep the concrete step after ok/failed — never reset to generic Thinking.
-			this.setPendingLiveStatus(toolLabel);
+			// A running tool is the current row; clear the wait line so it does not linger.
+			if (event.toolStatus === 'running') {
+				this.setPendingLiveStatus('');
+			}
 			if (event.toolCallId) {
 				this.upsertTimelineItem({
 					id: event.toolCallId,
@@ -2451,7 +2441,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
 				forceJson: server.forceJson === true,
 				sampling: server.sampling,
 				serverId: server.id,
-				onStatus: text => this.setPendingLiveStatus(text),
+				onStatus: (text, visibility) => this.acceptLoopStatus(text, visibility),
 				onStreamingText: text => this.pushStreamingText(text),
 				onActivity: ev => this.observeActivity(ev),
 				onLoopExit: exit => {
@@ -2504,7 +2494,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
 				forceJson: server.forceJson === true,
 				sampling: server.sampling,
 				serverId: server.id,
-				onStatus: text => this.setPendingLiveStatus(text),
+				onStatus: (text, visibility) => this.acceptLoopStatus(text, visibility),
 				onStreamingText: text => this.pushStreamingText(text),
 				onActivity: ev => this.observeActivity(ev),
 				onLoopExit: exit => {
@@ -2554,7 +2544,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
 				forceJson: server.forceJson === true,
 				sampling: server.sampling,
 				serverId: server.id,
-				onStatus: text => this.setPendingLiveStatus(text),
+				onStatus: (text, visibility) => this.acceptLoopStatus(text, visibility),
 				onStreamingText: text => this.pushStreamingText(text),
 				onActivity: ev => this.observeActivity(ev),
 				onLoopExit: exit => {
@@ -2621,7 +2611,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
 			forceJson: server.forceJson === true,
 			sampling: server.sampling,
 			serverId: server.id,
-			onStatus: text => this.setPendingLiveStatus(text),
+			onStatus: (text, visibility) => this.acceptLoopStatus(text, visibility),
 			onStreamingText: text => this.pushStreamingText(text),
 			onActivity: ev => this.observeActivity(ev),
 			onLoopExit: exit => {
@@ -3099,20 +3089,43 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
 	 * re-renders at most ~20 times/s; the final reply replaces this when the turn settles.
 	 */
 	private pushStreamingText(text: string): void {
-		const now = Date.now();
-		if (now - this._lastStreamPaint < 50) return;
-		this._lastStreamPaint = now;
 		const last = this._messages[this._messages.length - 1];
 		if (!last || last.role !== 'assistant' || last.status !== 'pending') return;
 		const next = stripCheckpointForChat(text);
+		// An empty clear drops the preamble immediately, even inside the 50 ms throttle.
+		if (!String(text ?? '').length) {
+			if (last.content !== next) {
+				last.content = next;
+				this.updateView();
+			}
+			return;
+		}
+		const now = Date.now();
+		if (now - this._lastStreamPaint < 50) return;
+		this._lastStreamPaint = now;
 		if (last.content === next) return;
 		last.content = next;
 		// Keep liveStatus — prosa must not hide the current step.
 		this.updateView();
 	}
 
+	/**
+	 * Loop status reaches the observer always. The chat wait line changes only for a
+	 * model request (`chat`) and for an empty clear. Omitted visibility is `log`.
+	 */
+	private acceptLoopStatus(text: string, visibility?: 'chat' | 'log'): void {
+		const vis = visibility ?? 'log';
+		this._turnObserver?.onStatus(text, vis);
+		if (vis !== 'chat' && String(text || '').trim()) return;
+		this.applyLiveStatus(text);
+	}
+
 	private setPendingLiveStatus(text: string): void {
-		this._turnObserver?.onStatus(text);
+		this._turnObserver?.onStatus(text, 'chat');
+		this.applyLiveStatus(text);
+	}
+
+	private applyLiveStatus(text: string): void {
 		const last = this._messages[this._messages.length - 1];
 		if (!last || last.role !== 'assistant' || last.status !== 'pending') return;
 		// Empty string = turn finished — drop the Thinking… line (agentLoop signals this on return).
@@ -3155,23 +3168,9 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
 		}
 	}
 
-	/** Suffix `· Ns` on the Now line only when no step changed for 4s and no tool is running. */
+	/** Stall time stays off the chat. The wait line is `Thinking`, with no `· Ns`. */
 	private tickStallSuffix(): void {
 		if (!this._running) return;
-		const last = this._messages[this._messages.length - 1];
-		if (!last || last.role !== 'assistant' || last.status !== 'pending') return;
-		const running = this._timeline.some(
-			t => t.turn === this._currentTurn && t.toolStatus === 'running'
-		);
-		if (running) return;
-		const elapsedMs = Date.now() - this._lastStepAt;
-		if (elapsedMs < 4000) return;
-		const base = this._liveStatusBase || last.liveStatus || 'Planning next moves';
-		const secs = Math.floor(elapsedMs / 1000);
-		const next = `${base.replace(/\s·\s\d+s$/, '')} · ${secs}s`.slice(0, 160);
-		if (last.liveStatus === next) return;
-		last.liveStatus = next;
-		this.updateView();
 	}
 
 	/** Last sentence / trailing clause of streamed model text for the live status line. */

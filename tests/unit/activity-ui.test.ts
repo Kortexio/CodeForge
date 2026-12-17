@@ -97,15 +97,15 @@ describe('chat webview — progress look', () => {
 		expect(html).toContain("type: 'openPath'");
 		expect(html).toContain('step-target');
 		expect(html).toContain('ensureThinkingLive');
-		expect(html).toContain('patchTurnTools');
+		expect(html).toContain('turnPaintHtml');
 		expect(html).toContain('turnHasRunningTool');
-		// Must not remove the live line solely because prose arrived.
-		expect(html).not.toMatch(/if \(hasBody\) return '';/);
+		// The wait line is omitted when a tool is running or the answer body is non-empty.
+		expect(html).toMatch(/if \(hideLive \|\| hasBody\) return '';/);
 		expect(html).not.toMatch(/if \(live\) live\.remove\(\);\s*if \(!bodyEl\)/);
 	});
 
 	it('collapses completed explore and shell rows while the turn is pending, and leaves the running call outside the group', () => {
-		expect(html).toContain('patchTurnTools(node, turnItems || [], true)');
+		expect(html).toContain('turnPaintHtml(turnItems || [], bodyInner, true, last.liveStatus)');
 		expect(html).toContain('collapse: true');
 		expect(html).not.toContain('collapse: !isPending');
 		expect(html).toContain("st === 'ok'");
@@ -119,12 +119,16 @@ describe('chatView host — progress contract', () => {
 		'utf8'
 	);
 
-	it('does not clear liveStatus when prose streams', () => {
+	it('does not clear liveStatus when prose streams, and an empty stream applies before the throttle', () => {
 		// Only the body of pushStreamingText: the next method (setPendingLiveStatus) clears liveStatus on purpose.
 		const body = src.match(/private pushStreamingText\([\s\S]*?\r?\n\t\}\r?\n/)?.[0] ?? '';
 		expect(body).toContain('stripCheckpointForChat(text)');
 		expect(body).toContain('last.content = next;');
 		expect(body).not.toMatch(/delete last\.liveStatus/);
+		const emptyAt = body.indexOf('!String(text');
+		const throttleAt = body.indexOf('_lastStreamPaint < 50');
+		expect(emptyAt).toBeGreaterThan(-1);
+		expect(throttleAt).toBeGreaterThan(emptyAt);
 	});
 
 	it('does not reset tool completion to Thinking', () => {

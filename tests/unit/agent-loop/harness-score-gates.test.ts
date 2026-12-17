@@ -8,6 +8,7 @@ import * as path from 'path';
 import { callTool, reply, type ScriptedRequestBody, type ScriptedStep } from './support/scriptedModel';
 import { runLoop } from './support/runLoop';
 import { PLAN_FILE } from '../../../extensions/codeforge/src/agent/orchestrator';
+import { transcriptPath } from '../../../extensions/codeforge/src/agent/transcriptLog';
 
 function messagesText(body: ScriptedRequestBody): string {
 	return JSON.stringify(body.messages ?? []);
@@ -143,6 +144,7 @@ describe('harness score gates', () => {
 		const result = await runLoop({
 			files: { 'notes/plan.md': '# Plan\n- one\n' },
 			task: 'Add a second item to notes/plan.md.',
+			sessionId: 'none-reason',
 			script: [
 				callTool('read', { path: 'notes/plan.md' }),
 				callTool('write', { path: 'notes/plan.md', content: '# Plan\n- one\n- two\n' }),
@@ -162,7 +164,16 @@ describe('harness score gates', () => {
 		expect(JSON.parse(result.files.get('.CodeForge/oracle.json') ?? '{}')).toEqual({
 			none: 'notes only, nothing to build or test',
 		});
-		expect(result.reply).toMatch(/no automated verification \(notes only, nothing to build or test\)/);
+		expect(result.reply).toBe('Added the second item.');
+		const prevHome = process.env.CODEFORGE_HOME;
+		process.env.CODEFORGE_HOME = result.codeforgeHome;
+		try {
+			const log = fs.readFileSync(transcriptPath(result.workspaceRoot, 'none-reason'), 'utf8');
+			expect(log).toMatch(/no automated verification \(notes only, nothing to build or test\)/);
+		} finally {
+			if (prevHome === undefined) delete process.env.CODEFORGE_HOME;
+			else process.env.CODEFORGE_HOME = prevHome;
+		}
 	}, 60_000);
 
 	it('finishes without recording a verify command when Oracle-after-writes is off', async () => {

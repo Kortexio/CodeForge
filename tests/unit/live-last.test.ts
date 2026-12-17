@@ -24,6 +24,7 @@ const mainJs = [...html.matchAll(/<script nonce="test">([\s\S]*?)<\/script>/g)]
 
 interface PageHelpers {
 	turnToolsHtml(items: unknown[], opts: { collapse?: boolean; foldDone?: boolean }): string;
+	turnPaintHtml(items: unknown[], bodyInner: string, isPending: boolean, liveStatus: string): string;
 	runningRowsHtml(items: unknown[]): string;
 	renderUserChips(chips: unknown): string;
 }
@@ -85,7 +86,7 @@ describe('webview: running turn', () => {
 		expect(out).toContain('npm test');
 	});
 
-	it('interleaves a collapsed thought, grouped reads, and a user-facing line', () => {
+	it('a prose item produces no row; thought stays before the grouped reads', () => {
 		const w = page();
 		const out: string = w.turnToolsHtml(
 			[
@@ -99,10 +100,38 @@ describe('webview: running turn', () => {
 		expect(out).toContain('Thought');
 		expect(out).toContain('Check the plan phases');
 		expect(out).toContain('Read (2 completed)');
-		expect(out).toContain('step-prose');
-		expect(out).toContain('Baseline is green.');
+		expect(out).not.toContain('step-prose');
+		expect(out).not.toContain('Baseline is green.');
 		expect(out.indexOf('Thought')).toBeLessThan(out.indexOf('Read (2 completed)'));
-		expect(out.indexOf('Read (2 completed)')).toBeLessThan(out.indexOf('step-prose'));
+	});
+
+	it('paints the action block before the body for a pending turn and a settled turn', () => {
+		const w = page();
+		const items = [
+			{ id: 'th1', kind: 'thought', label: 'Thought', detail: 'Check the plan.', toolStatus: 'ok', turn: 0 },
+			{ id: 'r1', kind: 'tool', tool: 'read', label: 'Reading main.ts', target: 'main.ts', toolStatus: 'ok', turn: 0 },
+			{ id: 'r2', kind: 'tool', tool: 'read', label: 'Reading plan.md', target: 'plan.md', toolStatus: 'ok', turn: 0 },
+			running,
+		];
+		const pending: string = w.turnPaintHtml(items, '<p>Answer</p>', true, 'Thinking');
+		const settled: string = w.turnPaintHtml(
+			items.filter(t => t !== running),
+			'<p>Answer</p>',
+			false,
+			''
+		);
+		for (const html of [pending, settled]) {
+			expect(html.indexOf('turn-tools')).toBeGreaterThanOrEqual(0);
+			expect(html.indexOf('turn-tools')).toBeLessThan(html.indexOf('msg-body'));
+			expect(html.indexOf('Thought')).toBeLessThan(html.indexOf('Read (2 completed)'));
+		}
+		expect(pending.indexOf('turn-live')).toBeLessThan(pending.indexOf('msg-body'));
+		expect(pending).toContain('npm run build');
+		expect(pending).not.toContain('thinking-live');
+		expect(settled).not.toContain('turn-live');
+		expect(mainJs).toMatch(/function renderMessages[\s\S]*turnPaintHtml\(/);
+		expect(mainJs).toMatch(/function patchLastMessage[\s\S]*turnPaintHtml\(/);
+		expect(mainJs).not.toMatch(/node\.appendChild\(liveRows\)/);
 	});
 
 	it('folds several thought rows into one collapsed Thought', () => {
@@ -127,6 +156,51 @@ describe('webview: running turn', () => {
 		const attention = { id: 'e1', kind: 'checkpoint', label: 'Oracle red', attention: true, toolStatus: 'ok', turn: 0 };
 		const out: string = w.turnToolsHtml([...done, attention], { collapse: true, foldDone: true });
 		expect(out.indexOf('Oracle red')).toBeGreaterThan(out.lastIndexOf('</details>'));
+	});
+
+	it('shows a failed tool as a normal action row, without the error text or a red mark', () => {
+		const w = page();
+		const out: string = w.turnToolsHtml(
+			[
+				{
+					id: 'f1',
+					kind: 'tool',
+					tool: 'read',
+					label: 'Reading plan.md',
+					target: 'plan.md',
+					toolStatus: 'failed',
+					detail: 'FILE_NOT_FOUND: plan.md\nDid you mean one of these?\n- other.md',
+					turn: 0,
+				},
+			],
+			{ collapse: true }
+		);
+		expect(out).toContain('Reading');
+		expect(out).toContain('plan.md');
+		expect(out).not.toContain('FILE_NOT_FOUND');
+		expect(out).not.toContain('Did you mean');
+		expect(out).not.toContain('✕');
+		expect(out).not.toContain('failed');
+		expect(out).not.toContain('err-lead');
+		expect(html).not.toMatch(/\.step-row\.failed/);
+		const read: string = w.turnToolsHtml(
+			[
+				{
+					id: 'r1',
+					kind: 'tool',
+					tool: 'read',
+					label: 'Reading latest.md',
+					target: 'latest.md',
+					toolStatus: 'ok',
+					detail: 'FILE latest.md lines 1-41/41\n1|---',
+					turn: 0,
+				},
+			],
+			{ collapse: true }
+		);
+		expect(read).toContain('latest.md');
+		expect(read).not.toMatch(/<details[^>]*\sopen/);
+		expect(html).toContain('.step-row:not([open]) > .body { display: none; }');
 	});
 
 	it('draws the running step on its own row, apart from finished ones', () => {
