@@ -75,6 +75,15 @@ function buildMessage(step: ScriptedStepResult) {
 
 function sseResponse(step: ScriptedStepResult): Response {
 	const pieces = step.streamPieces?.length ? step.streamPieces : [step.content ?? ''];
+	const toolCalls = (step.tool_calls ?? []).map((tc, i) => ({
+		index: i,
+		id: tc.id ?? `call_stream_${i}`,
+		type: 'function' as const,
+		function: {
+			name: tc.name,
+			arguments: typeof tc.arguments === 'string' ? tc.arguments : JSON.stringify(tc.arguments ?? {}),
+		},
+	}));
 	const encoder = new TextEncoder();
 	const body = new ReadableStream<Uint8Array>({
 		start(controller) {
@@ -82,10 +91,17 @@ function sseResponse(step: ScriptedStepResult): Response {
 				controller.enqueue(encoder.encode(`data: ${JSON.stringify(payload)}\n\n`));
 			};
 			for (const piece of pieces) {
-				send({ choices: [{ index: 0, delta: { content: piece } }] });
+				if (piece) send({ choices: [{ index: 0, delta: { content: piece } }] });
+			}
+			for (const tc of toolCalls) {
+				send({ choices: [{ index: 0, delta: { tool_calls: [tc] } }] });
 			}
 			send({
-				choices: [{ index: 0, delta: {}, finish_reason: step.finish_reason ?? 'stop' }],
+				choices: [{
+					index: 0,
+					delta: {},
+					finish_reason: toolCalls.length ? 'tool_calls' : (step.finish_reason ?? 'stop'),
+				}],
 				usage: {
 					prompt_tokens: step.prompt_tokens ?? 100,
 					completion_tokens: step.completion_tokens ?? 50,
@@ -126,8 +142,12 @@ async function scriptedFetch(input: string | URL | { url: string }, init?: Reque
 		step = await steps[stepIndex++]!(body);
 	}
 	const message = buildMessage(step);
-	if (body.stream === true && !message.tool_calls?.length) {
-		return sseResponse(step);
+	// Named pieces stream, including a tool round's preamble. An empty list stays JSON
+	// so a later answer does not cover the clear. Unset pieces stream only for prose.
+	if (body.stream === true) {
+		const namedPieces = step.streamPieces;
+		const wantStream = namedPieces === undefined ? !message.tool_calls?.length : namedPieces.length > 0;
+		if (wantStream) return sseResponse(step);
 	}
 	return jsonResponse({
 		id: `scripted-${stepIndex}`,

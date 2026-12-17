@@ -3,6 +3,9 @@
  * finish on prose; Ask/Explore/subagent and zero-obligation Agent may.
  */
 jest.mock('vscode', () => require('../../support/vscodeFsMock'));
+
+import * as fs from 'fs';
+import { transcriptPath } from '../../../extensions/codeforge/src/agent/transcriptLog';
 jest.setTimeout(60_000);
 
 import { COMPLETION_TOOL_REMINDER } from '../../../extensions/codeforge/src/agent/nudges';
@@ -87,6 +90,8 @@ describe('completion tool gate', () => {
 		expect(result.reply).toContain('a.js exports 2.');
 		expect(result.reply).not.toMatch(/^blocked:/);
 		expect(sawCompletionReminder(result.requests)).toBe(false);
+		const submitRow = result.activities.find(a => a.tool === 'submit_and_exit');
+		expect(submitRow?.detail ?? '').not.toMatch(/Accepted|a\.js exports 2/);
 	});
 
 	it('submit_and_exit verified with red oracle continues', async () => {
@@ -122,6 +127,7 @@ describe('completion tool gate', () => {
 		const result = await runLoop({
 			files: { 'notes.md': 'plan\n' },
 			task: 'Add a line to notes.md.',
+			sessionId: 'unverified-note',
 			humanInLoop: true,
 			weakProfile: false,
 			script: [
@@ -138,9 +144,17 @@ describe('completion tool gate', () => {
 		expect(
 			result.activities.some(a => /no verification recorded|unverified/i.test(a.label ?? ''))
 		).toBe(true);
-		expect(result.reply).toMatch(
-			/no build\/test was verified|unverified|no automated verification/i
-		);
+		expect(result.reply).toBe('Updated notes.md.');
+		expect(result.reply).not.toMatch(/no build\/test was verified|Guardrail:|Experiment loop:|### Method coach/i);
+		const prevHome = process.env.CODEFORGE_HOME;
+		process.env.CODEFORGE_HOME = result.codeforgeHome;
+		try {
+			const log = fs.readFileSync(transcriptPath(result.workspaceRoot, 'unverified-note'), 'utf8');
+			expect(log).toMatch(/no build\/test was verified|unverified|no automated verification/i);
+		} finally {
+			if (prevHome === undefined) delete process.env.CODEFORGE_HOME;
+			else process.env.CODEFORGE_HOME = prevHome;
+		}
 	});
 
 	it('Ask mode finishes in prose after tools', async () => {

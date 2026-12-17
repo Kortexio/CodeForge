@@ -9,7 +9,7 @@ export const CONTINUE_TURN_PROMPT =
 /** Receives the live progress of one turn run on behalf of another surface (Agents window). */
 export interface TurnObserver {
 	onActivity(event: AgentActivityEvent): void;
-	onStatus(text: string): void;
+	onStatus(text: string, visibility?: 'chat' | 'log'): void;
 }
 
 export interface TurnOutcome {

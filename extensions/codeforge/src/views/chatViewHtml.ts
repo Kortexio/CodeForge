@@ -299,8 +299,7 @@ export function getChatViewHtml(assets: ChatViewAssets): string {
     margin: 2px 0 4px 1.4em; white-space: pre-wrap; max-height: 120px; overflow: auto;
     font-size: 0.95em; opacity: 0.9;
   }
-  .step-row.failed { color: var(--vscode-errorForeground, #f48771); }
-  .step-row.failed .chev { color: var(--vscode-testing-iconFailed, #f14c4c); }
+  .step-row:not([open]) > .body { display: none; }
   .step-row.running { color: var(--vscode-foreground); }
   .step-row.running .chev {
     opacity: 1; width: 0.75em; height: 0.75em; border-radius: 50%;
@@ -1804,7 +1803,7 @@ export function getChatViewHtml(assets: ChatViewAssets): string {
       target: parts.target,
       path: parts.path,
       detail: cleanDetail(t.detail),
-      open: st === 'running',
+      open: false,
       status: st,
       failed: st === 'failed',
     };
@@ -1853,25 +1852,9 @@ export function getChatViewHtml(assets: ChatViewAssets): string {
     }
     function flushShellOk() {
       if (!shellOkBuf.length) return;
-      if (!collapse || shellOkBuf.length === 1) {
-        shellOkBuf.forEach(function (t) {
-          rows.push(rowFromItem(t, 'ok'));
-        });
-        shellOkBuf = [];
-        return;
-      }
-      var shellVerb = 'Run command (' + shellOkBuf.length + ' completed)';
-      rows.push({
-        kind: 'explore',
-        id: '',
-        label: shellVerb,
-        verb: shellVerb,
-        target: '',
-        path: '',
-        detail: shellOkBuf.map(function (t) { return prettyToolLabel(t); }).join('\\n'),
-        open: false,
-        status: 'ok',
-        failed: false,
+      // Edits and shell commands stay on their own lines, outside the read/search group.
+      shellOkBuf.forEach(function (t) {
+        rows.push(rowFromItem(t, 'ok'));
       });
       shellOkBuf = [];
     }
@@ -1905,20 +1888,9 @@ export function getChatViewHtml(assets: ChatViewAssets): string {
       }
       flushThought();
       if (t.kind === 'prose') {
+        // Tool-round planning lives in the closed Thought row, never as a step-prose block.
         flushExplore();
         flushShellOk();
-        rows.push({
-          kind: 'prose',
-          id: t.toolCallId || t.id || '',
-          label: t.detail || t.label || '',
-          verb: '',
-          target: '',
-          path: '',
-          detail: t.detail || t.label || '',
-          open: false,
-          status: 'ok',
-          failed: false,
-        });
         return;
       }
       if (t.kind === 'compact') {
@@ -1977,7 +1949,7 @@ export function getChatViewHtml(assets: ChatViewAssets): string {
   }
 
   function renderStepLabelHtml(r) {
-    var mark = r.status === 'failed' ? '✕' : r.status === 'running' ? '' : '›';
+    var mark = r.status === 'running' ? '' : '›';
     var chev = '<span class="chev">' + mark + '</span>';
     var verb = '<span class="verb">' + escapeHtml(r.verb || r.label || '') + '</span>';
     if (r.target) {
@@ -1999,13 +1971,15 @@ export function getChatViewHtml(assets: ChatViewAssets): string {
         if (!String(prose || '').trim()) return '';
         return '<div class="step-prose md">' + renderMarkdown(prose) + '</div>';
       }
-      var cls = 'step-row' + (r.kind === 'thought' ? ' thought' : '') + (r.failed ? ' failed' : '') + (r.status === 'running' ? ' running' : '');
+      var cls = 'step-row' + (r.kind === 'thought' ? ' thought' : '') + (r.status === 'running' ? ' running' : '');
       var idAttr = r.id ? ' data-step-id="' + escapeHtml(r.id) + '"' : '';
       var labelHtml = renderStepLabelHtml(r);
-      var detail = r.detail
-        ? '<div class="body">' + escapeHtml(r.detail) + '</div>'
+      // A failed tool stays a normal action row. The error text is for the model, not the chat.
+      var visibleDetail = r.failed ? '' : r.detail;
+      var detail = visibleDetail
+        ? '<div class="body">' + escapeHtml(visibleDetail) + '</div>'
         : '';
-      if (!r.detail && r.status !== 'running') {
+      if (!visibleDetail && r.status !== 'running') {
         return '<div class="' + cls + '"' + idAttr + '><div class="step-line">' + labelHtml + '</div></div>';
       }
       return '<details class="' + cls + '"' + idAttr + (r.open ? ' open' : '') + '>' +
@@ -2015,30 +1989,24 @@ export function getChatViewHtml(assets: ChatViewAssets): string {
   }
 
   /**
-   * Harness bookkeeping (phase, context, thinking, compaction, checkpoints) folds into one
-   * closed group per turn. Tool rows and checkpoints the host did not mark as harness stay visible.
+   * Tool rows, the compaction divider, and attention checkpoints. Harness bookkeeping
+   * (phase, context, thinking, plain checkpoints) is omitted — it is not a chat row.
    */
   function turnToolsHtml(items, opts) {
-    var harnessRows = groupTurnItems(items.filter(function (t) { return t.harness; }), opts);
-    var out = '';
-    if (harnessRows.length) {
-      out += '<details class="harness-group"><summary>Harness · ' + harnessRows.length +
-        (harnessRows.length === 1 ? ' step' : ' steps') + '</summary>' + stepRowsHtml(harnessRows) + '</details>';
-    }
+    var visible = (items || []).filter(function (t) { return !t.harness; });
     if (opts && opts.foldDone) {
-      var doneRows = groupTurnItems(items.filter(function (t) { return !t.harness && !t.attention; }), opts);
-      var attentionRows = groupTurnItems(items.filter(function (t) { return !t.harness && t.attention; }), opts);
-      return out + stepRowsHtml(doneRows) + stepRowsHtml(attentionRows);
+      var doneRows = groupTurnItems(visible.filter(function (t) { return !t.attention; }), opts);
+      var attentionRows = groupTurnItems(visible.filter(function (t) { return t.attention; }), opts);
+      return stepRowsHtml(doneRows) + stepRowsHtml(attentionRows);
     }
-    var visibleRows = groupTurnItems(items.filter(function (t) { return !t.harness; }), opts);
-    return out + stepRowsHtml(visibleRows);
+    return stepRowsHtml(groupTurnItems(visible, opts));
   }
 
   function isRunningItem(t) {
     return t.toolStatus === 'running';
   }
 
-  /** Pending turn: the step that is still running is drawn last, under the body. */
+  /** The step that is still running, drawn last among the action rows. */
   function runningRowsInner(turnItems) {
     var rows = groupTurnItems((turnItems || []).filter(function (t) { return isRunningItem(t) && !t.harness; }), { collapse: true });
     return rows.length ? stepRowsHtml(rows) : '';
@@ -2052,6 +2020,38 @@ export function getChatViewHtml(assets: ChatViewAssets): string {
   function renderStepRows(items, opts) {
     var html = turnToolsHtml(items, opts);
     return html ? '<div class="turn-tools">' + html + '</div>' : '';
+  }
+
+  /**
+   * Action block both paint paths share: thought and finished tools, the running row,
+   * then the compaction divider and any attention checkpoint. Harness rows are omitted.
+   */
+  function paintActionsHtml(items, opts) {
+    var list = items || [];
+    var running = list.filter(function (t) { return isRunningItem(t); });
+    var settled = list.filter(function (t) { return !isRunningItem(t); });
+    var compact = settled.filter(function (t) { return t.kind === 'compact'; });
+    var attention = settled.filter(function (t) { return t.kind !== 'compact' && t.attention; });
+    var rest = settled.filter(function (t) { return t.kind !== 'compact' && !t.attention; });
+    var collapseOpts = { collapse: !!(opts && opts.collapse) };
+    var inner = turnToolsHtml(rest, collapseOpts);
+    var live = runningRowsInner(running);
+    if (live) inner += '<div class="turn-live">' + live + '</div>';
+    inner += turnToolsHtml(compact, collapseOpts);
+    inner += turnToolsHtml(attention, collapseOpts);
+    return inner ? '<div class="turn-tools">' + inner + '</div>' : '';
+  }
+
+  /** Actions (running row last inside the block), then the answer body. */
+  function turnPaintHtml(items, bodyInner, isPending, liveStatus) {
+    var actions = paintActionsHtml(items, { collapse: true, foldDone: !!isPending });
+    var hasBody = !!String(bodyInner || '').trim();
+    var hideLive = turnHasRunningTool(items);
+    var wait = isPending ? renderThinking('', true, liveStatus, hasBody, hideLive) : '';
+    var body = hasBody
+      ? '<div class="msg-body md' + (isPending ? ' streaming' : '') + '">' + bodyInner + '</div>'
+      : '';
+    return actions + wait + body;
   }
 
   function splitThink(content) {
@@ -2087,8 +2087,8 @@ export function getChatViewHtml(assets: ChatViewAssets): string {
 
   function renderThinking(reasoning, isPending, liveStatus, hasBody, hideLive) {
     if (isPending) {
-      // Running tool row is the current-step indicator — do not duplicate it.
-      if (hideLive) return '';
+      // One Thinking line, only while a model request is in flight: no running tool, empty answer.
+      if (hideLive || hasBody) return '';
       // Empty/cleared liveStatus = turn settling — do not resurrect "Planning next moves".
       if (liveStatus == null || String(liveStatus).trim() === '') return '';
       var status = String(liveStatus).trim();
@@ -2206,61 +2206,11 @@ export function getChatViewHtml(assets: ChatViewAssets): string {
     return live;
   }
 
-  function patchTurnTools(node, turnItems, collapse) {
-    var done = (turnItems || []).filter(function (t) { return !isRunningItem(t); });
-    var html = turnToolsHtml(done, { collapse: collapse, foldDone: true });
-    var wrap = node.querySelector('.turn-tools');
-    if (!html) {
-      if (wrap) wrap.remove();
-    } else {
-      if (!wrap) {
-        wrap = document.createElement('div');
-        wrap.className = 'turn-tools';
-        var bodyEl = node.querySelector('.msg-body');
-        var liveRows = node.querySelector('.turn-live');
-        var live = node.querySelector('.thinking-live');
-        var before = bodyEl || liveRows || live;
-        if (before) node.insertBefore(wrap, before);
-        else node.appendChild(wrap);
-      }
-      if (wrap.innerHTML !== html) {
-        // Re-rendering the rows must not close a group the person opened.
-        var keep = {};
-        ['harness-group', 'done-group'].forEach(function (cls) {
-          var g = wrap.querySelector('details.' + cls);
-          keep[cls] = !!(g && g.open);
-        });
-        wrap.innerHTML = html;
-        Object.keys(keep).forEach(function (cls) {
-          var g = wrap.querySelector('details.' + cls);
-          if (g && keep[cls]) g.open = true;
-        });
-        bindStepTargetClicks(wrap);
-      }
-    }
-    var inner = runningRowsInner(turnItems);
-    var liveWrap = node.querySelector('.turn-live');
-    if (!inner) {
-      if (liveWrap) liveWrap.remove();
-      return;
-    }
-    if (!liveWrap) {
-      liveWrap = document.createElement('div');
-      liveWrap.className = 'turn-live';
-      node.appendChild(liveWrap);
-    }
-    if (liveWrap.innerHTML !== inner) {
-      liveWrap.innerHTML = inner;
-      bindStepTargetClicks(liveWrap);
-    }
-  }
-
-  /** Pending turn order: finished steps, body, then the running step or the live status. */
+  /** The running row stays inside .turn-tools, never below the answer. */
   function keepLiveLast(node) {
+    var tools = node.querySelector('.turn-tools');
     var liveRows = node.querySelector('.turn-live');
-    if (liveRows && liveRows !== node.lastElementChild) node.appendChild(liveRows);
-    var live = node.querySelector('.thinking-live');
-    if (live && live !== node.lastElementChild) node.appendChild(live);
+    if (tools && liveRows && liveRows.parentElement !== tools) tools.appendChild(liveRows);
   }
 
   /** Cheap patch for the common case: only the last assistant bubble is growing. */
@@ -2273,22 +2223,34 @@ export function getChatViewHtml(assets: ChatViewAssets): string {
     var split = splitThink(last.content);
     var body = split.content;
     var hasBody = !!String(body || '').trim();
-    var hideLive = turnHasRunningTool(turnItems);
-    var bodyEl = node.querySelector('.msg-body');
-    // Finished steps fold into one closed group at the top; the call in progress is the last row.
-    patchTurnTools(node, turnItems || [], true);
-    if (hasBody) {
-      if (!bodyEl) {
-        bodyEl = document.createElement('div');
-        bodyEl.className = 'msg-body md streaming';
-        var after = node.querySelector('.turn-live') || node.querySelector('.thinking-live');
-        if (after) node.insertBefore(bodyEl, after);
-        else node.appendChild(bodyEl);
-      }
-      var next = renderMarkdown(normalizeAssistantContent(body));
-      if (bodyEl.innerHTML !== next) bodyEl.innerHTML = next;
+    var hideLive = turnHasRunningTool(turnItems) || hasBody;
+    var bodyInner = hasBody ? renderMarkdown(normalizeAssistantContent(body)) : '';
+    var painted = turnPaintHtml(turnItems || [], bodyInner, true, last.liveStatus);
+    var region = node.querySelector('.turn-paint');
+    if (!region) {
+      region = document.createElement('div');
+      region.className = 'turn-paint';
+      var actions = node.querySelector('.msg-actions');
+      if (actions) node.insertBefore(region, actions);
+      else node.appendChild(region);
     }
-    ensureThinkingLive(node, null, last.liveStatus, hideLive);
+    if (region.innerHTML !== painted) {
+      var openIds = [];
+      region.querySelectorAll('details[data-user-open="1"]').forEach(function (d) {
+        var id = d.getAttribute('data-step-id');
+        if (id) openIds.push(id);
+      });
+      region.innerHTML = painted;
+      openIds.forEach(function (id) {
+        var d = region.querySelector('details[data-step-id="' + id + '"]');
+        if (!d) return;
+        d.open = true;
+        d.setAttribute('data-user-open', '1');
+      });
+      bindStepTargetClicks(region);
+    }
+    var bodyEl = region.querySelector('.msg-body');
+    ensureThinkingLive(node, bodyEl, last.liveStatus, hideLive);
     keepLiveLast(node);
     var nearBottom = messagesEl.scrollHeight - messagesEl.scrollTop - messagesEl.clientHeight < 120;
     if (nearBottom) messagesEl.scrollTop = messagesEl.scrollHeight;
@@ -2343,16 +2305,12 @@ export function getChatViewHtml(assets: ChatViewAssets): string {
       var time = formatTime(m.timestamp);
       var hasBody = !!String(body || '').trim();
       var turnItems = timeline.filter(function (t) { return t.turn === userTurnIndex(messages, idx); });
-      var hideLive = isPending && turnHasRunningTool(turnItems);
       var hasThoughtRows = turnItems.some(function (t) { return t.kind === 'thought'; });
-      var turnRows = isPending
-        ? renderStepRows(turnItems.filter(function (t) { return !isRunningItem(t); }), { collapse: true, foldDone: true })
-        : renderStepRows(turnItems, { collapse: true });
-      var reasoningHtml = hasThoughtRows ? '' : reasoning;
-      var bodyHtml = hasBody
-        ? '<div class="msg-body md' + (isPending ? ' streaming' : '') + '">' +
-          renderMarkdown(normalizeAssistantContent(body)) + '</div>'
+      var bodyInner = hasBody ? renderMarkdown(normalizeAssistantContent(body)) : '';
+      var reasoningBlock = (!isPending && !hasThoughtRows)
+        ? renderThinking(reasoning, false, m.liveStatus, hasBody, false)
         : '';
+      var painted = '<div class="turn-paint">' + turnPaintHtml(turnItems, bodyInner, isPending, m.liveStatus) + '</div>';
       html += '<div class="msg assistant ' + (m.status || '') + '" data-idx="' + idx + '">' +
         (isPending ? '' : (
           '<div class="msg-meta">' +
@@ -2360,11 +2318,8 @@ export function getChatViewHtml(assets: ChatViewAssets): string {
             (time ? '<span>' + escapeHtml(time) + '</span>' : '') +
           '</div>'
         )) +
-        turnRows +
-        (isPending
-          // Running turn: the body sits above the step in progress, which is the last line.
-          ? bodyHtml + runningRowsHtml(turnItems) + renderThinking(reasoningHtml, true, m.liveStatus, hasBody, hideLive)
-          : renderThinking(reasoningHtml, false, m.liveStatus, hasBody, hideLive) + renderCheckpoint(m.checkpoint) + bodyHtml) +
+        reasoningBlock +
+        painted +
         (m.continueAvailable && !busy && !isPending
           ? '<div class="continue-row"><button type="button" class="continue-btn" data-continue="1">Continue</button></div>'
           : '') +
@@ -2444,6 +2399,14 @@ export function getChatViewHtml(assets: ChatViewAssets): string {
   }
 
   function bindStepTargetClicks(root) {
+    root.querySelectorAll('details.step-row').forEach(function (d) {
+      if (d.getAttribute('data-user-bound') === '1') return;
+      d.setAttribute('data-user-bound', '1');
+      d.addEventListener('toggle', function () {
+        if (d.open) d.setAttribute('data-user-open', '1');
+        else d.removeAttribute('data-user-open');
+      });
+    });
     root.querySelectorAll('.step-target[data-path], .msg-chip[data-path]').forEach(function (el) {
       el.addEventListener('click', function (e) {
         e.preventDefault();

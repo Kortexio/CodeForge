@@ -110,13 +110,10 @@ describe('webview: harness fold', () => {
 			{ id: 'err-1', kind: 'checkpoint', label: 'LLM error 500', attention: true, harness: false, toolStatus: 'ok', turn: 0 },
 		];
 		const out: string = w.turnToolsHtml(items, { collapse: true });
-		expect(out.startsWith('<details class="harness-group">')).toBe(true);
-		expect(out).toContain('Harness · 1 step');
-		expect(out).not.toMatch(/<details class="harness-group"[^>]*open/);
-		const closeAt = out.indexOf('</details>');
-		expect(out.indexOf('Lean context')).toBeLessThan(closeAt);
-		expect(out.indexOf('Reading')).toBeGreaterThan(closeAt);
-		expect(out.indexOf('LLM error')).toBeGreaterThan(closeAt);
+		expect(out).not.toContain('harness-group');
+		expect(out).not.toContain('Lean context');
+		expect(out).toContain('a.ts');
+		expect(out).toContain('LLM error');
 	});
 
 	it('shows no group when the turn has no harness steps', () => {
@@ -155,13 +152,12 @@ describe('webview: harness fold', () => {
 			],
 			{ collapse: true }
 		);
-		expect(out).toContain('harness-group');
+		expect(out).not.toContain('harness-group');
+		expect(out).not.toContain('Thinking');
 		expect(out).toContain('compact-divider');
 		expect(out).toContain('Context compacted');
+		expect(out).toContain('a.ts');
 		expect(out).not.toMatch(/Hard compact|Mid compact|Soft compact|Prior context/i);
-		const dividerAt = out.indexOf('compact-divider');
-		const harnessClose = out.indexOf('</details>');
-		expect(dividerAt).toBeGreaterThan(harnessClose);
 	});
 
 	it('hides a plain noise checkpoint but never an attention one with the same label', () => {

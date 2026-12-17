@@ -72,7 +72,7 @@ async function listCheckpointFiles(dir: string): Promise<string[]> {
  */
 export async function saveWorkRecord(
 	workspaceRoot: string | undefined,
-	input: { body: string; task?: string }
+	input: { body: string; task?: string; sessionId?: string | null }
 ): Promise<string | undefined> {
 	const body = String(input.body || '').trim();
 	if (!workspaceRoot || !looksLikeStructuredSummary(body)) return undefined;
@@ -91,20 +91,17 @@ export async function saveWorkRecord(
 		/* first record */
 	}
 	const name = `${stamp()}-${digest.slice(0, 8)}-${slugFrom(body, input.task)}.md`;
-	const dated = frontmatter({
+	const savedAt = new Date().toISOString();
+	const fields: Record<string, string> = {
 		kind: 'checkpoint',
-		updated: new Date().toISOString(),
+		updated: savedAt,
 		digest,
 		task: (input.task || '').slice(0, 200),
-	}) + body + '\n';
+	};
+	if (input.sessionId) fields.session = input.sessionId;
+	const dated = frontmatter(fields) + body + '\n';
 	await fs.writeFile(path.join(dir, name), dated, 'utf8');
-	const latest = frontmatter({
-		kind: 'checkpoint',
-		updated: new Date().toISOString(),
-		digest,
-		source: name,
-		task: (input.task || '').slice(0, 200),
-	}) + body + '\n';
+	const latest = frontmatter({ ...fields, source: name }) + body + '\n';
 	await fs.writeFile(latestPath, latest, 'utf8');
 	const old = (await listCheckpointFiles(dir)).slice(KEEP_CHECKPOINTS);
 	await Promise.all(old.map(n => fs.unlink(path.join(dir, n)).catch(() => undefined)));
@@ -224,9 +221,15 @@ export type WorkRecordsPromptOpts = {
 	 * as the rolling summary. The file path stays so the model can re-read it.
 	 */
 	skipCheckpointDigest?: string;
+	/** Chat that is running. Another chat's checkpoint is left out of the prompt. */
+	sessionId?: string | null;
 };
 
-/** Prompt block. Empty when this workspace has no records yet. */
+function sameSession(recorded: string, current?: string | null): boolean {
+	return Boolean(current && recorded && recorded === current);
+}
+
+/** Prompt block for this chat's checkpoint. Empty for another chat. */
 export async function formatWorkRecordsForPrompt(
 	workspaceRoot: string | undefined,
 	opts?: WorkRecordsPromptOpts
@@ -234,41 +237,32 @@ export async function formatWorkRecordsForPrompt(
 	if (!workspaceRoot) return '';
 	const dir = recordsDir(workspaceRoot);
 	let latestRaw = '';
-	let plan = '';
 	try {
 		latestRaw = await fs.readFile(path.join(dir, LATEST_RECORD), 'utf8');
 	} catch {
 		latestRaw = '';
 	}
-	try {
-		plan = stripFrontmatter(await fs.readFile(path.join(dir, PLAN_RECORD), 'utf8'));
-	} catch {
-		plan = '';
-	}
 	const latest = latestRaw ? stripFrontmatter(latestRaw) : '';
 	const digest = latestRaw ? readField(latestRaw, 'digest') : '';
-	const skipCheckpoint = Boolean(opts?.skipCheckpointDigest && digest && digest === opts.skipCheckpointDigest);
-	if (!latest && !plan) return '';
-	const earlier = (await listCheckpointFiles(dir)).slice(0, 8);
+	const ownsCheckpoint = sameSession(readField(latestRaw, 'session'), opts?.sessionId);
+	// Another chat gets nothing. The user resumes that chat from history; rules stay in AGENTS.md.
+	if (!latest || !ownsCheckpoint) return '';
+	const skipCheckpoint = Boolean(
+		opts?.skipCheckpointDigest && digest && digest === opts.skipCheckpointDigest
+	);
 	const lines = [
 		'## Work records',
-		'Durable memory of the plan and of what this workspace is in the middle of. Use it before surveying the repo again.',
-		`Read \`.CodeForge/memory/${RECORDS_DIRNAME}/${LATEST_RECORD}\` for the checkpoint and \`.CodeForge/memory/${RECORDS_DIRNAME}/${PLAN_RECORD}\` for the current plan.`,
+		'Checkpoint of this chat. The user message is the request.',
 	];
-	if (plan) {
-		lines.push('', '### Current plan', plan.length > PROMPT_BODY_CAP ? `${plan.slice(0, PROMPT_BODY_CAP)}\n…` : plan);
-	}
-	if (latest && !skipCheckpoint) {
-		lines.push(
-			'',
-			'### Latest checkpoint',
-			latest.length > PROMPT_BODY_CAP ? `${latest.slice(0, PROMPT_BODY_CAP)}\n…` : latest
-		);
-	} else if (skipCheckpoint) {
-		lines.push('', '### Latest checkpoint', 'Same text as the rolling summary. Read the file only if a detail is missing.');
-	}
-	if (earlier.length) {
-		lines.push('', '### Earlier checkpoints', ...earlier.map(n => `- .CodeForge/memory/${RECORDS_DIRNAME}/${n}`));
+	lines.push(
+		'',
+		'### Checkpoint for this session',
+		`File: .CodeForge/memory/${RECORDS_DIRNAME}/${LATEST_RECORD}`
+	);
+	if (skipCheckpoint) {
+		lines.push('Same text as the rolling summary. Read the file only if a detail is missing.');
+	} else {
+		lines.push(latest.length > PROMPT_BODY_CAP ? `${latest.slice(0, PROMPT_BODY_CAP)}\n…` : latest);
 	}
 	let text = lines.join('\n');
 	const cap = opts?.maxChars;

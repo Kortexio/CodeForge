@@ -4,6 +4,7 @@ import * as path from 'path';
 import {
 	formatEditorTurnContext,
 	formatEnvironmentForPrompt,
+	terminalsDir,
 } from '../../extensions/codeforge/src/agent/environmentContext';
 import { recordsDir, saveWorkRecord } from '../../extensions/codeforge/src/agent/workRecords';
 
@@ -35,13 +36,16 @@ describe('environment context', () => {
 	it('lists only folders that exist and keeps open files off the system block', async () => {
 		const root = fs.mkdtempSync(path.join(os.tmpdir(), 'cf-env-ws-'));
 		expect(await formatEnvironmentForPrompt(root, 'sess')).toBe('');
-		await saveWorkRecord(root, { body: CHECKPOINT, task: 'stable' });
+		await saveWorkRecord(root, { body: CHECKPOINT, task: 'stable', sessionId: 'other-chat' });
+		fs.mkdirSync(terminalsDir(root), { recursive: true });
 		const block = await formatEnvironmentForPrompt(root, 'sess');
 		expect(block).toContain('## Workspace memory');
-		expect(block).toContain(recordsDir(root));
+		expect(block).toContain(terminalsDir(root));
 		expect(block).toContain('Current session id: sess');
+		expect(block).not.toContain(recordsDir(root));
+		expect(block).not.toContain('Search a file by keyword');
+		expect(block).not.toContain('Keep the prompt stable.');
 		expect(block).not.toContain('Open files');
-		expect(block).not.toContain('terminals');
 		const turn = formatEditorTurnContext({
 			activeFile: 'src/main.ts',
 			openFiles: ['src/main.ts', 'src/game/ai.ts'],

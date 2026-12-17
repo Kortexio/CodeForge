@@ -41,8 +41,14 @@ describe('work records', () => {
 		expect(fs.readFileSync(first!, 'utf8')).toContain('## Next Move');
 		const again = await saveWorkRecord(root, { body: CHECKPOINT, task: 'Fix Trap Gunner' });
 		expect(again).toBe(first);
+		const unscoped = await formatWorkRecordsForPrompt(root, { sessionId: 'chat-1' });
+		expect(unscoped).toBe('');
 
-		const second = await saveWorkRecord(root, { body: NEXT, task: 'Fix Trap Gunner' });
+		const second = await saveWorkRecord(root, {
+			body: NEXT,
+			task: 'Fix Trap Gunner',
+			sessionId: 'chat-1',
+		});
 		expect(second).not.toBe(first);
 		expect(fs.existsSync(first!)).toBe(true);
 		const latest = fs.readFileSync(path.join(recordsDir(root), LATEST_RECORD), 'utf8');
@@ -50,11 +56,18 @@ describe('work records', () => {
 		expect(latest).toContain('source:');
 
 		expect(fs.existsSync(path.join(recordsDir(root), '.gitignore'))).toBe(true);
-		const prompt = await formatWorkRecordsForPrompt(root);
+		expect(latest).toContain('session: chat-1');
+		const prompt = await formatWorkRecordsForPrompt(root, { sessionId: 'chat-1' });
 		expect(prompt).toContain('## Work records');
+		expect(prompt).toContain('Checkpoint for this session');
 		expect(prompt).toContain('Applying the first tsc fix.');
 		expect(prompt).toContain(`.CodeForge/memory/records/${LATEST_RECORD}`);
-		expect(prompt).toContain(path.basename(first!));
+		expect(prompt).not.toContain('in the middle of');
+		expect(prompt).not.toContain('Use it before surveying');
+		expect(prompt).not.toContain(path.basename(first!));
+
+		const other = await formatWorkRecordsForPrompt(root, { sessionId: 'chat-2' });
+		expect(other).toBe('');
 		fs.rmSync(root, { recursive: true, force: true });
 	});
 
@@ -75,26 +88,28 @@ describe('work records', () => {
 		expect(plan).toContain('[ ] 2. core — src/main.ts');
 		expect(fs.existsSync(path.join(recordsDir(root), 'plan-abc.md'))).toBe(true);
 
-		let prompt = await formatWorkRecordsForPrompt(root);
-		expect(prompt).toContain('### Current plan');
-		expect(prompt).toContain('Build the arena');
+		let prompt = await formatWorkRecordsForPrompt(root, { sessionId: 'chat-1' });
+		expect(prompt).toBe('');
 
 		await clearPlanRecord(root);
 		prompt = await formatWorkRecordsForPrompt(root);
-		expect(prompt).not.toContain('### Current plan');
+		expect(prompt).toBe('');
 		expect(fs.existsSync(path.join(recordsDir(root), 'plan-abc.md'))).toBe(true);
 		fs.rmSync(root, { recursive: true, force: true });
 	});
 
 	it('drops a checkpoint that repeats the rolling summary and stays inside the shared budget', async () => {
 		const root = fs.mkdtempSync(path.join(os.tmpdir(), 'cf-records-'));
-		await saveWorkRecord(root, { body: CHECKPOINT, task: 'Fix Trap Gunner' });
+		await saveWorkRecord(root, { body: CHECKPOINT, task: 'Fix Trap Gunner', sessionId: 'chat-1' });
 		const skipped = await formatWorkRecordsForPrompt(root, {
 			skipCheckpointDigest: recordDigest(CHECKPOINT),
+			sessionId: 'chat-1',
 		});
 		expect(skipped).toContain('Same text as the rolling summary');
 		expect(skipped).not.toContain('Identifying the tsc errors.');
-		const capped = await formatWorkRecordsForPrompt(root, { maxChars: 180 });
+		const foreign = await formatWorkRecordsForPrompt(root, { sessionId: 'chat-2' });
+		expect(foreign).toBe('');
+		const capped = await formatWorkRecordsForPrompt(root, { maxChars: 180, sessionId: 'chat-1' });
 		expect(capped.length).toBeLessThanOrEqual(180);
 		expect(capped.endsWith('…')).toBe(true);
 		expect(memoryBlocksCharBudget(8192)).toBeLessThan(memoryBlocksCharBudget(32768));

@@ -366,7 +366,7 @@ export function oracleRejectNote(oracleText: string): string {
 	].join('\n');
 }
 
-/** Appended to the user-facing reply (not sent to the model). */
+/** Written to the transcript log (not the chat reply, not the model). */
 export function finalReplyNote(kind: 'still-red' | 'unverified' | 'none', detail?: string): string {
 	if (kind === 'still-red') return `\n\n---\nOracle: build/test is still red (${detail ?? 'build/test'}).`;
 	if (kind === 'none') return `\n\n---\nNote: this workspace has no automated verification (${detail ?? 'no reason recorded'}).`;

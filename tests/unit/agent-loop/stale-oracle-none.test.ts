@@ -4,6 +4,9 @@
  */
 jest.mock('vscode', () => require('../../support/vscodeFsMock'));
 
+import * as fs from 'fs';
+import { transcriptPath } from '../../../extensions/codeforge/src/agent/transcriptLog';
+
 import { callTool, reply, type ScriptedRequestBody } from './support/scriptedModel';
 import { runLoop } from './support/runLoop';
 
@@ -53,6 +56,7 @@ describe('stale oracle none', () => {
 				'notes.md': 'plan\n',
 			},
 			task: 'Add a line to notes.md.',
+			sessionId: 'none-note',
 			humanInLoop: true,
 			script: [
 				callTool('read', { path: 'notes.md' }),
@@ -64,6 +68,15 @@ describe('stale oracle none', () => {
 			],
 			maxSteps: 8,
 		});
-		expect(result.reply).toMatch(/no automated verification \(no build here\)/);
+		expect(result.reply).toBe('Updated notes.md.');
+		const prevHome = process.env.CODEFORGE_HOME;
+		process.env.CODEFORGE_HOME = result.codeforgeHome;
+		try {
+			const log = fs.readFileSync(transcriptPath(result.workspaceRoot, 'none-note'), 'utf8');
+			expect(log).toMatch(/no automated verification \(no build here\)/);
+		} finally {
+			if (prevHome === undefined) delete process.env.CODEFORGE_HOME;
+			else process.env.CODEFORGE_HOME = prevHome;
+		}
 	}, 60_000);
 });
