@@ -418,16 +418,20 @@ export function getChatViewHtml(assets: ChatViewAssets): string {
   }
   /* Cursor-like: left chips shrink/scroll; send stays pinned on the right. */
   .composer-actions {
-    display: flex; align-items: center; gap: 8px; margin-top: 4px;
-    flex-wrap: nowrap; min-width: 0;
+    display: flex; align-items: center; gap: 8px; margin-top: 2px;
+    flex-wrap: nowrap; min-width: 0; min-height: 28px;
   }
   .composer-actions-main {
-    display: flex; align-items: center; gap: 6px; flex: 1 1 auto; min-width: 0;
+    display: flex; align-items: center; gap: 2px; flex: 1 1 auto; min-width: 0;
     overflow-x: auto; scrollbar-width: none;
   }
   .composer-actions-main::-webkit-scrollbar { display: none; }
   .composer-actions-end {
-    display: flex; align-items: center; gap: 6px; flex: 0 0 auto; margin-left: auto;
+    display: flex; align-items: center; gap: 0; flex: 0 0 auto; margin-left: auto;
+  }
+  .composer-actions .icon-btn,
+  .composer-actions .perm-chip {
+    border: 0; background: transparent;
   }
   .chip, .icon-btn, .perm-chip, .mode-chip, .model-chip {
     border: 1px solid var(--vscode-panel-border); background: var(--vscode-input-background);
@@ -436,8 +440,54 @@ export function getChatViewHtml(assets: ChatViewAssets): string {
     overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex-shrink: 0;
   }
   .model-chip {
-    flex: 1 1 auto; min-width: 48px; max-width: 140px;
+    flex: 0 1 auto; min-width: 0; max-width: 220px;
+    border: 0; background: transparent; padding: 0 8px;
+    height: 28px; font-size: 13px; font-weight: 500;
   }
+  .mode-chip {
+    border: 0; height: 28px; padding: 0 10px; font-size: 13px; font-weight: 500;
+    background: color-mix(in srgb, var(--vscode-foreground) 8%, transparent);
+  }
+  .perm-chip {
+    height: 28px; padding: 0 8px; font-size: 12px; font-weight: 500;
+    color: var(--vscode-descriptionForeground);
+  }
+  .chat-pop {
+    display: none; position: fixed; z-index: 40; width: 260px; padding: 4px 0;
+    background: var(--vscode-editorWidget-background, var(--vscode-input-background));
+    border: 1px solid var(--vscode-panel-border); border-radius: 10px;
+    box-shadow: 0 8px 28px rgba(0,0,0,0.35);
+  }
+  .chat-pop.open { display: block; }
+  .model-menu-row {
+    position: relative; display: flex; align-items: center; justify-content: space-between;
+    gap: 12px; padding: 10px 14px; cursor: pointer; font-size: 0.84em;
+  }
+  .model-menu-row:hover, .model-menu-row.open { background: var(--vscode-list-hoverBackground); }
+  .model-menu-row .val {
+    color: var(--vscode-descriptionForeground);
+    overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 150px;
+  }
+  .model-menu-sep { height: 1px; background: var(--vscode-panel-border); margin: 4px 0; }
+  .model-flyout {
+    display: none; position: fixed; z-index: 41;
+    width: 220px; max-height: 280px; overflow: auto; padding: 4px 0;
+    background: var(--vscode-editorWidget-background, var(--vscode-input-background));
+    border: 1px solid var(--vscode-panel-border); border-radius: 10px;
+    box-shadow: 0 8px 28px rgba(0,0,0,0.35);
+  }
+  .model-menu-row:hover > .model-flyout,
+  .model-menu-row.open > .model-flyout { display: block; }
+  .model-flyout button {
+    display: flex; width: 100%; align-items: center; justify-content: flex-start;
+    gap: 8px; border: 0; background: transparent; color: inherit; font: inherit;
+    font-size: 0.95em; text-align: left; padding: 10px 12px; cursor: pointer;
+  }
+  .model-flyout button span:last-child {
+    overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  }
+  .model-flyout button:hover { background: var(--vscode-list-hoverBackground); }
+  .model-flyout button .mark { width: 1em; }
   .icon-btn.active {
     outline: 1px solid var(--vscode-focusBorder);
     background: var(--vscode-toolbar-hoverBackground);
@@ -445,24 +495,31 @@ export function getChatViewHtml(assets: ChatViewAssets): string {
   .icon-btn {
     width: 28px; height: 28px; padding: 0; display: grid; place-items: center; border-radius: 6px;
   }
-  .send, .stop, .ctx-ring { flex-shrink: 0; }
-  .mode-menu {
-    display: none; position: absolute; left: 8px; bottom: 100%;
-    margin-bottom: 4px; min-width: 220px; z-index: 6;
-    background: var(--vscode-editorWidget-background, var(--vscode-input-background));
-    border: 1px solid var(--vscode-panel-border); border-radius: 8px;
-    box-shadow: 0 4px 16px rgba(0,0,0,0.25); padding: 4px 0;
+  .composer-actions .icon-btn {
+    width: 28px; height: 28px; border-radius: 8px;
+    color: var(--vscode-icon-foreground, var(--vscode-foreground));
   }
-  .mode-menu.open { display: block; }
+  .composer-actions .icon-btn svg {
+    width: 20px; height: 20px; display: block;
+  }
+  .send svg, .stop svg {
+    width: 14px; height: 14px; display: block;
+  }
+  .composer-actions .icon-btn:hover {
+    background: color-mix(in srgb, var(--vscode-foreground) 8%, transparent);
+  }
+  .send, .stop, .ctx-ring { flex-shrink: 0; }
   .mode-item {
-    display: flex; flex-direction: column; gap: 2px; padding: 8px 12px; cursor: pointer;
+    display: flex; width: 100%; align-items: center; gap: 8px;
+    border: 0; background: transparent; color: inherit; font: inherit;
+    font-size: 0.84em; text-align: left; padding: 10px 12px; cursor: pointer;
   }
   .mode-item:hover, .mode-item.active { background: var(--vscode-list-hoverBackground); }
-  .mode-item .name { font-weight: 600; font-size: 0.85em; }
-  .mode-item .desc { font-size: 0.75em; color: var(--vscode-descriptionForeground); }
-  .mode-menu .hint {
-    padding: 6px 12px; font-size: 0.7em; color: var(--vscode-descriptionForeground);
-    border-top: 1px solid var(--vscode-panel-border); margin-top: 2px;
+  .mode-item .mark { width: 1em; flex: 0 0 auto; }
+  .mode-item .name { font-weight: 600; }
+  .mode-item .val {
+    margin-left: auto; color: var(--vscode-descriptionForeground);
+    overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 140px;
   }
   .slash-menu {
     display: none; position: absolute; left: 8px; right: 8px; bottom: 100%;
@@ -482,10 +539,14 @@ export function getChatViewHtml(assets: ChatViewAssets): string {
   .ctx-ring {
     width: 28px; height: 28px; border-radius: 50%; position: relative;
     display: none; align-items: center; justify-content: center;
-    font-size: 0.62em; color: var(--vscode-descriptionForeground); cursor: default;
+    color: var(--vscode-descriptionForeground); cursor: default; flex-shrink: 0;
   }
   .ctx-ring.visible { display: inline-flex; }
-  .ctx-ring svg { position: absolute; inset: 0; }
+  .ctx-ring svg { width: 18px; height: 18px; display: block; }
+  .ctx-ring #ctxPct {
+    position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px;
+    overflow: hidden; clip: rect(0, 0, 0, 0); border: 0;
+  }
   .index-badge {
     display: none; align-items: center; font-size: 0.7em;
     color: var(--vscode-descriptionForeground); white-space: nowrap;
@@ -499,14 +560,9 @@ export function getChatViewHtml(assets: ChatViewAssets): string {
   }
   .thrash-badge.visible { display: inline-flex; }
   .send, .stop {
-    border: 0; border-radius: 50%; width: 32px; height: 32px; font: inherit; cursor: pointer;
-    display: grid; place-items: center; padding: 0;
-  }
-  .send { background: var(--vscode-button-background); color: var(--vscode-button-foreground); }
-  .stop {
-    background: var(--vscode-button-secondaryBackground, var(--vscode-input-background));
-    color: var(--vscode-foreground);
-    border: 1px solid var(--vscode-panel-border);
+    border: 0; border-radius: 50%; width: 26px; height: 26px; font: inherit; cursor: pointer;
+    display: grid; place-items: center; padding: 0; margin-left: 2px;
+    background: var(--vscode-button-background); color: var(--vscode-button-foreground);
   }
   .send:disabled { opacity: 0.5; cursor: default; }
   .queue-panel {
@@ -600,52 +656,62 @@ export function getChatViewHtml(assets: ChatViewAssets): string {
     <div class="composer-box" id="composerBox">
       <div class="slash-menu" id="slashMenu"></div>
       <div class="slash-menu" id="atMenu"></div>
-      <div class="mode-menu" id="modeMenu" role="menu">
-        <div class="mode-item active" data-mode="agent">
-          <span class="name">✓ Agent</span>
-          <span class="desc">Edits and runs tools</span>
-        </div>
-        <div class="mode-item" data-mode="plan">
-          <span class="name">Plan</span>
-          <span class="desc">Explore and write a plan</span>
-        </div>
-        <div class="mode-item" data-mode="explore">
-          <span class="name">Explore</span>
-          <span class="desc">Find in repo — no edits/shell/oracle</span>
-        </div>
-        <div class="mode-item" data-mode="ask">
-          <span class="name">Ask</span>
-          <span class="desc">Answer without tools</span>
-        </div>
-        <div class="hint">Shift+Tab to switch</div>
-      </div>
       <div class="attach-row" id="attachRow"></div>
       <textarea id="messageInput" placeholder="Plan, @ for context, / for commands"></textarea>
       <div class="composer-actions">
         <div class="composer-actions-main">
-          <button type="button" class="icon-btn" id="attachBtn" title="Attach files · or drag & drop / paste images and files anywhere here">📎</button>
-          <button type="button" class="icon-btn" id="micBtn" title="Voice input (local)">🎤</button>
           <button type="button" class="mode-chip" id="modeChip" title="Switch mode (Shift+Tab)">Agent ▾</button>
-          <button type="button" class="model-chip" id="modelChip" title="Switch model">model</button>
+          <button type="button" class="model-chip" id="modelChip" title="Model, effort, and context">model</button>
           <button type="button" class="perm-chip" id="permChip" title="Permissions">Default</button>
         </div>
         <div class="composer-actions-end">
           <span class="index-badge" id="indexBadge" title="Workspace index"></span>
           <span class="thrash-badge" id="thrashBadge" title="Explore thrash"></span>
           <span class="ctx-ring" id="ctxRing" title="Context usage">
-            <svg viewBox="0 0 28 28" width="28" height="28" aria-hidden="true">
-              <circle cx="14" cy="14" r="11" fill="none" stroke="var(--vscode-panel-border)" stroke-width="2.5"/>
-              <circle id="ctxArc" cx="14" cy="14" r="11" fill="none"
-                stroke="var(--vscode-charts-blue, #3794ff)" stroke-width="2.5"
-                stroke-linecap="round" stroke-dasharray="69.1" stroke-dashoffset="69.1"
-                transform="rotate(-90 14 14)"/>
+            <svg viewBox="0 0 16 16" aria-hidden="true">
+              <circle cx="8" cy="8" r="6.25" fill="none" stroke="currentColor" stroke-width="1.4" opacity="0.35"/>
+              <circle id="ctxArc" cx="8" cy="8" r="6.25" fill="none"
+                stroke="currentColor" stroke-width="1.4"
+                stroke-linecap="round" stroke-dasharray="39.27" stroke-dashoffset="39.27"
+                transform="rotate(-90 8 8)"/>
             </svg>
             <span id="ctxPct">0%</span>
           </span>
-          <button type="button" class="icon-btn" id="settingsBtn" title="CodeForge Settings">⚙</button>
-          <button class="send" id="sendButton" type="button" title="Send">↑</button>
+          <button type="button" class="icon-btn" id="attachBtn" title="Attach files · or drag & drop / paste images and files anywhere here" aria-label="Attach files"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M6.1 8.4 10.2 4.3a2.15 2.15 0 0 1 3.05 3.05L7.4 13.2a3.15 3.15 0 0 1-4.45-4.45l5.7-5.7" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+          <button type="button" class="icon-btn" id="micBtn" title="Voice input (local)" aria-label="Voice input"><svg viewBox="0 0 16 16" aria-hidden="true"><rect x="6" y="1.6" width="4" height="7.2" rx="2" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M4.2 7.2a3.8 3.8 0 0 0 7.6 0M8 11v2.4M6 13.4h4" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg></button>
+          <button class="send" id="sendButton" type="button" title="Send" aria-label="Send"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 12.5V3.5M8 3.5 4 7.5M8 3.5l4 4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
         </div>
       </div>
+    </div>
+  </div>
+
+  <div class="chat-pop" id="modeMenu" role="menu">
+    <button type="button" class="mode-item active" data-mode="agent">
+      <span class="mark">✓</span><span class="name">Agent</span><span class="val">Edits and runs tools</span>
+    </button>
+    <button type="button" class="mode-item" data-mode="plan">
+      <span class="mark"></span><span class="name">Plan</span><span class="val">Explore and write a plan</span>
+    </button>
+    <button type="button" class="mode-item" data-mode="explore">
+      <span class="mark"></span><span class="name">Explore</span><span class="val">Find in repo, no edits</span>
+    </button>
+    <button type="button" class="mode-item" data-mode="ask">
+      <span class="mark"></span><span class="name">Ask</span><span class="val">Answer without tools</span>
+    </button>
+  </div>
+  <div class="chat-pop model-menu" id="modelMenu" role="menu">
+    <div class="model-menu-row" data-fly="context">
+      <span>Context</span><span class="val" id="contextMenuVal">›</span>
+      <div class="model-flyout" id="contextFlyout"></div>
+    </div>
+    <div class="model-menu-row" data-fly="effort">
+      <span>Effort</span><span class="val" id="effortMenuVal">High ›</span>
+      <div class="model-flyout" id="effortFlyout"></div>
+    </div>
+    <div class="model-menu-sep"></div>
+    <div class="model-menu-row" data-fly="model">
+      <span>Model</span><span class="val" id="modelMenuVal">›</span>
+      <div class="model-flyout" id="modelFlyout"></div>
     </div>
   </div>
 
@@ -695,6 +761,18 @@ export function getChatViewHtml(assets: ChatViewAssets): string {
   let atQuery = null;
   let openEditorPaths = [];
   let modeMenuOpen = false;
+  let modelMenuOpen = false;
+  let composerPick = {
+    model: '',
+    configured: false,
+    reasoningEffort: '',
+    effortLabel: 'High',
+    effortChoices: [],
+    contextTokens: 0,
+    contextLabel: '',
+    contextChoices: [],
+    modelChoices: [],
+  };
   let attachmentCount = 0;
   let queuedItems = [];
   let contextUsage = null;
@@ -725,6 +803,7 @@ export function getChatViewHtml(assets: ChatViewAssets): string {
   const input = document.getElementById('messageInput');
   const sendButton = document.getElementById('sendButton');
   const modelChip = document.getElementById('modelChip');
+  const modelMenu = document.getElementById('modelMenu');
   const modeChip = document.getElementById('modeChip');
   const modeMenu = document.getElementById('modeMenu');
   const permChip = document.getElementById('permChip');
@@ -804,17 +883,22 @@ export function getChatViewHtml(assets: ChatViewAssets): string {
     return /\\$\\$[\\s\\S]+\\$\\$|\\$[^$\\n]+\\$|\\\\\\(|\\\\\\[/.test(String(text || ''));
   }
 
+  var SEND_ICON = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 12.5V3.5M8 3.5 4 7.5M8 3.5l4 4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+  var STOP_ICON = '<svg viewBox="0 0 16 16" aria-hidden="true"><rect x="5" y="5" width="6" height="6" rx="1" fill="currentColor"/></svg>';
+
   function syncSendButton() {
     sendButton.disabled = false;
     if (busy) {
       sendButton.className = 'stop';
-      sendButton.textContent = '■';
+      sendButton.innerHTML = STOP_ICON;
       sendButton.title = 'Stop';
+      sendButton.setAttribute('aria-label', 'Stop');
       input.placeholder = 'Enter queues the next turn · Ctrl+Enter steers this one';
     } else {
       sendButton.className = 'send';
-      sendButton.textContent = '↑';
+      sendButton.innerHTML = SEND_ICON;
       sendButton.title = 'Send';
+      sendButton.setAttribute('aria-label', 'Send');
       input.placeholder = 'Plan, @ for context, / for commands';
     }
     busyToast.classList.toggle('visible', !!busy);
@@ -848,10 +932,8 @@ export function getChatViewHtml(assets: ChatViewAssets): string {
       const id = el.getAttribute('data-mode');
       const active = id === mode;
       el.classList.toggle('active', active);
-      const base = MODES.find(function (x) { return x.id === id; });
-      if (base) {
-        el.querySelector('.name').textContent = (active ? '✓ ' : '') + base.label;
-      }
+      const mark = el.querySelector('.mark');
+      if (mark) mark.textContent = active ? '✓' : '';
     });
   }
   function setMode(next) {
@@ -864,7 +946,25 @@ export function getChatViewHtml(assets: ChatViewAssets): string {
     const order = ['agent', 'plan', 'explore', 'ask'];
     setMode(order[(order.indexOf(mode) + 1) % order.length]);
   }
-  function openModeMenu() { modeMenuOpen = true; modeMenu.classList.add('open'); }
+  function placePop(pop, anchor) {
+    if (!pop || !anchor) return;
+    var width = 260;
+    pop.style.width = width + 'px';
+    var r = anchor.getBoundingClientRect();
+    var left = Math.max(8, Math.min(r.right - width, window.innerWidth - width - 8));
+    pop.style.left = left + 'px';
+    pop.style.top = '0px';
+    var h = pop.offsetHeight || 180;
+    var top = r.top - h - 8;
+    if (top < 8) top = Math.min(window.innerHeight - h - 8, r.bottom + 8);
+    pop.style.top = Math.max(8, top) + 'px';
+  }
+  function openModeMenu() {
+    closeModelMenu();
+    modeMenuOpen = true;
+    modeMenu.classList.add('open');
+    placePop(modeMenu, modeChip);
+  }
   function closeModeMenu() { modeMenuOpen = false; modeMenu.classList.remove('open'); }
 
   function syncCtxRing() {
@@ -875,7 +975,8 @@ export function getChatViewHtml(assets: ChatViewAssets): string {
       return;
     }
     const pct = Math.min(100, Math.round((used / limit) * 100));
-    const circ = 69.1;
+    const circ = 39.27;
+    ctxArc.setAttribute('stroke-dasharray', String(circ));
     ctxArc.setAttribute('stroke-dashoffset', String(circ - (circ * pct) / 100));
     ctxPct.textContent = pct + '%';
     ctxRing.title = used + ' / ' + limit + ' tokens';
@@ -1168,18 +1269,130 @@ export function getChatViewHtml(assets: ChatViewAssets): string {
 
   modeChip.addEventListener('click', function (e) {
     e.stopPropagation();
+    closeModelMenu();
     if (modeMenuOpen) closeModeMenu(); else openModeMenu();
   });
   modeMenu.querySelectorAll('.mode-item').forEach(function (el) {
     el.addEventListener('click', function () { setMode(el.getAttribute('data-mode')); });
   });
+  function closeModelMenu() {
+    modelMenuOpen = false;
+    if (!modelMenu) return;
+    modelMenu.classList.remove('open');
+    modelMenu.querySelectorAll('.model-menu-row.open').forEach(function (row) {
+      row.classList.remove('open');
+    });
+  }
+  function placeFlyout(row) {
+    var fly = row.querySelector('.model-flyout');
+    if (!fly) return;
+    var rowRect = row.getBoundingClientRect();
+    var width = 220;
+    var left = rowRect.left - width - 6;
+    if (left < 8) left = 8;
+    fly.style.width = width + 'px';
+    fly.style.left = left + 'px';
+    fly.style.top = Math.max(8, rowRect.top) + 'px';
+    fly.style.maxHeight = Math.max(120, window.innerHeight - rowRect.top - 8) + 'px';
+  }
+  function openModelMenu() {
+    closeModeMenu();
+    renderComposerMenu();
+    modelMenuOpen = true;
+    if (modelMenu) modelMenu.classList.add('open');
+    placePop(modelMenu, modelChip);
+  }
+  function composerChipText() {
+    if (!composerPick.model) return composerPick.configured ? 'Pick model ▾' : 'Configure ▾';
+    var name = composerPick.model;
+    var effort = composerPick.reasoningEffort ? (composerPick.effortLabel || 'High') : '';
+    var text = effort ? name + ' ' + effort : name;
+    if (text.length > 28) {
+      name = name.slice(0, Math.max(6, 26 - effort.length)) + '…';
+      text = effort ? name + ' ' + effort : name;
+    }
+    return text + ' ▾';
+  }
+  function renderComposerMenu() {
+    var effortVal = document.getElementById('effortMenuVal');
+    var contextVal = document.getElementById('contextMenuVal');
+    var modelVal = document.getElementById('modelMenuVal');
+    if (effortVal) effortVal.textContent = (composerPick.effortLabel || 'High') + ' ›';
+    if (contextVal) contextVal.textContent = (composerPick.contextLabel || 'Auto') + ' ›';
+    var activeModel = (composerPick.modelChoices || []).filter(function (m) { return m.active; })[0];
+    if (modelVal) modelVal.textContent = (activeModel ? activeModel.model : (composerPick.model || 'Select')) + ' ›';
+    var effortFly = document.getElementById('effortFlyout');
+    if (effortFly) {
+      effortFly.innerHTML = (composerPick.effortChoices || []).map(function (c) {
+        var on = !!composerPick.reasoningEffort && c.id === composerPick.reasoningEffort;
+        return '<button type="button" data-effort="' + escapeHtml(c.id) + '"><span class="mark">' + (on ? '✓' : '') + '</span><span>' + escapeHtml(c.label) + '</span></button>';
+      }).join('');
+      effortFly.querySelectorAll('button').forEach(function (btn) {
+        btn.addEventListener('click', function (e) {
+          e.stopPropagation();
+          vscode.postMessage({ type: 'setReasoningEffort', effort: btn.getAttribute('data-effort') });
+          closeModelMenu();
+        });
+      });
+    }
+    var ctxFly = document.getElementById('contextFlyout');
+    if (ctxFly) {
+      ctxFly.innerHTML = (composerPick.contextChoices || []).map(function (c) {
+        var on = Number(composerPick.contextTokens) === Number(c.tokens);
+        return '<button type="button" data-tokens="' + String(c.tokens) + '"><span class="mark">' + (on ? '✓' : '') + '</span><span>' + escapeHtml(c.label) + '</span></button>';
+      }).join('');
+      ctxFly.querySelectorAll('button').forEach(function (btn) {
+        btn.addEventListener('click', function (e) {
+          e.stopPropagation();
+          vscode.postMessage({ type: 'setContextTokens', tokens: Number(btn.getAttribute('data-tokens')) });
+          closeModelMenu();
+        });
+      });
+    }
+    var modelFly = document.getElementById('modelFlyout');
+    if (modelFly) {
+      var choices = composerPick.modelChoices || [];
+      modelFly.innerHTML = choices.length
+        ? choices.map(function (m) {
+            var label = m.serverName ? m.model + ' · ' + m.serverName : m.model;
+            return '<button type="button" data-server="' + escapeHtml(m.serverId) + '" data-model="' + escapeHtml(m.model) + '"><span class="mark">' + (m.active ? '✓' : '') + '</span><span>' + escapeHtml(label) + '</span></button>';
+          }).join('')
+        : '<button type="button" data-settings="1"><span class="mark"></span><span>Add a model…</span></button>';
+      modelFly.querySelectorAll('button').forEach(function (btn) {
+        btn.addEventListener('click', function (e) {
+          e.stopPropagation();
+          if (btn.getAttribute('data-settings')) vscode.postMessage({ type: 'openSettings' });
+          else vscode.postMessage({ type: 'setActiveModel', serverId: btn.getAttribute('data-server'), model: btn.getAttribute('data-model') });
+          closeModelMenu();
+        });
+      });
+    }
+  }
   document.addEventListener('click', function (e) {
-    if (!composerBox.contains(e.target)) closeModeMenu();
+    var inMode = modeMenu && modeMenu.contains(e.target);
+    var inModel = modelMenu && modelMenu.contains(e.target);
+    if (!inMode && e.target !== modeChip) closeModeMenu();
+    if (!inModel && e.target !== modelChip) closeModelMenu();
   });
-  modelChip.addEventListener('click', function () { vscode.postMessage({ type: 'configure' }); });
-  document.getElementById('settingsBtn').addEventListener('click', function () {
-    vscode.postMessage({ type: 'openSettings' });
+  modelChip.addEventListener('click', function (e) {
+    e.stopPropagation();
+    if (modelMenuOpen) closeModelMenu(); else openModelMenu();
   });
+  if (modelMenu) {
+    modelMenu.querySelectorAll('.model-menu-row').forEach(function (row) {
+      row.addEventListener('mouseenter', function () { placeFlyout(row); });
+      row.addEventListener('click', function (e) {
+        if (e.target.closest && e.target.closest('.model-flyout')) return;
+        e.stopPropagation();
+        var wasOpen = row.classList.contains('open');
+        modelMenu.querySelectorAll('.model-menu-row.open').forEach(function (other) {
+          other.classList.remove('open');
+        });
+        if (!wasOpen) row.classList.add('open');
+        placeFlyout(row);
+      });
+    });
+  }
   document.getElementById('attachBtn').addEventListener('click', function () {
     vscode.postMessage({ type: 'attachFiles' });
   });
@@ -1426,11 +1639,22 @@ export function getChatViewHtml(assets: ChatViewAssets): string {
       if (msg.thrash) protocolThrash = msg.thrash;
       contextUsage = msg.contextUsage || null;
       editSummary = msg.editSummary || null;
-      const label = msg.serverName && msg.model
-        ? (msg.model.length > 18 ? msg.model.slice(0, 16) + '…' : msg.model)
-        : (msg.configured ? 'pick model' : 'configure');
-      modelChip.textContent = label;
-      modelChip.title = (msg.serverName || '') + (msg.model ? ' · ' + msg.model : '');
+      composerPick = {
+        model: msg.model || '',
+        configured: !!msg.configured,
+        reasoningEffort: msg.reasoningEffort || '',
+        effortLabel: msg.effortLabel || 'High',
+        effortChoices: msg.effortChoices || [],
+        contextTokens: msg.contextTokens || 0,
+        contextLabel: msg.contextLabel || '',
+        contextChoices: msg.contextChoices || [],
+        modelChoices: msg.modelChoices || [],
+      };
+      modelChip.textContent = composerChipText();
+      modelChip.title = (msg.serverName || '') + (msg.model ? ' · ' + msg.model : '') +
+        (composerPick.effortLabel ? ' · ' + composerPick.effortLabel : '') +
+        (composerPick.contextLabel ? ' · ' + composerPick.contextLabel : '');
+      if (modelMenuOpen) renderComposerMenu();
       var attachBtnEl = document.getElementById('attachBtn');
       if (attachBtnEl) {
         attachBtnEl.title = msg.canAttachImages

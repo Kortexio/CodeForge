@@ -195,6 +195,55 @@ export function applyProfileEditorPatch(
 
 export type ToolTransport = 'native' | 'text';
 
+/** Wire values. Labels in the composer match Cursor: Low, Medium, High, Extra High. */
+export type ReasoningEffort = 'off' | 'low' | 'medium' | 'high' | 'xhigh';
+
+const REASONING_EFFORT_LABEL: Record<ReasoningEffort, string> = {
+	off: 'Off',
+	low: 'Low',
+	medium: 'Medium',
+	high: 'High',
+	xhigh: 'Extra High',
+};
+
+const CONTEXT_PRESETS = [32768, 65536, 131072, 262144, 512000, 1048576];
+
+export function parseReasoningEffort(raw: unknown): ReasoningEffort | undefined {
+	if (raw === 'off' || raw === 'low' || raw === 'medium' || raw === 'high' || raw === 'xhigh') {
+		return raw;
+	}
+	return undefined;
+}
+
+export function reasoningEffortLabel(effort: ReasoningEffort | undefined): string {
+	return REASONING_EFFORT_LABEL[effort ?? 'high'];
+}
+
+/** Qwen4's tokenizer only accepts off / low / high / xhigh. Everyone else gets Cursor's four. */
+export function reasoningEffortChoices(model: string): ReasoningEffort[] {
+	if (/qwen\s*-?\s*4|qwen4/i.test(model)) return ['off', 'low', 'high', 'xhigh'];
+	return ['low', 'medium', 'high', 'xhigh'];
+}
+
+export function formatContextK(tokens: number): string {
+	const k = Math.round(tokens / 1024);
+	if (k >= 1024) {
+		const m = k / 1024;
+		return (Number.isInteger(m) ? String(m) : m.toFixed(1)) + 'M';
+	}
+	return `${k}K`;
+}
+
+/** Sizes for the Context submenu. `maxTokens` is the live server window when known. */
+export function contextSizeChoices(maxTokens?: number): Array<{ tokens: number; label: string }> {
+	const cap = maxTokens && maxTokens >= 8192 ? maxTokens : undefined;
+	const values = CONTEXT_PRESETS.filter(n => !cap || n <= cap + 512);
+	if (cap && !values.some(n => Math.abs(n - cap) < 2048)) values.push(cap);
+	return [...new Set(values)]
+		.sort((a, b) => a - b)
+		.map(tokens => ({ tokens, label: formatContextK(tokens) }));
+}
+
 export type ModelProfile = {
 	version: 1;
 	serverId: string;
@@ -228,7 +277,14 @@ export type ModelProfile = {
 		maxEscalationsPerTurn: number;
 		/** Completion cap for tool rounds with thinking on (reasoning + tool arguments). */
 		maxTokens: number;
+		/**
+		 * Composer pick (Cursor-style). Unset = do not send `reasoning_effort`.
+		 * Qwen4 accepts off | low | high | xhigh. Other models use low | medium | high | xhigh.
+		 */
+		reasoningEffort?: ReasoningEffort;
 	};
+	/** Composer context-window pick for this model, in tokens. Unset = server window. */
+	contextTokens?: number;
 	mutations: {
 		/** 0 = no cap. Default 180 on weak write gate. */
 		writeMaxContentLines: number;

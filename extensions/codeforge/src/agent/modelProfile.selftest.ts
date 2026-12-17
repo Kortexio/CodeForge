@@ -12,12 +12,17 @@ import {
 	candidateToolTransport,
 	classifyCalibration,
 	collectModelProfileChoices,
+	contextSizeChoices,
 	defaultModelProfile,
+	formatContextK,
 	listModelProfileRefs,
 	loadModelProfile,
 	mergeModelProfile,
 	resolveProfileForRun,
 	markThinkingSupported,
+	parseReasoningEffort,
+	reasoningEffortChoices,
+	reasoningEffortLabel,
 	resolveContractClass,
 	saveModelProfile,
 } from './modelProfile';
@@ -281,6 +286,27 @@ assert(persisted.thinking.supported === true, 'supported persisted');
 
 	base.prompt.forcedWeakSkill = false;
 	assert(resolveContractClass(base) === 'strong', 'auto strong fresh is strong');
+}
+
+assert(reasoningEffortChoices('Qwen4-35B-A3B').join() === 'off,low,high,xhigh', 'qwen4 efforts');
+assert(reasoningEffortChoices('llama-3.1-8b').join() === 'low,medium,high,xhigh', 'cursor efforts');
+assert(reasoningEffortLabel('xhigh') === 'Extra High', 'extra high label');
+assert(reasoningEffortLabel(undefined) === 'High', 'unset effort shows High');
+assert(parseReasoningEffort('medium') === 'medium', 'parse medium');
+assert(parseReasoningEffort('max') === undefined, 'reject unknown effort');
+assert(formatContextK(262144) === '256K', '256K');
+assert(formatContextK(512000) === '500K', '500K');
+assert(contextSizeChoices(32768).some(c => c.tokens === 32768), 'cap is a choice');
+assert(!contextSizeChoices(32768).some(c => c.tokens === 262144), 'above the window is hidden');
+{
+	const saved = defaultModelProfile('s', 'qwen4');
+	saved.thinking.reasoningEffort = 'low';
+	saved.contextTokens = 32768;
+	const fp = path.join(tmp, 'pick.json');
+	saveModelProfile(saved, fp);
+	const loaded = loadModelProfile('s', 'qwen4', { createIfMissing: false, applyHysteresis: false, filePath: fp });
+	assert(loaded.thinking.reasoningEffort === 'low', 'effort persisted');
+	assert(loaded.contextTokens === 32768, 'context persisted');
 }
 
 fs.rmSync(tmp, { recursive: true, force: true });

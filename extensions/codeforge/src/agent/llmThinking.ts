@@ -35,6 +35,8 @@ export interface ThinkingRoundInput {
 	toolRoundThinking?: boolean;
 	/** One-shot escalation after a structural stumble (hybrid thinking). */
 	escalatedThinking?: boolean;
+	/** Explicit composer pick. Wins over the tool-round on/off switch. */
+	reasoningEffort?: 'off' | 'low' | 'medium' | 'high' | 'xhigh';
 }
 
 function isToolRound(input: ThinkingRoundInput): boolean {
@@ -51,6 +53,8 @@ export function supportsThinking(input: Pick<ThinkingRoundInput, 'model' | 'thin
  * Returns false when the model has no thinking support (do not send flags).
  */
 export function shouldDisableThinking(input: ThinkingRoundInput): boolean {
+	if (input.reasoningEffort === 'off') return true;
+	if (input.reasoningEffort) return false;
 	if (!supportsThinking(input)) return false;
 	if (input.planMode || input.toolRoundThinking || input.escalatedThinking) return false;
 	return isToolRound(input);
@@ -58,6 +62,8 @@ export function shouldDisableThinking(input: ThinkingRoundInput): boolean {
 
 /** Whether we should hard-enable thinking (Plan, always-on tool rounds, or escalated). */
 export function shouldEnableThinking(input: ThinkingRoundInput): boolean {
+	if (input.reasoningEffort === 'off') return false;
+	if (input.reasoningEffort) return true;
 	if (!supportsThinking(input)) return false;
 	if (input.planMode) return true;
 	if (input.escalatedThinking && isToolRound(input)) return true;

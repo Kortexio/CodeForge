@@ -7751,6 +7751,7 @@ async function postAgentRoundUnslotted(
 		proseToolsOnly: !!opts.proseToolsOnly,
 		toolRoundThinking,
 		escalatedThinking,
+		reasoningEffort: opts.modelProfile?.thinking?.reasoningEffort,
 		tools,
 	};
 	const profileSamp = opts.modelProfile?.sampling;
@@ -7852,6 +7853,7 @@ async function postAgentRoundUnslotted(
 						planMode: !!opts.planMode,
 						withTools: false,
 						proseToolsOnly: !!opts.proseToolsOnly,
+						reasoningEffort: opts.modelProfile?.thinking?.reasoningEffort,
 					}),
 				}),
 			});

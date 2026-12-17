@@ -10,9 +10,37 @@
  */
 
 import { llmThinkingRequestFields, shouldDisableThinking, shouldEnableThinking, type ThinkingRoundInput } from '../llmThinking';
+import type { ReasoningEffort } from '../modelProfile';
 import type { ThinkingFormat } from './modelFamily';
 
+/**
+ * Composer pick replaces the on/off switch for this round.
+ * Top-level `reasoning_effort` is the OpenAI / gateway field.
+ * `chat_template_kwargs.reasoning_effort` is what Qwen4's Jinja reads (llama.cpp).
+ * `off` + `enable_thinking: false` is the only Qwen4 pair that disables thinking.
+ */
+function effortBody(
+	format: ThinkingFormat | undefined,
+	effort: ReasoningEffort
+): Record<string, unknown> {
+	const enable = effort !== 'off';
+	const wire = format === 'openai' && effort === 'off' ? 'none' : effort;
+	const out: Record<string, unknown> = { reasoning_effort: wire };
+	if (format === 'deepseek') {
+		out.thinking = { type: enable ? 'enabled' : 'disabled' };
+	} else if (format === 'openai') {
+		return out;
+	} else if (format === 'none') {
+		out.chat_template_kwargs = { reasoning_effort: effort };
+	} else {
+		out.enable_thinking = enable;
+		out.chat_template_kwargs = { enable_thinking: enable, reasoning_effort: effort };
+	}
+	return out;
+}
+
 export function thinkingFields(format: ThinkingFormat | undefined, input: ThinkingRoundInput): Record<string, unknown> {
+	if (input.reasoningEffort) return effortBody(format, input.reasoningEffort);
 	if (!format) return llmThinkingRequestFields(input);
 
 	const enable = shouldEnableThinking(input);

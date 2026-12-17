@@ -78,7 +78,16 @@ import {
 	generateAgentsMd,
 	loadAgentsMdForPrompt,
 } from '../agent/projectInstructions';
-import { loadModelProfile, resolveContractClass } from '../agent/modelProfile';
+import {
+	contextSizeChoices,
+	formatContextK,
+	loadModelProfile,
+	parseReasoningEffort,
+	reasoningEffortChoices,
+	reasoningEffortLabel,
+	resolveContractClass,
+	saveModelProfile,
+} from '../agent/modelProfile';
 import {
 	createProtocolAggregator,
 	flushRunTelemetry,
@@ -171,6 +180,10 @@ interface WebviewMessage {
 	messageIndex?: unknown;
 	code?: unknown;
 	fromRunButton?: unknown;
+	effort?: unknown;
+	tokens?: unknown;
+	serverId?: unknown;
+	model?: unknown;
 }
 
 interface ChatRun {
@@ -819,6 +832,44 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
 					await vscode.commands.executeCommand('codeforge.switchModel');
 					this.pushConfig();
 					break;
+				case 'setActiveModel': {
+					const serverId = String(message.serverId ?? '');
+					const modelId = String(message.model ?? '');
+					if (serverId && modelId) {
+						await this._store.setActiveModel(serverId, modelId);
+					}
+					this.pushConfig();
+					break;
+				}
+				case 'setReasoningEffort': {
+					const effort = parseReasoningEffort(message.effort);
+					const { server, model } = this._store.getActiveSelection();
+					if (!effort || !server || !model) break;
+					if (!reasoningEffortChoices(model).includes(effort)) break;
+					const profile = loadModelProfile(server.id, model, {
+						createIfMissing: true,
+						applyHysteresis: false,
+					});
+					profile.thinking.reasoningEffort = effort;
+					saveModelProfile(profile);
+					this.pushConfig();
+					break;
+				}
+				case 'setContextTokens': {
+					const tokens = Math.floor(Number(message.tokens));
+					const { server, model } = this._store.getActiveSelection();
+					if (!server || !model || !Number.isFinite(tokens) || tokens < 2048 || tokens > 2_097_152) {
+						break;
+					}
+					const profile = loadModelProfile(server.id, model, {
+						createIfMissing: true,
+						applyHysteresis: false,
+					});
+					profile.contextTokens = tokens;
+					saveModelProfile(profile);
+					this.pushConfig();
+					break;
+				}
 				case 'openSettings':
 					await vscode.commands.executeCommand('codeforge.openSettings');
 					this.pushConfig();
@@ -1682,6 +1733,14 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
 		if (caps && caps.slotContext >= 2048 && caps.slotContext !== configured) {
 			void this._store.applyServerNumCtx(serverId, caps.slotContext);
 		}
+		const picked = loadModelProfile(serverId, model, {
+			createIfMissing: false,
+			applyHysteresis: false,
+		}).contextTokens;
+		if (picked && picked >= 2048) {
+			const slot = caps && caps.slotContext >= 2048 ? caps.slotContext : undefined;
+			return slot ? Math.min(picked, slot) : picked;
+		}
 		return budget;
 	}
 
@@ -1750,7 +1809,50 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
 				label: a.label,
 				kind: a.kind,
 			})),
+			...this.composerPickPayload(server, model),
 		});
+	}
+
+	private composerPickPayload(
+		server: { id: string; name: string; models: string[] } | undefined,
+		model: string | undefined
+	) {
+		const state = this._store.getState();
+		const models = state.servers
+			.filter(s => s.enabled && s.models.length)
+			.flatMap(s =>
+				s.models.map(m => ({
+					serverId: s.id,
+					serverName: s.name,
+					model: m,
+					active: s.id === server?.id && m === model,
+				}))
+			);
+		let effort: ReturnType<typeof parseReasoningEffort> = undefined;
+		let contextTokens: number | undefined;
+		let slotMax: number | undefined;
+		if (server && model) {
+			const profile = loadModelProfile(server.id, model, {
+				createIfMissing: false,
+				applyHysteresis: false,
+			});
+			effort = profile.thinking.reasoningEffort;
+			contextTokens = profile.contextTokens;
+			slotMax = cachedLlamaSlots(server.id, model)?.slotContext;
+		}
+		const activeCtx = contextTokens && contextTokens >= 2048 ? contextTokens : slotMax;
+		return {
+			reasoningEffort: effort,
+			effortLabel: reasoningEffortLabel(effort),
+			effortChoices: reasoningEffortChoices(model ?? '').map(id => ({
+				id,
+				label: reasoningEffortLabel(id),
+			})),
+			contextTokens: activeCtx,
+			contextLabel: activeCtx ? formatContextK(activeCtx) : '',
+			contextChoices: contextSizeChoices(slotMax ?? activeCtx),
+			modelChoices: models,
+		};
 	}
 
 	private async refreshNotepadNotes(): Promise<void> {

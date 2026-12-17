@@ -110,12 +110,44 @@ async function testStreamBufferHoldsBackMarkerAcrossChunks(): Promise<void> {
 	assert.equal(buf.pending(), '');
 }
 
+async function testComposerEffortReplacesFamilySwitch(): Promise<void> {
+	const qwen = resolveModelFamilyProfile({ modelId: 'Qwen4-35B-A3B' });
+	assert.equal(qwen?.thinkingFormat, 'qwen');
+	const toolRound: ThinkingRoundInput = {
+		model: 'Qwen4-35B-A3B',
+		thinkingSupported: true,
+		planMode: false,
+		withTools: true,
+		proseToolsOnly: false,
+		toolRoundThinking: false,
+		reasoningEffort: 'low',
+	};
+	assert.deepEqual(thinkingFields('qwen', toolRound), {
+		reasoning_effort: 'low',
+		enable_thinking: true,
+		chat_template_kwargs: { enable_thinking: true, reasoning_effort: 'low' },
+	});
+	assert.deepEqual(thinkingFields('qwen', { ...toolRound, reasoningEffort: 'off' }), {
+		reasoning_effort: 'off',
+		enable_thinking: false,
+		chat_template_kwargs: { enable_thinking: false, reasoning_effort: 'off' },
+	});
+	assert.deepEqual(thinkingFields('none', { ...toolRound, model: 'llama-3.1', reasoningEffort: 'high' }), {
+		reasoning_effort: 'high',
+		chat_template_kwargs: { reasoning_effort: 'high' },
+	});
+	assert.deepEqual(thinkingFields('openai', { ...toolRound, reasoningEffort: 'xhigh' }), {
+		reasoning_effort: 'xhigh',
+	});
+}
+
 export async function run(): Promise<void> {
 	await testQwenProfileResolvesAndMatchesLegacyThinkingFields();
 	await testUnprofiledModelFallsBackUnchanged();
 	await testKimiGrammarRecoversALeakedToolCall();
 	await testSchemaRepairFixesStringifiedArray();
 	await testStreamBufferHoldsBackMarkerAcrossChunks();
+	await testComposerEffortReplacesFamilySwitch();
 	console.log('universal.selftest: ok');
 }
 
