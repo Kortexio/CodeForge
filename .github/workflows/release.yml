@@ -6,10 +6,15 @@ on:
       - 'v*'
   workflow_dispatch:
     inputs:
+      publish:
+        description: 'Attach the build to a GitHub Release. Off uploads Actions artifacts only.'
+        type: boolean
+        required: false
+        default: false
       release_tag:
-        description: 'Existing tag to attach / update artifacts for (e.g. v0.3.0).'
-        required: true
-        default: 'v0.3.0'
+        description: 'Existing tag to update when publish is on (e.g. v0.3.4). Ignored when publish is off.'
+        required: false
+        default: 'v0.3.4'
 
 jobs:
   windows:
@@ -53,6 +58,7 @@ jobs:
 
   publish:
     needs: [windows]
+    if: github.event_name == 'push' || inputs.publish == true
     runs-on: ubuntu-latest
     permissions:
       contents: write
