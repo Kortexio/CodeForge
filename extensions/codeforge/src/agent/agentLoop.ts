@@ -2921,6 +2921,7 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 			recordsBlock = await formatWorkRecordsForPrompt(opts.workspaceRoot, {
 				maxChars: Math.max(400, memoryCap - priorShare),
 				skipCheckpointDigest: rolling ? recordDigest(rolling) : undefined,
+				sessionId: opts.sessionId,
 			});
 		} catch {
 			recordsBlock = '';
@@ -3084,7 +3085,7 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 					: undefined;
 			const note = [durableNote, rolling].find(t => t && looksLikeStructuredSummary(t));
 			if (note) {
-				await saveWorkRecord(opts.workspaceRoot, { body: note, task: opts.task });
+				await saveWorkRecord(opts.workspaceRoot, { body: note, task: opts.task, sessionId: opts.sessionId });
 			}
 			const [repo, refs] = await Promise.all([
 				gatherRepoSnapshotForHandoff(opts.workspaceRoot),
@@ -7432,7 +7433,7 @@ async function tryStructuredMidCompact(
 			}
 		}
 		if (!looksLikeStructuredSummary(summary)) return undefined;
-		await saveWorkRecord(opts.workspaceRoot, { body: summary, task: opts.task });
+		await saveWorkRecord(opts.workspaceRoot, { body: summary, task: opts.task, sessionId: opts.sessionId });
 		const system =
 			previous.find(m => m.role === 'system') ??
 			({ role: 'system' as const, content: systemContent });
@@ -7530,7 +7531,7 @@ async function compactWithLlm(
 			const data = await readChatCompletionResponse(res);
 			rolling = data.choices?.[0]?.message?.content?.trim() ?? '';
 			if (looksLikeStructuredSummary(rolling)) {
-				await saveWorkRecord(opts.workspaceRoot, { body: rolling, task: opts.task });
+				await saveWorkRecord(opts.workspaceRoot, { body: rolling, task: opts.task, sessionId: opts.sessionId });
 			}
 		}
 	} catch (err) {
