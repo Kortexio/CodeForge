@@ -1,7 +1,11 @@
 name: Release
 
+# Every push to master rebuilds the Windows installer + portable and refreshes
+# the GitHub Release for the current package.json version (e.g. v0.3.4) without
+# bumping the number. Tag pushes (v*) and manual dispatch still work.
 on:
   push:
+    branches: [master]
     tags:
       - 'v*'
   workflow_dispatch:
@@ -10,17 +14,34 @@ on:
         description: 'Attach the build to a GitHub Release. Off uploads Actions artifacts only.'
         type: boolean
         required: false
-        default: false
+        default: true
       release_tag:
-        description: 'Existing tag to update when publish is on (e.g. v0.3.4). Ignored when publish is off.'
+        description: 'Existing tag to update when publish is on (e.g. v0.3.4). Empty = version from package.json.'
         required: false
-        default: 'v0.3.4'
+        default: ''
 
 jobs:
   windows:
     runs-on: windows-latest
+    outputs:
+      release_tag: ${{ steps.ver.outputs.tag }}
     steps:
       - uses: actions/checkout@v4
+
+      - name: Resolve release tag
+        id: ver
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ] && [ -n "${{ inputs.release_tag }}" ]; then
+            tag="${{ inputs.release_tag }}"
+          elif [ "${{ github.ref_type }}" = "tag" ]; then
+            tag="${{ github.ref_name }}"
+          else
+            tag="v$(node -p "require('./package.json').version")"
+          fi
+          echo "tag=${tag}" >> "$GITHUB_OUTPUT"
+          echo "Publishing assets under ${tag}"
 
       - uses: actions/setup-node@v4
         with:
@@ -58,7 +79,9 @@ jobs:
 
   publish:
     needs: [windows]
-    if: github.event_name == 'push' || inputs.publish == true
+    if: >
+      github.event_name == 'push' ||
+      (github.event_name == 'workflow_dispatch' && inputs.publish == true)
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -69,14 +92,14 @@ jobs:
           name: codeforge-windows
           path: artifacts
 
-      - name: Create GitHub Release
+      - name: Refresh GitHub Release assets
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: ${{ github.event.inputs.release_tag || github.ref_name }}
+          tag_name: ${{ needs.windows.outputs.release_tag }}
           files: artifacts/*
           draft: false
-          # Preserve curated notes when updating an existing release (e.g. v0.3.0 re-run).
-          generate_release_notes: ${{ github.event_name == 'push' }}
+          # Keep curated notes when refreshing the same tag from master.
+          generate_release_notes: ${{ github.ref_type == 'tag' }}
           fail_on_unmatched_files: true
           make_latest: true
         env:
