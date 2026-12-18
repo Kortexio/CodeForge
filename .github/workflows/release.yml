@@ -79,8 +79,11 @@ jobs:
 
   publish:
     needs: [windows]
+    # Push to master refreshes the GitHub Release. A commit message that
+    # contains [skip release] still builds the installer and portable zip
+    # and uploads them as Actions artifacts, and leaves the Release unchanged.
     if: >
-      github.event_name == 'push' ||
+      (github.event_name == 'push' && !contains(github.event.head_commit.message, '[skip release]')) ||
       (github.event_name == 'workflow_dispatch' && inputs.publish == true)
     runs-on: ubuntu-latest
     permissions:
