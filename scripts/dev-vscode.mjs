@@ -39,12 +39,17 @@ if (!fs.existsSync(extensionOut)) {
 	});
 }
 
+const extra = process.argv.slice(2);
+const hasFolder = extra.some(arg => !arg.startsWith('-'));
 const args = [
 	`--extensionDevelopmentPath=${extensionPath}`,
 	'--disable-workspace-trust',
 	// Packaged builds strip extensions/copilot; dev runs from source, so turn it off here.
 	'--disable-extension=GitHub.copilot-chat',
-	...process.argv.slice(2),
+	// Without a folder, Code-OSS restores the last extension-dev window
+	// (currently ~/.CodeForge3d/projects).
+	...(hasFolder ? [] : [root]),
+	...extra,
 ];
 
 console.log(`Launching CodeForge (Code-OSS + AI extension)...`);

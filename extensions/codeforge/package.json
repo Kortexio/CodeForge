@@ -293,11 +293,13 @@
       "title": "AI",
       "properties": {
         "codeforge.ai.enabled": {
+          "included": false,
           "type": "boolean",
           "default": true,
           "description": "Enable the CodeForge AI Agent. When disabled, the Agent sidebar will not run tasks."
         },
         "codeforge.ai.provider": {
+          "included": false,
           "type": "string",
           "enum": [
             "openai",
@@ -315,6 +317,7 @@
           "deprecationMessage": "Use CodeForge Settings (Models → Add Server) to manage providers. This setting only mirrors the active server."
         },
         "codeforge.ai.apiKey": {
+          "included": false,
           "type": "string",
           "default": "",
           "scope": "application",
@@ -322,12 +325,14 @@
           "deprecationMessage": "Use CodeForge Settings to manage API keys per server. This setting only mirrors the active server."
         },
         "codeforge.ai.model": {
+          "included": false,
           "type": "string",
           "default": "",
           "markdownDescription": "Mirror of the active model. Pick models in [CodeForge Settings](command:codeforge.openSettings).",
           "deprecationMessage": "Use CodeForge Settings to manage models per server. This setting only mirrors the active model."
         },
         "codeforge.ai.baseUrl": {
+          "included": false,
           "type": "string",
           "default": "",
           "markdownDescription": "Mirror of the active server base URL. Edit URLs in [CodeForge Settings](command:codeforge.openSettings).",
@@ -345,6 +350,7 @@
           "description": "Default AI interaction mode (Ask = answers only, Explore = find in repo without edits/shell/oracle, Plan = explore + wiki plan, Agent = tools with approvals). Use the Allow all permission chip for session auto-approve."
         },
         "codeforge.ai.weakModelMode": {
+          "included": false,
           "type": "string",
           "enum": [
             "off",
@@ -354,11 +360,13 @@
           "markdownDescription": "**Deprecated.** Per-model I/O class lives under [CodeForge Settings → Models](command:codeforge.openSettings?%5B%22models%22%5D) (`Class`: Auto / Weak / Strong). Legacy **on** migrates existing profiles to Weak once; **off** leaves Auto. Full calibrate: [Benchmark](command:codeforge.openSettings?%5B%22benchmark%22%5D)."
         },
         "codeforge.ai.collapseToolCards": {
+          "included": false,
           "type": "boolean",
           "default": true,
           "description": "Collapse completed tool cards in the Agent chat, keeping only running tools expanded"
         },
         "codeforge.ai.autoApprove": {
+          "included": false,
           "type": "array",
           "items": {
             "type": "string"
@@ -367,26 +375,31 @@
           "description": "List of tools to auto-approve"
         },
         "codeforge.ai.autoApproveEdits": {
+          "included": false,
           "type": "boolean",
           "default": false,
           "description": "Automatically apply all file edits (write/rename/delete) without asking"
         },
         "codeforge.ai.autoApproveBrowser": {
+          "included": false,
           "type": "boolean",
           "default": true,
           "markdownDescription": "Auto-approve in-IDE **browser_*** tools (navigate, click, type, …) without per-action prompts, like Cursor. Desktop **computer_*** tools still always ask. Turn off to get an Allow Browser (Session/Always) dialog instead."
         },
         "codeforge.ai.allowAll": {
+          "included": false,
           "type": "boolean",
           "default": false,
           "description": "Auto-approve every agent tool without prompts (global). Same as the chat Allow all chip."
         },
         "codeforge.ai.confirmRunPython": {
+          "included": false,
           "type": "boolean",
           "default": false,
           "description": "Show a confirmation dialog before running Python snippets from the chat Run button"
         },
         "codeforge.ai.outsideWorkspaceWrites": {
+          "included": false,
           "type": "string",
           "enum": [
             "ask",
@@ -397,16 +410,19 @@
           "description": "Policy for write/edit/delete/rename/apply_patch targeting paths outside the workspace folder"
         },
         "codeforge.ai.previewEdits": {
+          "included": false,
           "type": "boolean",
           "default": false,
           "description": "Show DiffPreview before writing existing files (off by default)"
         },
         "codeforge.ai.protectExistingTests": {
+          "included": false,
           "type": "boolean",
           "default": true,
           "description": "Test files that existed before the turn are the spec: the agent may add tests to them and follow its own renames, but does not change or remove existing assertions and does not delete the files. Turn off when you want the agent to rewrite existing tests."
         },
         "codeforge.ai.shellSandbox": {
+          "included": false,
           "type": "string",
           "enum": [
             "restricted",
@@ -419,11 +435,13 @@
           "markdownDescription": "Shell sandbox for agent commands (the model cannot override this). **restricted** (default): scrub secret env vars, block dangerous patterns, refuse chaining in safe-local. **unrestricted**: full env + no blocked patterns (still runs in the workspace folder). Overridden by **Full agent freedom**."
         },
         "codeforge.ai.fullAgentFreedom": {
+          "included": false,
           "type": "boolean",
           "default": false,
           "markdownDescription": "Maximum autonomy: unrestricted shell sandbox, **Allow all** (`codeforge.ai.allowAll`), and auto-approve of every tool, including desktop computer use and machine administration. Use only on trusted machines and workspaces."
         },
         "codeforge.ai.traceLevel": {
+          "included": false,
           "type": "string",
           "enum": [
             "none",
@@ -434,11 +452,13 @@
           "description": "Level of execution tracing (none/basic/detailed)"
         },
         "codeforge.ai.tabCompletion": {
+          "included": false,
           "type": "boolean",
           "default": true,
           "description": "Enable LLM-backed inline tab completion. Accept a suggestion with Tab (editor Inline Suggest Accept)."
         },
         "codeforge.ai.agentCheckpointSteps": {
+          "included": false,
           "type": "number",
           "default": 30,
           "minimum": 5,
@@ -446,6 +466,7 @@
           "description": "Checkpoint every N steps: evaluate agent progress and extend budget on positive reviews"
         },
         "codeforge.ai.agentHardCap": {
+          "included": false,
           "type": "number",
           "default": 100,
           "minimum": 20,
@@ -453,27 +474,32 @@
           "description": "Max steps per agent task (absolute hard cap; uses your settings value as-is)"
         },
         "codeforge.ai.contextBudget": {
+          "included": false,
           "type": "number",
           "default": 32768,
           "minimum": 2048,
           "description": "Mirror of the active server's reported context window (n_ctx / max_model_len). Written by the live probe. Not a user cap."
         },
         "codeforge.ai.embeddingBaseUrl": {
+          "included": false,
           "type": "string",
           "default": "",
           "description": "Separate OpenAI-compatible server for /embeddings (for example a second port). Empty = no embeddings: retrieve stays lexical. The chat server is refused, because it has one slot and embeddings would take it from the first turn."
         },
         "codeforge.ai.embeddingModel": {
+          "included": false,
           "type": "string",
           "default": "",
           "description": "Model id for /embeddings on codeforge.ai.embeddingBaseUrl. Empty = the active server's embedding model or a default."
         },
         "codeforge.ai.embeddingApiKey": {
+          "included": false,
           "type": "string",
           "default": "",
           "description": "API key for codeforge.ai.embeddingBaseUrl, if that server needs one."
         },
         "codeforge.ai.semanticIndex": {
+          "included": false,
           "type": "string",
           "default": "auto",
           "enum": [
@@ -483,21 +509,19 @@
           "description": "Build and refresh the code index. Lexical always. Embeddings only when codeforge.ai.embeddingBaseUrl names a separate server, and only while no agent turn runs. auto = lexical on activation and on file changes; off = metadata index only."
         },
         "codeforge.ai.retrieveRerank": {
+          "included": false,
           "type": "boolean",
           "default": true,
           "description": "Rerank retrieve candidates with a short LLM call before they enter the context packet."
         },
         "codeforge.ai.exploreSubagent": {
+          "included": false,
           "type": "boolean",
           "default": false,
           "description": "Allow delegating broad exploration questions to a read-only explore subagent."
         },
-        "codeforge.ai.mcpIncludeUser": {
-          "type": "boolean",
-          "default": false,
-          "markdownDescription": "Also start MCP servers from the user catalog (`~/.CodeForge/mcp.json` and AI Settings). Off by default: only this workspace's `.CodeForge/mcp.json` and `.cursor/mcp.json` are loaded. Another app's global `~/.cursor/mcp.json` is never loaded."
-        },
         "codeforge.ai.toolGroups": {
+          "included": false,
           "type": "array",
           "items": {
             "type": "string",
@@ -520,21 +544,25 @@
           "description": "Optional tool groups on top of Agent CORE (git, wiki, media, notebook, navigation, files, web, browser, computer, system, interaction, windows_admin). system = processes, live metrics/event log, clipboard. interaction = notify_user and ask_user. windows_admin = registry, services, Task Scheduler, winget, local accounts, run as Administrator. Allow all covers these tools. Empty = CORE only."
         },
         "codeforge.ai.browserHeadless": {
+          "included": false,
           "type": "boolean",
           "default": false,
           "description": "Launch the agent browser headless. CI and the bench force headless even when this is false."
         },
         "codeforge.ai.devServerUrl": {
+          "included": false,
           "type": "string",
           "default": "",
           "description": "URL of the app under test. After edits the agent should open it and read console and network issues."
         },
         "codeforge.ai.knowledgePrefetch": {
+          "included": false,
           "type": "boolean",
           "default": true,
           "description": "Before the first reply, put repository evidence in context, or a web search of the task when the repo has no useful hit."
         },
         "codeforge.ai.maxParallelRuns": {
+          "included": false,
           "type": "number",
           "default": 1,
           "minimum": 1,
@@ -542,46 +570,37 @@
           "description": "Model calls in flight at once per server and model, used until the server reports its llama.cpp --parallel. Keep 1 unless the server runs with --parallel N and N is the same value here."
         },
         "codeforge.ai.computerInteractive": {
+          "included": false,
           "type": "boolean",
           "default": true,
           "description": "Allow computer-use tools on an interactive Windows desktop. Off in headless and bench. Allow all skips the per-turn desktop grant."
         },
-        "codeforge.ai.openModels": {
-          "type": "boolean",
-          "default": true,
-          "markdownDescription": "Manage API/local servers and models in **[CodeForge Settings → Models](command:codeforge.openSettings?%5B%22models%22%5D)** (Add Server, keys, fetch models). Same UI as the CodeForge Settings panel."
-        },
-        "codeforge.ai.openMcp": {
-          "type": "boolean",
-          "default": true,
-          "markdownDescription": "Manage MCP servers in **[CodeForge Settings → MCP](command:codeforge.openSettings?%5B%22mcp%22%5D)**. Same UI as the CodeForge Settings panel."
-        },
-        "codeforge.ai.openGuardrails": {
-          "type": "boolean",
-          "default": true,
-          "markdownDescription": "Manage Skills, Rules, Policies and Guardrails in **[CodeForge Settings → Guardrails](command:codeforge.openSettings?%5B%22guardrails%22%5D)**. Same UI as the CodeForge Settings panel."
-        },
         "codeforge.update.checkOnStartup": {
+          "included": false,
           "type": "boolean",
           "default": true,
           "description": "Check GitHub for a newer release a few seconds after startup and offer a download link when one is available."
         },
         "codeforge.update.githubRepo": {
+          "included": false,
           "type": "string",
           "default": "Kortexio/CodeForge",
           "description": "GitHub owner/repo used for releases/latest (e.g. Kortexio/CodeForge). Leave empty to derive from the app name."
         },
         "codeforge.update.apiBaseUrl": {
+          "included": false,
           "type": "string",
           "default": "https://api.github.com",
           "description": "GitHub API base URL. Change for GitHub Enterprise or a mirror. Path used: {apiBaseUrl}/repos/{githubRepo}/releases/latest"
         },
         "codeforge.update.downloadUrl": {
+          "included": false,
           "type": "string",
           "default": "",
           "description": "Optional override URL for the Download button (internal page, CDN, SharePoint). When empty, opens the release page or Windows .exe asset."
         },
         "codeforge.update.currentVersion": {
+          "included": false,
           "type": "string",
           "default": "",
           "description": "Optional local version override for update comparison. When empty, uses the codeforge extension package version."

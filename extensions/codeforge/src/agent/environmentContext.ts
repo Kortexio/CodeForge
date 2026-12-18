@@ -35,6 +35,30 @@ export function mcpDescriptorsDir(): string {
 	return path.join(homeRoot(), 'ai', 'mcps');
 }
 
+export interface McpHintTool {
+	serverName: string;
+	fullName: string;
+}
+
+/** System-prompt line for the connected MCP catalog. Empty catalog still returns a stop rule. */
+export function formatMcpHint(tools: McpHintTool[], schemaDir = mcpDescriptorsDir()): string {
+	if (!tools.length) {
+		return 'MCP: no servers connected. Do not read mcp.json. Do not write a client or spawn node or npx. Tell the user to open CodeForge Settings, MCP, press Import from mcp.json or add a server, then press Refresh MCP servers.';
+	}
+	const counts = new Map<string, number>();
+	for (const tool of tools) {
+		counts.set(tool.serverName, (counts.get(tool.serverName) ?? 0) + 1);
+	}
+	const lines = [...counts.entries()].map(([server, count]) => `${server}: ${count} tool(s)`);
+	return [
+		'MCP: call mcp_call with the full name server__tool.',
+		...lines,
+		`Tool names are listed in ${schemaDir}/<server>/SERVER.md. Read that file to choose a tool.`,
+		'Read a tool JSON schema only when mcp_call rejects the arguments.',
+		'Do not read mcp.json. Do not spawn a server.',
+	].join('\n');
+}
+
 /** System block. Lists only folders that exist on disk. */
 export async function formatEnvironmentForPrompt(
 	workspaceRoot: string | undefined,
@@ -51,7 +75,7 @@ export async function formatEnvironmentForPrompt(
 	);
 	await push(
 		mcpDescriptorsDir(),
-		'MCP tool schemas. Read the JSON for a tool before calling mcp_call.'
+		'MCP tool schemas. Read SERVER.md in this folder to choose a tool name. Read a tool JSON file only when mcp_call rejects the arguments. Do not read mcp.json.'
 	);
 	await push(toolOutputDir(workspaceRoot), 'Full tool output that was clipped in the chat. Read the file named in the tool result.');
 	const memory = projectMemoryDir(workspaceRoot);

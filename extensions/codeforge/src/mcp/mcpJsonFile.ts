@@ -1,10 +1,9 @@
 /**
  * Load MCP servers from Cursor-compatible mcp.json files.
  *
- * Spec aligned with VS Code / Claude Code project scope:
- * - Project (always): {workspace}/.cursor/mcp.json and {workspace}/.CodeForge/mcp.json
- * - User (opt-in, `codeforge.ai.mcpIncludeUser`): ~/.CodeForge/mcp.json
- * Another app's global file (~/.cursor/mcp.json) is never loaded.
+ * CodeForge connects only to the servers saved in Settings. These readers exist
+ * so Import can copy ~/.CodeForge/mcp.json into that list. Startup does not
+ * connect from a mcp.json file. Another app's ~/.cursor/mcp.json is never read.
  *
  * Schema fields: type, command, args, env, envFile, url, headers, auth, disabled/enabled
  * Interpolation: ${env:NAME}, ${userHome}, ${workspaceFolder}, ${workspaceFolderBasename},
@@ -53,6 +52,24 @@ export function codeforgeMcpJsonFile(): string {
 export interface McpJsonPathOptions {
 	/** When true, also read ~/.CodeForge/mcp.json. Default false: this workspace only. */
 	includeUser?: boolean;
+}
+
+/**
+ * True unless the caller stored an explicit false.
+ * `resolveMcpJsonPaths` stays workspace-only when the option is omitted.
+ * The extension does not use this to connect; Import copies the user file into Settings.
+ */
+export function includeUserCatalog(value: boolean | undefined): boolean {
+	return value !== false;
+}
+
+/** Servers from a mcp.json file whose id is not already in the settings list. */
+export function mcpServersMissingFromList(
+	existing: McpServerConfig[],
+	incoming: McpServerConfig[]
+): McpServerConfig[] {
+	const ids = new Set(existing.map(server => server.id));
+	return incoming.filter(server => !ids.has(server.id));
 }
 
 /**
@@ -109,7 +126,7 @@ function interpolate(
 		if (Object.prototype.hasOwnProperty.call(envBag, name) && envBag[name] != null) {
 			return String(envBag[name]);
 		}
-		return process.env[name] ?? '';
+		return process.env[name] ?? `\${env:${name}}`;
 	});
 	out = out.replace(/\$\{userHome\}/g, os.homedir());
 	const ws = ctx.workspaceFolder ?? '';
@@ -125,7 +142,7 @@ function interpolate(
 		if (Object.prototype.hasOwnProperty.call(envBag, name) && envBag[name] != null) {
 			return String(envBag[name]);
 		}
-		return process.env[name] ?? '';
+		return process.env[name] ?? `\${${name}}`;
 	});
 	return out;
 }
@@ -161,6 +178,12 @@ function entryToConfig(
 			envFilePath = path.resolve(ctx.workspaceFolder, envFilePath);
 		}
 		Object.assign(envRaw, parseEnvFile(envFilePath));
+	}
+	if (entry.auth?.CLIENT_ID && envRaw.CLIENT_ID == null) {
+		envRaw.CLIENT_ID = entry.auth.CLIENT_ID;
+	}
+	if (entry.auth?.CLIENT_SECRET && envRaw.CLIENT_SECRET == null) {
+		envRaw.CLIENT_SECRET = entry.auth.CLIENT_SECRET;
 	}
 
 	const env: Record<string, string> = {};
@@ -261,13 +284,15 @@ export function loadMcpServersFromJsonFiles(
  */
 export function mergeMcpServerLists(
 	fileServers: McpServerConfig[],
-	settingsServers: McpServerConfig[]
+	settingsServers: McpServerConfig[],
+	log?: (line: string) => void
 ): McpServerConfig[] {
 	const byId = new Map<string, McpServerConfig>();
 	for (const s of settingsServers) {
 		byId.set(s.id, s);
 	}
 	for (const s of fileServers) {
+		if (byId.has(s.id)) log?.(`[mcp] ${s.id}: file wins`);
 		byId.set(s.id, s);
 	}
 	return [...byId.values()];

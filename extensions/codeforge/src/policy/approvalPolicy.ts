@@ -65,7 +65,7 @@ export class ApprovalPolicy {
 
 	/** Setting or family key `browser` in autoApprove. */
 	autoApproveBrowserEnabled(): boolean {
-		if (this.cfg().get<boolean>('autoApproveBrowser') === true) {
+		if (this.cfg().get<boolean>('autoApproveBrowser') !== false) {
 			return true;
 		}
 		const always = this.alwaysAllowed();

@@ -110,7 +110,7 @@ export async function generateAgentsMd(opts: {
 	const cfg = vscode.workspace.getConfiguration('codeforge.ai');
 	const provider = server?.kind ?? cfg.get<string>('provider') ?? 'openai';
 	const apiKey = server?.apiKey ?? cfg.get<string>('apiKey') ?? '';
-	const activeModel = model ?? cfg.get<string>('model') ?? 'gpt-4o';
+	const activeModel = model || cfg.get<string>('model') || '';
 	const baseUrl =
 		server?.baseUrl ||
 		cfg.get<string>('baseUrl') ||

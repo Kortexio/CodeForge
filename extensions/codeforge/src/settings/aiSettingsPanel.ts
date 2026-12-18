@@ -1,9 +1,13 @@
 /**
  * CodeForge AI Settings — Cursor-like settings UI
  *
- * Tabs: Models · MCP · Guardrails · Agent · Profile · Benchmark · Plugins
- * - Models / MCP / Guardrails: catalog UIs (same surface the Settings TOC opens)
- * - Agent: codeforge.ai.* prefs (shared with Settings TOC → AI → Agent)
+ * Tabs: Models · MCP · Guardrails · Agent · Tools · Index · Updates · Profile · Benchmark · Plugins
+ * Every extension preference is edited here. The editor Settings UI does not list them.
+ * - Models / MCP / Guardrails: catalogs, plus refresh and reload
+ * - Agent: loop, approvals, sandbox, completion
+ * - Tools: groups, browser, computer, prefetch
+ * - Index: code index and embeddings
+ * - Updates: release check
  * - Profile: per-model profile.json knobs (thinking / sampling / completion)
  * - Benchmark: calibrate weak vs strong model profiles (packaged harness suite)
  * - Plugins: marketplace (Discover / Featured) — Cursor Customize layout
@@ -32,7 +36,8 @@ import {
 	isPluginInstalled,
 } from './pluginsCatalog';
 import { getApprovalPolicy } from '../policy/approvalPolicy';
-import { maskStateForWebview, MASKED_SECRET } from './aiSecrets';
+import { keepStoredRecord, keepStoredSecret, maskStateForWebview, MASKED_SECRET } from './aiSecrets';
+import { codeforgeMcpJsonFile, loadCursorMcpJsonFile, mcpServersMissingFromList } from '../mcp/mcpJsonFile';
 import {
 	calibrateUnavailableMessage,
 	findBenchScript,
@@ -73,6 +78,9 @@ export type AiSettingsTab =
 	| 'mcp'
 	| 'guardrails'
 	| 'agent'
+	| 'tools'
+	| 'index'
+	| 'updates'
 	| 'profile'
 	| 'benchmark'
 	| 'plugins';
@@ -94,7 +102,41 @@ type AgentPrefs = {
 	tabCompletion: boolean;
 	agentCheckpointSteps: number;
 	agentHardCap: number;
+	autoApproveBrowser: boolean;
+	protectExistingTests: boolean;
+	toolGroups: string[];
+	browserHeadless: boolean;
+	devServerUrl: string;
+	knowledgePrefetch: boolean;
+	maxParallelRuns: number;
+	computerInteractive: boolean;
+	exploreSubagent: boolean;
+	semanticIndex: string;
+	retrieveRerank: boolean;
+	embeddingBaseUrl: string;
+	embeddingModel: string;
+	embeddingApiKey: string;
+	checkOnStartup: boolean;
+	githubRepo: string;
+	updateApiBaseUrl: string;
+	downloadUrl: string;
+	currentVersion: string;
 };
+
+const TOOL_GROUPS = [
+	'git',
+	'wiki',
+	'media',
+	'notebook',
+	'navigation',
+	'files',
+	'web',
+	'browser',
+	'computer',
+	'system',
+	'interaction',
+	'windows_admin',
+] as const;
 
 function readAgentPrefs(): AgentPrefs {
 	const cfg = vscode.workspace.getConfiguration('codeforge.ai');
@@ -124,6 +166,29 @@ function readAgentPrefs(): AgentPrefs {
 		tabCompletion: cfg.get<boolean>('tabCompletion', true),
 		agentCheckpointSteps: cfg.get<number>('agentCheckpointSteps', 30),
 		agentHardCap: cfg.get<number>('agentHardCap', 100),
+		autoApproveBrowser: cfg.get<boolean>('autoApproveBrowser', true),
+		protectExistingTests: cfg.get<boolean>('protectExistingTests', true),
+		toolGroups: (cfg.get<string[]>('toolGroups', []) ?? []).filter(g =>
+			(TOOL_GROUPS as readonly string[]).includes(g)
+		),
+		browserHeadless: cfg.get<boolean>('browserHeadless', false),
+		devServerUrl: cfg.get<string>('devServerUrl', ''),
+		knowledgePrefetch: cfg.get<boolean>('knowledgePrefetch', true),
+		maxParallelRuns: cfg.get<number>('maxParallelRuns', 1),
+		computerInteractive: cfg.get<boolean>('computerInteractive', true),
+		exploreSubagent: cfg.get<boolean>('exploreSubagent', false),
+		semanticIndex: cfg.get<string>('semanticIndex', 'auto') === 'off' ? 'off' : 'auto',
+		retrieveRerank: cfg.get<boolean>('retrieveRerank', true),
+		embeddingBaseUrl: cfg.get<string>('embeddingBaseUrl', ''),
+		embeddingModel: cfg.get<string>('embeddingModel', ''),
+		embeddingApiKey: cfg.get<string>('embeddingApiKey', ''),
+		checkOnStartup: vscode.workspace.getConfiguration('codeforge.update').get<boolean>('checkOnStartup', true),
+		githubRepo: vscode.workspace.getConfiguration('codeforge.update').get<string>('githubRepo', 'Kortexio/CodeForge'),
+		updateApiBaseUrl: vscode.workspace
+			.getConfiguration('codeforge.update')
+			.get<string>('apiBaseUrl', 'https://api.github.com'),
+		downloadUrl: vscode.workspace.getConfiguration('codeforge.update').get<string>('downloadUrl', ''),
+		currentVersion: vscode.workspace.getConfiguration('codeforge.update').get<string>('currentVersion', ''),
 	};
 }
 
@@ -459,15 +524,87 @@ export class AiSettingsPanel {
 					['tabCompletion', next.tabCompletion],
 					['agentCheckpointSteps', next.agentCheckpointSteps],
 					['agentHardCap', next.agentHardCap],
+					['autoApproveBrowser', next.autoApproveBrowser],
+					['protectExistingTests', next.protectExistingTests],
+					['toolGroups', next.toolGroups],
+					['browserHeadless', next.browserHeadless],
+					['devServerUrl', next.devServerUrl],
+					['knowledgePrefetch', next.knowledgePrefetch],
+					['maxParallelRuns', next.maxParallelRuns],
+					['computerInteractive', next.computerInteractive],
+					['exploreSubagent', next.exploreSubagent],
+					['semanticIndex', next.semanticIndex],
+					['retrieveRerank', next.retrieveRerank],
+					['embeddingBaseUrl', next.embeddingBaseUrl],
+					['embeddingModel', next.embeddingModel],
+					['embeddingApiKey', next.embeddingApiKey],
 				];
 				for (const [key, value] of entries) {
 					if (value !== undefined) {
 						await cfg.update(key, value, vscode.ConfigurationTarget.Global);
 					}
 				}
+				const updateCfg = vscode.workspace.getConfiguration('codeforge.update');
+				const updateEntries: Array<[string, unknown]> = [
+					['checkOnStartup', next.checkOnStartup],
+					['githubRepo', next.githubRepo],
+					['apiBaseUrl', next.updateApiBaseUrl],
+					['downloadUrl', next.downloadUrl],
+					['currentVersion', next.currentVersion],
+				];
+				for (const [key, value] of updateEntries) {
+					if (value !== undefined) {
+						await updateCfg.update(key, value, vscode.ConfigurationTarget.Global);
+					}
+				}
 				this.postState();
 				return;
 			}
+
+			case 'importUserMcp': {
+				const fromFile = loadCursorMcpJsonFile(codeforgeMcpJsonFile());
+				const missing = mcpServersMissingFromList(state.mcpServers, fromFile);
+				if (!missing.length) {
+					void vscode.window.showInformationMessage(
+						'Every server in ~/.CodeForge/mcp.json is already in this list.'
+					);
+					return;
+				}
+				state.mcpServers = [...state.mcpServers, ...missing];
+				await this.store.save(state);
+				void vscode.window.showInformationMessage(
+					`Added ${missing.length} MCP server(s) from ~/.CodeForge/mcp.json. CodeForge connects to this list only.`
+				);
+				return;
+			}
+
+			case 'refreshMcp':
+				await vscode.commands.executeCommand('codeforge.refreshMcp');
+				return;
+
+			case 'reloadSkills':
+				await vscode.commands.executeCommand('codeforge.reloadSkills');
+				return;
+
+			case 'indexEmbeddings':
+				await vscode.commands.executeCommand('codeforge.indexEmbeddings');
+				return;
+
+			case 'checkForUpdates':
+				await vscode.commands.executeCommand('codeforge.checkForUpdates');
+				return;
+
+			case 'showTrace':
+				await vscode.commands.executeCommand('codeforge.showTrace');
+				return;
+
+			case 'generateInstructions':
+				await vscode.commands.executeCommand('codeforge.generateInstructions');
+				return;
+
+			case 'inspectWorkspace':
+				await vscode.commands.executeCommand('codeforge.inspectWorkspace');
+				return;
 
 			case 'addServer': {
 				const kind = (msg.kind as ServerKind) || 'openai';
@@ -607,7 +744,6 @@ export class AiSettingsPanel {
 
 			case 'addAtlassianMcp': {
 				const { added, server } = await this.store.ensureAtlassianMcp();
-				await vscode.commands.executeCommand('codeforge.refreshMcp');
 				if (added) {
 					void vscode.window.showInformationMessage(
 						`Added Atlassian MCP (${server.name}). Complete OAuth in the browser if prompted, then use the agent with Jira/Confluence.`
@@ -622,7 +758,6 @@ export class AiSettingsPanel {
 
 			case 'addAzureMcp': {
 				const { added, server } = await this.store.ensureAzureMcp();
-				await vscode.commands.executeCommand('codeforge.refreshMcp');
 				if (added) {
 					void vscode.window.showInformationMessage(
 						`Added Azure MCP (${server.name}). Sign in with "az login" if needed, then ask the agent about your Azure resources.`
@@ -637,7 +772,6 @@ export class AiSettingsPanel {
 
 			case 'addGithubMcp': {
 				const { added, server } = await this.store.ensureGithubMcp();
-				await vscode.commands.executeCommand('codeforge.refreshMcp');
 				if (added) {
 					void vscode.window.showInformationMessage(
 						`Added GitHub MCP (${server.name}). Paste a GitHub PAT in the MCP API key field, Save, then Refresh MCP.`
@@ -654,7 +788,6 @@ export class AiSettingsPanel {
 			case 'addAzureDevOpsMcp': {
 				const { added, server, cancelled } = await this.store.ensureAzureDevOpsMcp();
 				if (cancelled) return;
-				await vscode.commands.executeCommand('codeforge.refreshMcp');
 				if (added) {
 					void vscode.window.showInformationMessage(
 						`Added Azure DevOps MCP (${server.name}). Sign in with az login / Entra if prompted, then Refresh MCP.`
@@ -710,7 +843,6 @@ export class AiSettingsPanel {
 					};
 					state.mcpServers.push(server);
 					await this.store.save(state);
-					await vscode.commands.executeCommand('codeforge.refreshMcp');
 					void vscode.window.showInformationMessage(
 						preset.hint
 							? `Added ${plugin.name}. ${preset.hint}`
@@ -733,7 +865,13 @@ export class AiSettingsPanel {
 				const mcp = msg.server as McpServerConfig;
 				const idx = state.mcpServers.findIndex(s => s.id === mcp.id);
 				if (idx < 0) return;
-				state.mcpServers[idx] = mcp;
+				const prev = state.mcpServers[idx];
+				state.mcpServers[idx] = {
+					...mcp,
+					apiKey: keepStoredSecret(mcp.apiKey, prev.apiKey),
+					env: keepStoredRecord(mcp.env, prev.env),
+					headers: keepStoredRecord(mcp.headers, prev.headers),
+				};
 				await this.store.save(state);
 				if (msg.notify) {
 					void vscode.window.showInformationMessage(`Saved "${mcp.name}"`);
@@ -1135,6 +1273,9 @@ export class AiSettingsPanel {
 			.map(k => `<option value="${k}">${kindLabel(k)}</option>`)
 			.join('');
 		const tabActive = (t: AiSettingsTab) => (t === initialTab ? 'active' : '');
+		const toolGroupHtml = TOOL_GROUPS.map(
+			g => `<label><input type="checkbox" data-tool-group="${g}" /> ${g}</label>`
+		).join('');
 
 		return `<!DOCTYPE html>
 <html lang="en">
@@ -1173,6 +1314,7 @@ export class AiSettingsPanel {
     border-right: 1px solid var(--border);
     padding: 20px 12px;
     display: flex; flex-direction: column; gap: 4px;
+    overflow-y: auto;
   }
   .brand {
     font-weight: 600; font-size: 13px; padding: 4px 10px 16px;
@@ -1207,6 +1349,9 @@ export class AiSettingsPanel {
   .badge.on { color: var(--btn-fg); background: var(--btn); border-color: transparent; }
   .card-body { padding: 14px; display: grid; gap: 12px; }
   .row { display: grid; grid-template-columns: 140px 1fr; gap: 10px; align-items: start; }
+  .row.span { grid-template-columns: 1fr; }
+  .checks { display: flex; flex-wrap: wrap; gap: 8px 16px; }
+  .checks label { display: flex; align-items: center; gap: 6px; }
   .row > label { color: var(--muted); font-size: 0.9em; padding-top: 8px; line-height: 1.2; }
   .row > input,
   .row > select { align-self: center; }
@@ -1376,6 +1521,9 @@ export class AiSettingsPanel {
     <button class="${tabActive('mcp')}" data-tab="mcp">MCP</button>
     <button class="${tabActive('guardrails')}" data-tab="guardrails">Guardrails</button>
     <button class="${tabActive('agent')}" data-tab="agent">Agent</button>
+    <button class="${tabActive('tools')}" data-tab="tools">Tools</button>
+    <button class="${tabActive('index')}" data-tab="index">Index</button>
+    <button class="${tabActive('updates')}" data-tab="updates">Updates</button>
     <button class="${tabActive('profile')}" data-tab="profile">Profile</button>
     <button class="${tabActive('benchmark')}" data-tab="benchmark">Benchmark</button>
     <button class="${tabActive('plugins')}" data-tab="plugins">Plugins</button>
@@ -1397,9 +1545,11 @@ export class AiSettingsPanel {
 
     <section id="tab-mcp" class="split ${tabActive('mcp')}">
       <h1>MCP</h1>
-      <p class="subtitle">Configured Model Context Protocol servers. Discover one-click presets in <strong>Plugins</strong>; edit transports, env, and keys here.</p>
+      <p class="subtitle">Configured Model Context Protocol servers. Discover one-click presets in <strong>Plugins</strong>; edit transports, env, and keys here. CodeForge connects only to this list. Import copies ~/.CodeForge/mcp.json into the list and does not read that file on startup.</p>
       <div class="toolbar">
         <button class="primary" id="addMcp">Add MCP server</button>
+        <button class="secondary" id="importUserMcp">Import from mcp.json</button>
+        <button class="secondary" id="refreshMcp">Refresh MCP servers</button>
         <button class="secondary" id="gotoPluginsFromMcp">Browse Plugins</button>
       </div>
       <div id="mcpList"></div>
@@ -1417,6 +1567,7 @@ export class AiSettingsPanel {
       </div>
       <div class="toolbar">
         <button class="primary" id="govAdd">Add</button>
+        <button class="secondary" id="govReload">Reload from disk</button>
         <span class="hint" id="govHint"></span>
       </div>
       <div id="govList"></div>
@@ -1424,7 +1575,7 @@ export class AiSettingsPanel {
 
     <section id="tab-agent" class="split ${tabActive('agent')}">
       <h1>Agent</h1>
-      <p class="subtitle">Same preferences as Settings → AI → Agent / Approvals / Context / Completion. Changes sync both ways. Web, browser, and computer tools are always on for Agent. Allow all skips every approval, including the desktop grant and machine administration. Optional tool groups (git, wiki, media, files) stay in Settings.</p>
+      <p class="subtitle">Loop, approvals, and shell sandbox. Allow all skips every approval, including the desktop grant and machine administration. Tool groups are on <strong>Tools</strong>. Servers stay on <strong>Models</strong>.</p>
       <div class="card" id="agentForm"><div class="card-body">
         <div class="row"><label><input type="checkbox" id="agentEnabled" /> Enable AI Agent</label></div>
         <div class="row"><label>Mode</label>
@@ -1437,18 +1588,25 @@ export class AiSettingsPanel {
         </div>
         <div class="row"><label><input type="checkbox" id="agentCollapse" /> Collapse completed tool cards</label></div>
         <div class="row"><label>Trace level</label>
-          <select id="agentTrace">
-            <option value="none">none</option>
-            <option value="basic">basic</option>
-            <option value="detailed">detailed</option>
-          </select>
+          <div>
+            <select id="agentTrace">
+              <option value="none">none</option>
+              <option value="basic">basic</option>
+              <option value="detailed">detailed</option>
+            </select>
+            <div class="actions" style="margin-top:8px">
+              <button type="button" class="secondary" id="agentShowTrace">Show execution trace</button>
+            </div>
+          </div>
         </div>
         <div class="row"><label>Checkpoint every N steps</label><input type="number" id="agentCheckpoint" min="5" max="200" /></div>
         <div class="row"><label>Hard cap (max steps)</label><input type="number" id="agentHardCap" min="20" max="500" /></div>
         <h2>Approvals</h2>
         <div class="row"><label>Auto-approve tools (comma-separated)</label><input type="text" id="agentAutoApprove" placeholder="read, list, grep" /></div>
         <div class="row"><label><input type="checkbox" id="agentAutoApproveEdits" /> Auto-approve file edits</label></div>
+        <div class="row"><label><input type="checkbox" id="agentAutoApproveBrowser" /> Auto-approve in-IDE browser tools</label></div>
         <div class="row"><label><input type="checkbox" id="agentPreviewEdits" /> Preview edits before write</label></div>
+        <div class="row"><label><input type="checkbox" id="agentProtectTests" /> Protect existing tests</label></div>
         <div class="row"><label><input type="checkbox" id="agentAllowAll" /> Allow all tools (no approval prompts)</label></div>
         <div class="row"><label><input type="checkbox" id="agentConfirmRunPython" /> Confirm before Run Python</label></div>
         <div class="row"><label>Outside workspace writes</label>
@@ -1486,7 +1644,65 @@ export class AiSettingsPanel {
           <div class="hint">Accept ghost text with <kbd>Tab</kbd> (editor Inline Suggest).</div>
         </div>
         <div class="actions">
-          <button class="primary" id="agentSave">Save</button>
+          <button type="button" class="secondary" id="agentGenerateInstructions">Generate AGENTS.md</button>
+          <button class="primary" data-save-prefs id="agentSave">Save</button>
+        </div>
+      </div></div>
+    </section>
+
+    <section id="tab-tools" class="split ${tabActive('tools')}">
+      <h1>Tools</h1>
+      <p class="subtitle">Which tools the agent may use. Empty groups keep CORE only: on an agent build the in-IDE browser is added unless you pick an explicit list that omits it.</p>
+      <div class="card"><div class="card-body">
+        <div class="row"><label><input type="checkbox" id="agentExploreSubagent" /> Allow the explore subagent</label></div>
+        <div class="row"><label><input type="checkbox" id="agentKnowledgePrefetch" /> Prefetch repository evidence</label></div>
+        <div class="row"><label><input type="checkbox" id="agentComputerInteractive" /> Computer use on this desktop</label></div>
+        <div class="row"><label><input type="checkbox" id="agentBrowserHeadless" /> Headless browser</label></div>
+        <div class="row"><label>Dev server URL</label><input type="text" id="agentDevServerUrl" placeholder="http://localhost:3000" /></div>
+        <div class="row"><label>Parallel model calls</label><input type="number" id="agentMaxParallel" min="1" max="16" /></div>
+        <div class="row span"><label>Optional tool groups</label>
+          <div class="checks" id="agentToolGroups">${toolGroupHtml}</div>
+        </div>
+        <div class="actions">
+          <button class="primary" data-save-prefs type="button">Save</button>
+        </div>
+      </div></div>
+    </section>
+
+    <section id="tab-index" class="split ${tabActive('index')}">
+      <h1>Index</h1>
+      <p class="subtitle">Lexical index always. Embeddings only when the URL is a separate server. The chat server is refused.</p>
+      <div class="card"><div class="card-body">
+        <div class="row"><label>Code index</label>
+          <select id="agentSemanticIndex">
+            <option value="auto">auto</option>
+            <option value="off">off</option>
+          </select>
+        </div>
+        <div class="row"><label><input type="checkbox" id="agentRetrieveRerank" /> Rerank retrieve results</label></div>
+        <div class="row"><label>Embeddings URL</label><input type="text" id="agentEmbeddingBaseUrl" placeholder="Separate server. Empty = lexical only" /></div>
+        <div class="row"><label>Embeddings model</label><input type="text" id="agentEmbeddingModel" /></div>
+        <div class="row"><label>Embeddings API key</label><input type="password" id="agentEmbeddingApiKey" autocomplete="off" /></div>
+        <div class="actions">
+          <button type="button" class="secondary" id="agentIndexEmbeddings">Index embeddings</button>
+          <button type="button" class="secondary" id="indexInspect">Inspect workspace</button>
+          <button class="primary" data-save-prefs type="button">Save</button>
+        </div>
+      </div></div>
+    </section>
+
+    <section id="tab-updates" class="split ${tabActive('updates')}">
+      <h1>Updates</h1>
+      <p class="subtitle">Release check against GitHub. Empty version uses the extension package version.</p>
+      <div class="card"><div class="card-body">
+        <div class="row"><label><input type="checkbox" id="agentCheckUpdates" /> Check for updates on startup</label></div>
+        <div class="row"><label>GitHub repo</label><input type="text" id="agentGithubRepo" placeholder="Kortexio/CodeForge" /></div>
+        <div class="row"><label>API base URL</label><input type="text" id="agentUpdateApiBaseUrl" placeholder="https://api.github.com" /></div>
+        <div class="row"><label>Download URL</label><input type="text" id="agentDownloadUrl" placeholder="Optional override" /></div>
+        <div class="row"><label>Version override</label><input type="text" id="agentCurrentVersion" placeholder="Empty = extension version" /></div>
+        <div class="actions">
+          <button type="button" class="secondary" id="agentCheckForUpdates">Check for updates</button>
+          <button class="primary" data-save-prefs type="button">Save</button>
         </div>
       </div></div>
     </section>
@@ -1667,6 +1883,12 @@ export class AiSettingsPanel {
   document.getElementById('addMcp').addEventListener('click', () => {
     vscode.postMessage({ type: 'addMcp' });
   });
+  document.getElementById('refreshMcp').addEventListener('click', () => {
+    vscode.postMessage({ type: 'refreshMcp' });
+  });
+  document.getElementById('importUserMcp').addEventListener('click', () => {
+    vscode.postMessage({ type: 'importUserMcp' });
+  });
   document.getElementById('gotoPluginsFromMcp').addEventListener('click', () => selectTab('plugins'));
   document.getElementById('pluginsManage').addEventListener('click', () => selectTab('mcp'));
   document.getElementById('pluginsSearch').addEventListener('input', (e) => {
@@ -1686,14 +1908,20 @@ export class AiSettingsPanel {
     const kind = govKind === 'skills' ? 'skill' : govKind === 'rules' ? 'rule' : govKind === 'policies' ? 'policy' : 'guardrail';
     vscode.postMessage({ type: 'govAdd', kind });
   });
+  document.getElementById('govReload').addEventListener('click', () => {
+    vscode.postMessage({ type: 'reloadSkills' });
+  });
 
   function markAgentDirty() { agentDirty = true; }
-  ['agentEnabled','agentMode','agentCollapse','agentTrace','agentCheckpoint','agentHardCap','agentAutoApprove','agentAutoApproveEdits','agentPreviewEdits','agentShellSandbox','agentFullFreedom','agentTabCompletion']
+  ['agentEnabled','agentMode','agentCollapse','agentTrace','agentCheckpoint','agentHardCap','agentAutoApprove','agentAutoApproveEdits','agentPreviewEdits','agentAllowAll','agentConfirmRunPython','agentOutsideWrites','agentShellSandbox','agentFullFreedom','agentTabCompletion','agentAutoApproveBrowser','agentProtectTests','agentExploreSubagent','agentKnowledgePrefetch','agentComputerInteractive','agentBrowserHeadless','agentDevServerUrl','agentMaxParallel','agentSemanticIndex','agentRetrieveRerank','agentEmbeddingBaseUrl','agentEmbeddingModel','agentEmbeddingApiKey','agentCheckUpdates','agentGithubRepo','agentUpdateApiBaseUrl','agentDownloadUrl','agentCurrentVersion']
     .forEach(id => {
       const el = document.getElementById(id);
       if (el) el.addEventListener('change', markAgentDirty);
-      if (el && el.tagName === 'INPUT' && el.type === 'text') el.addEventListener('input', markAgentDirty);
+      if (el && el.tagName === 'INPUT' && (el.type === 'text' || el.type === 'password' || el.type === 'number')) {
+        el.addEventListener('input', markAgentDirty);
+      }
     });
+  document.querySelectorAll('[data-tool-group]').forEach(el => el.addEventListener('change', markAgentDirty));
 
   document.getElementById('agentFullFreedom')?.addEventListener('change', () => {
     const on = document.getElementById('agentFullFreedom').checked;
@@ -1713,7 +1941,7 @@ export class AiSettingsPanel {
     markAgentDirty();
   });
 
-  document.getElementById('agentSave').addEventListener('click', () => {
+  document.querySelectorAll('[data-save-prefs]').forEach(btn => btn.addEventListener('click', () => {
     const autoApprove = document.getElementById('agentAutoApprove').value
       .split(',')
       .map(s => s.trim())
@@ -1736,10 +1964,29 @@ export class AiSettingsPanel {
         tabCompletion: document.getElementById('agentTabCompletion').checked,
         agentCheckpointSteps: Number(document.getElementById('agentCheckpoint').value),
         agentHardCap: Number(document.getElementById('agentHardCap').value),
+        autoApproveBrowser: document.getElementById('agentAutoApproveBrowser').checked,
+        protectExistingTests: document.getElementById('agentProtectTests').checked,
+        exploreSubagent: document.getElementById('agentExploreSubagent').checked,
+        knowledgePrefetch: document.getElementById('agentKnowledgePrefetch').checked,
+        computerInteractive: document.getElementById('agentComputerInteractive').checked,
+        browserHeadless: document.getElementById('agentBrowserHeadless').checked,
+        devServerUrl: document.getElementById('agentDevServerUrl').value.trim(),
+        maxParallelRuns: Math.min(16, Math.max(1, Number(document.getElementById('agentMaxParallel').value) || 1)),
+        toolGroups: Array.from(document.querySelectorAll('[data-tool-group]:checked')).map(el => el.getAttribute('data-tool-group')),
+        semanticIndex: document.getElementById('agentSemanticIndex').value === 'off' ? 'off' : 'auto',
+        retrieveRerank: document.getElementById('agentRetrieveRerank').checked,
+        embeddingBaseUrl: document.getElementById('agentEmbeddingBaseUrl').value.trim(),
+        embeddingModel: document.getElementById('agentEmbeddingModel').value.trim(),
+        embeddingApiKey: document.getElementById('agentEmbeddingApiKey').value,
+        checkOnStartup: document.getElementById('agentCheckUpdates').checked,
+        githubRepo: document.getElementById('agentGithubRepo').value.trim(),
+        updateApiBaseUrl: document.getElementById('agentUpdateApiBaseUrl').value.trim(),
+        downloadUrl: document.getElementById('agentDownloadUrl').value.trim(),
+        currentVersion: document.getElementById('agentCurrentVersion').value.trim(),
       }
     });
     agentDirty = false;
-  });
+  }));
 
   function renderAutoApproveRevoke(tools) {
     const host = document.getElementById('autoApproveRevokeList');
@@ -1773,9 +2020,24 @@ export class AiSettingsPanel {
   document.getElementById('agentRevokePermissions').addEventListener('click', function () {
     vscode.postMessage({ type: 'revokePermissions' });
   });
+  document.getElementById('agentShowTrace').addEventListener('click', () => {
+    vscode.postMessage({ type: 'showTrace' });
+  });
+  document.getElementById('agentGenerateInstructions').addEventListener('click', () => {
+    vscode.postMessage({ type: 'generateInstructions' });
+  });
+  document.getElementById('agentIndexEmbeddings').addEventListener('click', () => {
+    vscode.postMessage({ type: 'indexEmbeddings' });
+  });
+  document.getElementById('indexInspect').addEventListener('click', () => {
+    vscode.postMessage({ type: 'inspectWorkspace' });
+  });
+  document.getElementById('agentCheckForUpdates').addEventListener('click', () => {
+    vscode.postMessage({ type: 'checkForUpdates' });
+  });
 
   function renderAgent() {
-    if (agentDirty || !agent) return;
+    if (agentDirty || !agent || agent.enabled === undefined) return;
     document.getElementById('agentEnabled').checked = !!agent.enabled;
     document.getElementById('agentMode').value =
       (agent.mode === 'ask' || agent.mode === 'plan' || agent.mode === 'explore')
@@ -1798,6 +2060,28 @@ export class AiSettingsPanel {
     document.getElementById('agentContextBudget').value =
       active && active.numCtx >= 2048 ? String(active.numCtx) : '';
     document.getElementById('agentTabCompletion').checked = !!agent.tabCompletion;
+    document.getElementById('agentAutoApproveBrowser').checked = agent.autoApproveBrowser !== false;
+    document.getElementById('agentProtectTests').checked = agent.protectExistingTests !== false;
+    document.getElementById('agentExploreSubagent').checked = !!agent.exploreSubagent;
+    document.getElementById('agentKnowledgePrefetch').checked = agent.knowledgePrefetch !== false;
+    document.getElementById('agentComputerInteractive').checked = agent.computerInteractive !== false;
+    document.getElementById('agentBrowserHeadless').checked = !!agent.browserHeadless;
+    document.getElementById('agentDevServerUrl').value = agent.devServerUrl || '';
+    document.getElementById('agentMaxParallel').value = agent.maxParallelRuns || 1;
+    const groups = agent.toolGroups || [];
+    document.querySelectorAll('[data-tool-group]').forEach(el => {
+      el.checked = groups.indexOf(el.getAttribute('data-tool-group')) >= 0;
+    });
+    document.getElementById('agentSemanticIndex').value = agent.semanticIndex === 'off' ? 'off' : 'auto';
+    document.getElementById('agentRetrieveRerank').checked = agent.retrieveRerank !== false;
+    document.getElementById('agentEmbeddingBaseUrl').value = agent.embeddingBaseUrl || '';
+    document.getElementById('agentEmbeddingModel').value = agent.embeddingModel || '';
+    document.getElementById('agentEmbeddingApiKey').value = agent.embeddingApiKey || '';
+    document.getElementById('agentCheckUpdates').checked = agent.checkOnStartup !== false;
+    document.getElementById('agentGithubRepo').value = agent.githubRepo || '';
+    document.getElementById('agentUpdateApiBaseUrl').value = agent.updateApiBaseUrl || '';
+    document.getElementById('agentDownloadUrl').value = agent.downloadUrl || '';
+    document.getElementById('agentCurrentVersion').value = agent.currentVersion || '';
   }
 
   function activeServerModels() {

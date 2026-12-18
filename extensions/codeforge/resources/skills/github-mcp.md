@@ -19,7 +19,7 @@ When the user asks about GitHub issues, PRs, or repos **and** GitHub MCP tools a
 
 ## Auth
 
-Remote GitHub MCP (`https://api.githubcopilot.com/mcp/`) uses a Personal Access Token in the MCP server **API key** field. If tools fail with 401, tell the user to add a PAT (classic or fine-grained with needed scopes), Save, then **CodeForge: Refresh MCP Servers**.
+Remote GitHub MCP (`https://api.githubcopilot.com/mcp/`) uses a Personal Access Token in the MCP server **API key** field. If tools fail with 401, tell the user to add a PAT (classic or fine-grained with needed scopes), Save, then press Refresh MCP servers. If no GitHub tools are listed, tell the user to open CodeForge Settings, MCP, and confirm the server is in the list. Do not read mcp.json. Do not write a client or spawn node or npx.
 
 ## How to call tools
 

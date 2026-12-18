@@ -20,7 +20,7 @@ When the user asks about Azure DevOps work items, repos, or pipelines **and** Az
 
 ## Auth
 
-Local `@azure-devops/mcp` uses Azure CLI / Entra credentials for the organization passed in Args. If auth fails, tell the user to run `az login`, confirm the org slug in MCP Args, then **CodeForge: Refresh MCP Servers**.
+Local `@azure-devops/mcp` uses Azure CLI / Entra credentials for the organization passed in Args. If auth fails, tell the user to run `az login`, confirm the org slug in MCP Args, then press Refresh MCP servers. If no Azure DevOps tools are listed, tell the user to open CodeForge Settings, MCP, and confirm the server is in the list. Do not read mcp.json. Do not write a client or spawn node or npx.
 
 ## How to call tools
 

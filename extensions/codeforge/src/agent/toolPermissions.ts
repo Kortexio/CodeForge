@@ -299,13 +299,22 @@ export function rulesetForProfile(
 		case 'status':
 			return merge(denyAll(), allow('update_status'));
 		case 'ask':
-			return merge(denyAll(), allow(...ASK_ALLOWED_TOOLS));
+			return merge(
+				denyAll(),
+				allow(...ASK_ALLOWED_TOOLS, ...(opts.mcpAvailable ? ['mcp_call'] : []))
+			);
 		case 'plan':
-			return merge(denyAll(), allow(...PLAN_ALLOWED_TOOLS));
+			return merge(
+				denyAll(),
+				allow(...PLAN_ALLOWED_TOOLS, ...(opts.mcpAvailable ? ['mcp_call'] : []))
+			);
 		case 'coach':
 			return merge(denyAll(), allow(...COACH_ALLOWED_TOOLS));
 		case 'explore':
-			return merge(denyAll(), allow(...EXPLORE_ALLOWED));
+			return merge(
+				denyAll(),
+				allow(...EXPLORE_ALLOWED, ...(opts.mcpAvailable ? ['mcp_call'] : []))
+			);
 		case 'build': {
 			const extras: string[] = [...toolsForGroups(opts.toolGroups ?? [])];
 			if (opts.mcpAvailable) extras.push('mcp_call');

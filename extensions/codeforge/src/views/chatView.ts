@@ -1245,7 +1245,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
 			vscode.workspace.getConfiguration('codeforge.ai').get<boolean>('enabled') !== false;
 		if (!aiEnabled) {
 			const disabled =
-				'AI Agent is disabled. Enable it in Settings → AI → Agent (`codeforge.ai.enabled`), then try again.';
+				'AI Agent is disabled. Enable it in CodeForge Settings → Agent, then try again.';
 			this.addMessage('user', task);
 			this.addMessage('assistant', disabled);
 			this.settleTurn({ sessionId: this._currentSessionId, reply: disabled, loopExit: 'error' });
@@ -1645,9 +1645,14 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
 
 	async setMode(mode: AgentMode) {
 		this._mode = mode;
-		await vscode.workspace
-			.getConfiguration('codeforge.ai')
-			.update('mode', this._mode, vscode.ConfigurationTarget.Global);
+		try {
+			await vscode.workspace
+				.getConfiguration('codeforge.ai')
+				.update('mode', this._mode, vscode.ConfigurationTarget.Global);
+		} catch {
+			// included:false unregisters the key and update() throws. The mode
+			// is already stored on this chat, so Send still starts the turn.
+		}
 		// Keep Allow all if the session already granted it; otherwise refresh from policy.
 		try {
 			const fromPolicy = getApprovalPolicy().getPermissionLevel();
@@ -2462,7 +2467,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
 				sessionTitle: this._sessions.get(this._currentSessionId ?? '')?.title,
 				turnIndex: this._currentTurn,
 				editorContext: this.editorTurnContext(),
-				maxSteps: cfgAsk.get<number>('agentCheckpointSteps') ?? 20,
+				maxSteps: cfgAsk.get<number>('agentCheckpointSteps') ?? 30,
 				hardCap: 40,
 				weakProfile: weakAsk,
 				askMode: true,
@@ -2515,7 +2520,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
 				sessionTitle: this._sessions.get(this._currentSessionId ?? '')?.title,
 				turnIndex: this._currentTurn,
 				editorContext: this.editorTurnContext(),
-				maxSteps: cfgExplore.get<number>('agentCheckpointSteps') ?? 20,
+				maxSteps: cfgExplore.get<number>('agentCheckpointSteps') ?? 30,
 				hardCap: 40,
 				weakProfile: weakExplore,
 				exploreOnly: true,

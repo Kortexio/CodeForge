@@ -1,7 +1,7 @@
 /**
  * MCP client with stdio framing (Content-Length + NDJSON) + HTTP JSON-RPC.
  *
- * mcp-remote (Atlassian Rovo, etc.) speaks newline-delimited JSON on stdio.
+ * mcp-remote (Atlassian Rovo) and zuora-mcp speak newline-delimited JSON on stdio.
  * Official SDK servers (@azure/mcp, @azure-devops/mcp, …) use Content-Length.
  */
 
@@ -14,8 +14,21 @@ import { parseEnvFile } from './mcpJsonFile';
 import { formatMcpResult } from './mcpResultFormat';
 import { formatMcpFailureEntry } from './mcpFailureKind';
 import { publishMcpDescriptors } from '../agent/mcpDescriptors';
+import {
+	applyMcpSessionHeader,
+	isHttpInitializeFallback,
+	mcpServerFingerprint,
+	parseSseJsonRpc,
+	selectMcpTool,
+	shouldRetryStdioFraming,
+	unresolvedMcpPlaceholder,
+	type JsonRpcBody,
+} from './mcpContract';
 
-const MCP_HTTP_TIMEOUT_MS = 12_000;
+const MCP_HTTP_TIMEOUT_MS = 30_000;
+const MCP_NPX_INITIALIZE_MS = 90_000;
+const MCP_REMOTE_READY_MS = 180_000;
+const MCP_CONNECT_CONCURRENCY = 4;
 
 export interface McpToolDef {
 	serverId: string;
@@ -24,6 +37,7 @@ export interface McpToolDef {
 	fullName: string;
 	description?: string;
 	inputSchema?: Record<string, unknown>;
+	readOnlyHint?: boolean;
 }
 
 interface JsonRpcResponse {
@@ -59,6 +73,14 @@ export class McpClientManager {
 	private settingsServers: McpServerConfig[] = [];
 	/** Extra servers contributed by extensions (keyed by owner, e.g. active Zuora tenant). */
 	private readonly contributions = new Map<string, McpServerConfig[]>();
+	private serverFingerprints = new Map<string, string>();
+	private liveConfigs = new Map<string, McpServerConfig>();
+	private httpSessions = new Map<string, string>();
+	private stderrTail = new Map<string, string>();
+	private readonly closingProcs = new Set<ChildProcessWithoutNullStreams>();
+	private unexpectedExits = new Map<string, number>();
+	private readonly readyServers = new Set<string>();
+	private disposed = false;
 
 	constructor(output: vscode.OutputChannel) {
 		this.output = output;
@@ -77,9 +99,9 @@ export class McpClientManager {
 	}
 
 	/** Remember settings/file MCP and reconnect, keeping extension contributions. */
-	async refresh(servers: McpServerConfig[]): Promise<void> {
+	async refresh(servers: McpServerConfig[], opts?: { force?: boolean }): Promise<void> {
 		this.settingsServers = servers;
-		return this.connectAll(this.mergedServers());
+		return this.connectAll(this.mergedServers(), opts?.force === true);
 	}
 
 	/**
@@ -135,7 +157,7 @@ export class McpClientManager {
 		return [...this.settingsServers, ...extra];
 	}
 
-	private async connectAll(servers: McpServerConfig[]): Promise<void> {
+	private async connectAll(servers: McpServerConfig[], force = false): Promise<void> {
 		const run = async () => {
 			const gen = ++this.refreshGen;
 			const snap = {
@@ -144,6 +166,9 @@ export class McpClientManager {
 				framing: new Map(this.framing),
 				httpMeta: new Map(this.httpMeta),
 				buffers: new Map(this.buffers),
+				fingerprints: new Map(this.serverFingerprints),
+				sessions: new Map(this.httpSessions),
+				configs: new Map(this.liveConfigs),
 			};
 
 			const enabled = servers.filter(
@@ -156,7 +181,6 @@ export class McpClientManager {
 			}
 
 			const failures: string[] = [];
-			// Prefer mcp-remote (Atlassian) first so it is not delayed by Azure/ADO timeouts.
 			const ordered = [...enabled].sort((a, b) => {
 				const score = (s: McpServerConfig) =>
 					/mcp-remote|atlassian/i.test([s.command, s.name, ...(s.args ?? [])].join(' '))
@@ -165,37 +189,79 @@ export class McpClientManager {
 				return score(a) - score(b);
 			});
 
-			// Stage into fresh maps; keep snap alive until we know the new catalog is usable.
 			this.processes = new Map();
 			this.framing = new Map();
 			this.buffers = new Map();
 			this.httpMeta = new Map();
+			this.httpSessions = new Map();
+			this.serverFingerprints = new Map();
+			this.liveConfigs = new Map();
 			this.tools = [];
 
-			const killMap = (procs: Map<string, ChildProcessWithoutNullStreams>) => {
-				for (const [, p] of procs) {
-					try {
-						p.kill();
-					} catch {
-						/* ignore */
-					}
+			const killProc = (proc: ChildProcessWithoutNullStreams) => {
+				this.closingProcs.add(proc);
+				try {
+					proc.kill();
+				} catch {
+					/* ignore */
 				}
 			};
 
 			const restoreSnap = () => {
-				killMap(this.processes);
+				for (const proc of this.processes.values()) killProc(proc);
 				this.processes = snap.processes;
 				this.framing = snap.framing;
 				this.httpMeta = snap.httpMeta;
 				this.buffers = snap.buffers;
+				this.httpSessions = snap.sessions;
+				this.serverFingerprints = snap.fingerprints;
+				this.liveConfigs = snap.configs;
 				this.tools = snap.tools;
 			};
 
+			const reused = new Set<string>();
+			const pending: McpServerConfig[] = [];
 			for (const server of ordered) {
-				if (gen !== this.refreshGen) {
-					restoreSnap();
-					return;
+				const placeholder = unresolvedMcpPlaceholder(server);
+				if (placeholder) {
+					const msg = `unresolved env ${placeholder}`;
+					this.output.appendLine(`[mcp] failed ${server.name}: ${msg}\nkind: mcp_failed`);
+					failures.push(formatMcpFailureEntry(server.name, msg));
+					continue;
 				}
+				const fingerprint = mcpServerFingerprint(server);
+				const previous = snap.processes.get(server.id);
+				const previousHttp = snap.httpMeta.get(server.id);
+				const alive = (!!previous && !previous.killed) || !!previousHttp;
+				if (!force && alive && snap.fingerprints.get(server.id) === fingerprint) {
+					if (previous) {
+						this.processes.set(server.id, previous);
+						snap.processes.delete(server.id);
+						const framing = snap.framing.get(server.id);
+						if (framing) this.framing.set(server.id, framing);
+						const buffer = snap.buffers.get(server.id);
+						if (buffer) this.buffers.set(server.id, buffer);
+					}
+					if (previousHttp) {
+						this.httpMeta.set(server.id, previousHttp);
+						snap.httpMeta.delete(server.id);
+						const session = snap.sessions.get(server.id);
+						if (session) this.httpSessions.set(server.id, session);
+					}
+					this.serverFingerprints.set(server.id, fingerprint);
+					this.liveConfigs.set(server.id, server);
+					for (const tool of snap.tools) {
+						if (tool.serverId === server.id) this.tools.push(tool);
+					}
+					reused.add(server.id);
+					continue;
+				}
+				pending.push(server);
+			}
+
+			let cursor = 0;
+			const connectOne = async (server: McpServerConfig) => {
+				if (gen !== this.refreshGen) return;
 				const transport =
 					server.transport ??
 					(server.url ? 'http' : server.command ? 'stdio' : undefined);
@@ -207,43 +273,53 @@ export class McpClientManager {
 					} else {
 						this.output.appendLine(`[mcp] skip ${server.name}: no transport`);
 					}
+					this.serverFingerprints.set(server.id, mcpServerFingerprint(server));
+					this.liveConfigs.set(server.id, server);
+					this.unexpectedExits.delete(server.id);
 				} catch (err) {
 					const msg = err instanceof Error ? err.message : String(err);
 					this.output.appendLine(`[mcp] failed ${server.name}: ${msg}\nkind: mcp_failed`);
 					failures.push(formatMcpFailureEntry(server.name, msg));
 					const proc = this.processes.get(server.id);
 					if (proc) {
-						try {
-							proc.kill();
-						} catch {
-							/* ignore */
-						}
+						killProc(proc);
 						this.processes.delete(server.id);
 						this.framing.delete(server.id);
 					}
 				}
-			}
+			};
+			const workers = Array.from(
+				{ length: Math.min(MCP_CONNECT_CONCURRENCY, pending.length) },
+				async () => {
+					for (;;) {
+						const index = cursor;
+						cursor += 1;
+						if (index >= pending.length || gen !== this.refreshGen) return;
+						await connectOne(pending[index]);
+					}
+				}
+			);
+			await Promise.all(workers);
 
 			if (gen !== this.refreshGen) {
 				restoreSnap();
 				return;
 			}
 
-			// Never replace a healthy catalog with an empty one (e.g. Azure hang + Atlassian flake).
-			if (this.tools.length === 0 && snap.tools.length > 0 && enabled.length > 0) {
+			if (
+				this.tools.length === 0 &&
+				snap.tools.length > 0 &&
+				enabled.length > 0 &&
+				reused.size === 0
+			) {
 				restoreSnap();
 				this.lastRefreshSummary = `Kept ${snap.tools.length} previous tool(s); refresh loaded 0. ${failures.join(' | ')}`;
 				this.output.appendLine(`[mcp] ${this.lastRefreshSummary}`);
 				return;
 			}
 
-			killMap(snap.processes);
-			void publishMcpDescriptors(this.tools.map(tool => ({
-				server: tool.serverName,
-				name: tool.name,
-				description: tool.description,
-				inputSchema: tool.inputSchema,
-			}))).catch(() => undefined);
+			for (const proc of snap.processes.values()) killProc(proc);
+			void this.publishTools();
 			this.lastRefreshSummary =
 				failures.length === 0
 					? `Loaded ${this.tools.length} tool(s) from ${enabled.length} server(s).`
@@ -255,8 +331,25 @@ export class McpClientManager {
 		await this.refreshLock;
 	}
 
+	private publishTools(): void {
+		void publishMcpDescriptors(
+			this.tools.map(tool => ({
+				server: tool.serverName,
+				name: tool.name,
+				description: tool.description,
+				inputSchema: tool.inputSchema,
+			}))
+		).catch(() => undefined);
+	}
+
 	async callTool(fullName: string, args: Record<string, unknown>): Promise<string> {
-		const tool = this.tools.find(t => t.fullName === fullName || t.name === fullName);
+		const selected = selectMcpTool(this.tools, fullName);
+		if (selected.ambiguous) {
+			throw new Error(
+				`Ambiguous MCP tool "${fullName}". Use one of: ${selected.ambiguous.join(', ')}`
+			);
+		}
+		const tool = selected.tool;
 		if (!tool) {
 			const available = this.tools.map(t => t.fullName).slice(0, 40);
 			const hint = available.length
@@ -295,36 +388,7 @@ export class McpClientManager {
 		name: string,
 		args: Record<string, unknown>
 	): Promise<string> {
-		const url = server.url;
-		if (!url) throw new Error(`MCP server ${server.name} has no url`);
-		const body = {
-			jsonrpc: '2.0',
-			id: this.nextId++,
-			method: 'tools/call',
-			params: { name, arguments: args },
-		};
-		const ctrl = new AbortController();
-		const timer = setTimeout(() => ctrl.abort(), MCP_HTTP_TIMEOUT_MS);
-		let res: Response;
-		try {
-			res = await fetch(url, {
-				method: 'POST',
-				headers: this.httpHeaders(server),
-				body: JSON.stringify(body),
-				signal: ctrl.signal,
-			});
-		} catch (err) {
-			if (ctrl.signal.aborted) {
-				throw new Error(`MCP HTTP timeout calling ${server.name}`);
-			}
-			throw err;
-		} finally {
-			clearTimeout(timer);
-		}
-		if (!res.ok) {
-			throw new Error(`MCP HTTP ${res.status}: ${await res.text()}`);
-		}
-		const data = (await res.json()) as JsonRpcResponse;
+		const data = await this.postHttp(server, 'tools/call', { name, arguments: args });
 		if (data.error) {
 			throw new Error(data.error.message ?? 'MCP error');
 		}
@@ -332,7 +396,9 @@ export class McpClientManager {
 	}
 
 	dispose(): Promise<void> {
-		for (const [, proc] of this.processes) {
+		this.disposed = true;
+		for (const proc of this.processes.values()) {
+			this.closingProcs.add(proc);
 			try {
 				proc.kill();
 			} catch {
@@ -345,19 +411,45 @@ export class McpClientManager {
 		this.buffers.clear();
 		this.tools = [];
 		this.httpMeta.clear();
+		this.httpSessions.clear();
+		this.liveConfigs.clear();
 		return Promise.resolve();
 	}
 
-	private async connectStdio(server: McpServerConfig): Promise<void> {
-		const framing = detectStdioFraming(server);
+	private async connectStdio(server: McpServerConfig, framingOverride?: StdioFraming): Promise<void> {
+		const placeholder = unresolvedMcpPlaceholder(server);
+		if (placeholder) throw new Error(`unresolved env ${placeholder}`);
+		const framing = framingOverride ?? detectStdioFraming(server);
+		try {
+			await this.openStdio(server, framing);
+		} catch (err) {
+			const message = err instanceof Error ? err.message : String(err);
+			const stderr = this.stderrTail.get(server.id) ?? '';
+			if (framingOverride || !shouldRetryStdioFraming(message, stderr)) throw err;
+			const proc = this.processes.get(server.id);
+			if (proc) {
+				this.closingProcs.add(proc);
+				try {
+					proc.kill();
+				} catch {
+					/* ignore */
+				}
+				this.processes.delete(server.id);
+			}
+			const next: StdioFraming = framing === 'ndjson' ? 'content-length' : 'ndjson';
+			this.output.appendLine(`[mcp] ${server.name}: framing retry as ${next}`);
+			await this.openStdio(server, next);
+		}
+	}
+
+	private async openStdio(server: McpServerConfig, framing: StdioFraming): Promise<void> {
 		const { command, args } = resolveStdioSpawn(server);
-		this.output.appendLine(
-			`[mcp] starting ${server.name} (${framing}): ${command} ${args.join(' ')}`
-		);
+		this.output.appendLine(`[mcp] starting ${server.name} (${framing})`);
+		this.stderrTail.set(server.id, '');
 
 		const readyHint = /mcp-remote/i.test([server.command, ...(server.args ?? [])].join(' '));
-		const readyPromise = readyHint ? deferred<void>() : undefined;
-
+		const npx = /^npx(\.cmd)?$/i.test((server.command ?? '').trim());
+		const readyPromise = readyHint || npx ? deferred<void>() : undefined;
 		const fileEnv = loadStdioEnvFile(server);
 		const proc = spawn(command, args, {
 			env: { ...process.env, ...fileEnv, ...(server.env ?? {}) },
@@ -368,19 +460,28 @@ export class McpClientManager {
 		this.processes.set(server.id, proc);
 		this.framing.set(server.id, framing);
 		this.buffers.set(server.id, Buffer.alloc(0));
+		this.liveConfigs.set(server.id, server);
 
 		proc.stdout.on('data', (chunk: Buffer) => {
 			this.onData(server.id, chunk);
 		});
 		proc.stderr.on('data', (chunk: Buffer) => {
 			const text = chunk.toString('utf8');
+			const prev = this.stderrTail.get(server.id) ?? '';
+			this.stderrTail.set(server.id, (prev + text).slice(-4000));
 			const trimmed = text.trim();
 			if (trimmed) {
 				this.output.appendLine(`[mcp:${server.name}] ${trimmed.slice(0, 500)}`);
 			}
+			const login = /https?:\/\/\S+/.exec(text);
+			if (login && readyHint) {
+				this.output.appendLine(`[mcp:${server.name}] login: ${login[0]}`);
+			}
 			if (
 				readyPromise &&
-				/Local STDIO server running|Proxy established successfully/i.test(text)
+				/Local STDIO server running|Proxy established successfully|stdio transport started|Server started|Starting .+ MCP Server|server is running/i.test(
+					text
+				)
 			) {
 				readyPromise.resolve();
 			}
@@ -389,27 +490,21 @@ export class McpClientManager {
 			this.output.appendLine(`[mcp:${server.name}] spawn error: ${err.message}`);
 		});
 		proc.on('exit', code => {
-			this.output.appendLine(`[mcp:${server.name}] exited ${code}`);
-			if (this.processes.get(server.id) !== proc) {
-				return;
-			}
-			this.processes.delete(server.id);
-			this.framing.delete(server.id);
-			this.buffers.delete(server.id);
-			this.rejectPendingForServer(server.id, `MCP server ${server.name} exited (${code ?? '?'})`);
+			this.onStdioExit(server, proc, code);
 		});
 
-		if (readyPromise) {
+		if (readyPromise && readyHint) {
 			await Promise.race([
 				readyPromise.promise,
-				sleep(25_000).then(() => {
+				sleep(MCP_REMOTE_READY_MS).then(() => {
 					throw new Error(
 						'Timed out waiting for mcp-remote (OAuth / proxy). Complete browser login if prompted, then Refresh MCP again.'
 					);
 				}),
 			]);
+		} else if (readyPromise && npx) {
+			await Promise.race([readyPromise.promise, sleep(MCP_NPX_INITIALIZE_MS)]);
 		} else {
-			// Give SDK servers a moment to bind stdin.
 			await sleep(400);
 		}
 
@@ -420,73 +515,157 @@ export class McpClientManager {
 		});
 		await this.rpc(server.id, 'notifications/initialized', {});
 		const listed = (await this.rpc(server.id, 'tools/list', {})) as {
-			tools?: Array<{ name: string; description?: string; inputSchema?: Record<string, unknown> }>;
+			tools?: Array<{
+				name: string;
+				description?: string;
+				inputSchema?: Record<string, unknown>;
+				annotations?: { readOnlyHint?: boolean };
+			}>;
 		};
-		for (const t of listed.tools ?? []) {
+		this.rememberTools(server, listed.tools ?? []);
+		this.readyServers.add(server.id);
+		this.output.appendLine(`[mcp] ${server.name}: ${(listed.tools ?? []).length} tool(s)`);
+	}
+
+	private onStdioExit(
+		server: McpServerConfig,
+		proc: ChildProcessWithoutNullStreams,
+		code: number | null
+	): void {
+		this.output.appendLine(`[mcp:${server.name}] exited ${code}`);
+		const intentional = this.closingProcs.has(proc);
+		if (intentional) this.closingProcs.delete(proc);
+		if (this.processes.get(server.id) !== proc) return;
+		this.processes.delete(server.id);
+		this.framing.delete(server.id);
+		this.buffers.delete(server.id);
+		this.rejectPendingForServer(server.id, `MCP server ${server.name} exited (${code ?? '?'})`);
+		if (intentional || this.disposed || !this.readyServers.has(server.id)) return;
+		this.readyServers.delete(server.id);
+		this.tools = this.tools.filter(tool => tool.serverId !== server.id);
+		this.publishTools();
+		const attempts = (this.unexpectedExits.get(server.id) ?? 0) + 1;
+		this.unexpectedExits.set(server.id, attempts);
+		if (attempts > 1) {
+			this.output.appendLine(`[mcp] ${server.name}: exit — stayed down until Refresh`);
+			return;
+		}
+		const cfg = this.liveConfigs.get(server.id);
+		if (!cfg) return;
+		void this.connectStdio(cfg).catch(err => {
+			const msg = err instanceof Error ? err.message : String(err);
+			this.output.appendLine(`[mcp] failed ${server.name}: ${msg}\nkind: mcp_failed`);
+		});
+	}
+
+	private rememberTools(
+		server: McpServerConfig,
+		listed: Array<{
+			name: string;
+			description?: string;
+			inputSchema?: Record<string, unknown>;
+			annotations?: { readOnlyHint?: boolean };
+		}>
+	): void {
+		this.tools = this.tools.filter(tool => tool.serverId !== server.id);
+		for (const tool of listed) {
 			this.tools.push({
 				serverId: server.id,
 				serverName: server.name,
-				name: t.name,
-				fullName: `${sanitizeName(server.name)}__${t.name}`,
-				description: t.description,
-				inputSchema: t.inputSchema,
+				name: tool.name,
+				fullName: `${sanitizeName(server.name)}__${tool.name}`,
+				description: tool.description,
+				inputSchema: tool.inputSchema,
+				readOnlyHint: tool.annotations?.readOnlyHint === true,
 			});
 		}
-		this.output.appendLine(
-			`[mcp] ${server.name}: ${(listed.tools ?? []).length} tool(s)`
-		);
 	}
 
 	private async connectHttp(server: McpServerConfig): Promise<void> {
-		const url = server.url!;
-		const body = {
-			jsonrpc: '2.0',
-			id: this.nextId++,
-			method: 'tools/list',
-			params: {},
+		const placeholder = unresolvedMcpPlaceholder(server);
+		if (placeholder) throw new Error(`unresolved env ${placeholder}`);
+		const initBody = {
+			protocolVersion: '2024-11-05',
+			capabilities: {},
+			clientInfo: { name: 'codeforge', version: '0.1.0' },
 		};
+		let listed: JsonRpcBody;
+		try {
+			await this.postHttp(server, 'initialize', initBody);
+			await this.postHttp(server, 'notifications/initialized', {});
+			listed = await this.postHttp(server, 'tools/list', {});
+		} catch (err) {
+			const message = err instanceof Error ? err.message : String(err);
+			const status = /^MCP HTTP (\d+)/.exec(message);
+			if (!isHttpInitializeFallback(status ? Number(status[1]) : 0, message)) throw err;
+			this.httpSessions.delete(server.id);
+			listed = await this.postHttp(server, 'tools/list', {});
+		}
+		if (listed.error) throw new Error(listed.error.message ?? 'MCP list error');
+		const result = listed.result as {
+			tools?: Array<{
+				name: string;
+				description?: string;
+				inputSchema?: Record<string, unknown>;
+				annotations?: { readOnlyHint?: boolean };
+			}>;
+		};
+		this.rememberTools(server, result?.tools ?? []);
+		this.readyServers.add(server.id);
+		this.httpMeta.set(server.id, server);
+		this.output.appendLine(
+			`[mcp] ${server.name}: ${(result?.tools ?? []).length} tool(s) (http)`
+		);
+	}
+
+	private async postHttp(
+		server: McpServerConfig,
+		method: string,
+		params: unknown
+	): Promise<JsonRpcBody> {
+		const url = server.url;
+		if (!url) throw new Error(`MCP server ${server.name} has no url`);
+		const id = this.nextId++;
+		const isNotification = method.startsWith('notifications/');
+		const payload = isNotification
+			? { jsonrpc: '2.0', method, params }
+			: { jsonrpc: '2.0', id, method, params };
+		const headers = applyMcpSessionHeader(
+			this.httpHeaders(server),
+			this.httpSessions.get(server.id)
+		);
 		const ctrl = new AbortController();
 		const timer = setTimeout(() => ctrl.abort(), MCP_HTTP_TIMEOUT_MS);
 		let res: Response;
 		try {
 			res = await fetch(url, {
 				method: 'POST',
-				headers: this.httpHeaders(server),
-				body: JSON.stringify(body),
+				headers,
+				body: JSON.stringify(payload),
 				signal: ctrl.signal,
 			});
 		} catch (err) {
-			if (ctrl.signal.aborted) {
-				throw new Error(`HTTP timeout listing tools from ${server.name}`);
-			}
+			if (ctrl.signal.aborted) throw new Error(`MCP HTTP timeout calling ${server.name}`);
 			throw err;
 		} finally {
 			clearTimeout(timer);
 		}
+		const sessionHeader = res.headers.get('mcp-session-id');
+		if (sessionHeader) this.httpSessions.set(server.id, sessionHeader);
+		const text = await res.text();
+		if (!text.trim() && (res.status === 200 || res.status === 202 || res.status === 204)) {
+			return {};
+		}
 		if (!res.ok) {
-			throw new Error(`HTTP ${res.status}: ${await res.text()}`);
+			throw new Error(`MCP HTTP ${res.status}: ${text.slice(0, 300)}`);
 		}
-		const data = (await res.json()) as JsonRpcResponse;
-		if (data.error) {
-			throw new Error(data.error.message ?? 'MCP list error');
+		const contentType = res.headers.get('content-type') ?? '';
+		if (contentType.includes('text/event-stream')) {
+			const parsed = parseSseJsonRpc(text, isNotification ? undefined : id);
+			if (!parsed) throw new Error(`MCP HTTP SSE had no JSON-RPC payload from ${server.name}`);
+			return parsed;
 		}
-		const result = data.result as {
-			tools?: Array<{ name: string; description?: string; inputSchema?: Record<string, unknown> }>;
-		};
-		for (const t of result?.tools ?? []) {
-			this.tools.push({
-				serverId: server.id,
-				serverName: server.name,
-				name: t.name,
-				fullName: `${sanitizeName(server.name)}__${t.name}`,
-				description: t.description,
-				inputSchema: t.inputSchema,
-			});
-		}
-		this.httpMeta.set(server.id, server);
-		this.output.appendLine(
-			`[mcp] ${server.name}: ${(result?.tools ?? []).length} tool(s) (http)`
-		);
+		return JSON.parse(text) as JsonRpcBody;
 	}
 
 	private onData(serverId: string, chunk: Buffer): void {
@@ -579,7 +758,12 @@ export class McpClientManager {
 		}
 	}
 
-	private rpc(serverId: string, method: string, params: unknown): Promise<unknown> {
+	private rpc(
+		serverId: string,
+		method: string,
+		params: unknown,
+		timeoutMs?: number
+	): Promise<unknown> {
 		const proc = this.processes.get(serverId);
 		if (!proc) {
 			return Promise.reject(new Error('MCP process not running'));
@@ -604,21 +788,23 @@ export class McpClientManager {
 			}
 			this.pending.set(id, { serverId, resolve, reject });
 			proc.stdin.write(frame);
+			const timeout =
+				timeoutMs ?? (framing === 'ndjson' ? 45_000 : 15_000);
 			setTimeout(() => {
 				const p = this.pending.get(id);
 				if (p) {
 					this.pending.delete(id);
 					reject(new Error(`MCP timeout: ${method}`));
 				}
-			}, framing === 'ndjson' ? 45_000 : 15_000);
+			}, timeout);
 		});
 	}
 }
 
-function detectStdioFraming(server: McpServerConfig): StdioFraming {
+export function detectStdioFraming(server: McpServerConfig): StdioFraming {
 	const blob = [server.command, ...(server.args ?? [])].join(' ');
-	// mcp-remote local side uses newline-delimited JSON (not Content-Length).
-	if (/mcp-remote/i.test(blob)) return 'ndjson';
+	// These parse one JSON object per stdin line. Content-Length is a syntax error for them.
+	if (/mcp-remote|zuora-mcp/i.test(blob)) return 'ndjson';
 	return 'content-length';
 }
 

@@ -13,6 +13,8 @@ import { DiffPreview } from '../ui/diffPreview';
 import { getApprovalPolicy } from '../policy/approvalPolicy';
 import { getTrace } from '../trace/traceService';
 import { getMcp } from '../mcp/mcpClient';
+import { mcpCallSkipsApproval } from '../mcp/mcpContract';
+import { mcpCatalogRefusal } from '../mcp/mcpCatalogGate';
 import {
 	approvalLevelForRisk,
 	getToolRegistry,
@@ -254,7 +256,7 @@ import {
 } from './structuredCompaction';
 import { formatWorkRecordsForPrompt, recordDigest, saveWorkRecord } from './workRecords';
 import { appendTranscript, transcriptPath, transcriptUsageBlock } from './transcriptLog';
-import { formatEditorTurnContext, formatEnvironmentForPrompt, mcpDescriptorsDir, type EditorTurnContext } from './environmentContext';
+import { formatEditorTurnContext, formatEnvironmentForPrompt, formatMcpHint, mcpDescriptorsDir, type EditorTurnContext } from './environmentContext';
 import { searchSessions, sessionsInWorkspace, setSessionTldr, stateDbEnabled } from '../storage/stateDb';
 import { fitMemoryBlocks, memoryBlocksCharBudget } from './memoryBudget';
 import { cleanupToolOutputSpill, clipWithSpill } from './toolOutputSpill';
@@ -2298,9 +2300,7 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 		...hintedSkillIds,
 	];
 	const forcedSkillSection = buildForcedSkillSection(forceSkills);
-	const mcpHint = mcpTools.length
-		? `MCP: ${mcpTools.length} tool(s) available via mcp_call (server__tool). Read the tool schema under ${mcpDescriptorsDir()} before mcp_call.`
-		: '';
+	const mcpHint = formatMcpHint(mcpTools, mcpDescriptorsDir());
 	const agentsMdSection = await loadAgentsMdForPrompt();
 	const governanceSection = governance.buildPromptSection(opts.task, {
 		charBudget: 1800,
@@ -5382,6 +5382,12 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 					});
 				};
 
+				const catalogBlock = mcpCatalogRefusal(name, args, opts.workspaceRoot);
+				if (catalogBlock) {
+					await refuse(catalogBlock, 'mcp catalog');
+					continue;
+				}
+
 				if (name === 'write' && typeof args.content === 'string' && args.content.length > 14000) {
 					await refuse(
 						'Not written: content is larger than one tool call can carry reliably (14k chars). Write the file in parts (write the first part, then add the rest with edit).',
@@ -6112,6 +6118,7 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 					}
 				} else if (
 					agentToolNeedsUserApproval(name) &&
+					!mcpCallSkipsApproval(name, args, getMcp()?.listTools() ?? []) &&
 					!gateApproved &&
 					!(name === 'wiki_write' && String(args.id) === 'task-plan' && !opts.isolated)
 				) {

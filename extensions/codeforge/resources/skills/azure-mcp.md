@@ -20,7 +20,7 @@ When the user asks about Azure resources **and** Azure MCP tools are listed in t
 
 ## Auth
 
-Azure MCP uses local credentials. If tools fail with auth errors, tell the user to run `az login` (and optionally `az account set --subscription …`), then **CodeForge: Refresh MCP Servers**.
+Azure MCP uses local credentials. If tools fail with auth errors, tell the user to run `az login` (and optionally `az account set --subscription …`), then press Refresh MCP servers. If no Azure tools are listed, tell the user to open CodeForge Settings, MCP, and confirm the server is in the list. Do not read mcp.json. Do not write a client or spawn node or npx.
 
 ## How to call tools
 

@@ -29,10 +29,12 @@ import { SessionStore } from './sessions/sessionStore';
 import { initTrace } from './trace/traceService';
 import { initMcp } from './mcp/mcpClient';
 import {
+	codeforgeMcpJsonFile,
 	ensureCodeforgeMcpJson,
-	loadMcpServersFromJsonFiles,
-	mergeMcpServerLists,
+	loadCursorMcpJsonFile,
+	mcpServersMissingFromList,
 } from './mcp/mcpJsonFile';
+import { fingerprintMap, sameServerFingerprints } from './mcp/mcpContract';
 import { getSkillsRules } from './skills/skillsRulesLoader';
 import { refreshLlamaSlots } from './agent/llamaSlots';
 import { initGovernanceStore } from './governance/governanceStore';
@@ -202,28 +204,50 @@ export async function activate(context: vscode.ExtensionContext): Promise<CodeFo
     );
 
     await ensureCodeforgeMcpJson();
-    const effectiveMcpServers = (): McpServerConfig[] => {
-        const ws =
-            vscode.workspace.workspaceFolders?.[0]?.uri.fsPath ?? bridge.getWorkspaceRoot() ?? undefined;
-        const includeUser =
-            vscode.workspace.getConfiguration('codeforge.ai').get<boolean>('mcpIncludeUser') === true;
-        const fromFiles = loadMcpServersFromJsonFiles(
-            ws,
-            line => outputChannel.appendLine(line),
-            { includeUser }
+    const effectiveMcpServers = (): McpServerConfig[] => settingsStore.getState().mcpServers;
+    const USER_MCP_IMPORT_KEY = 'codeforge.mcp.userCatalogImported.v1';
+    const importUserCatalogIntoList = async (): Promise<number> => {
+        const fromFile = loadCursorMcpJsonFile(codeforgeMcpJsonFile());
+        const state = settingsStore.getState();
+        const missing = mcpServersMissingFromList(state.mcpServers, fromFile);
+        if (!missing.length) return 0;
+        state.mcpServers = [...state.mcpServers, ...missing];
+        await settingsStore.save(state);
+        outputChannel.appendLine(
+            `[mcp] copied ${missing.length} server(s) from ~/.CodeForge/mcp.json into the settings list`
         );
-        const userServers = includeUser ? settingsStore.getState().mcpServers : [];
-        return mergeMcpServerLists(fromFiles, userServers);
+        return missing.length;
+    };
+
+    let appliedMcpFingerprints = new Map<string, string>();
+    const syncMcp = (force: boolean) => {
+        const servers = effectiveMcpServers();
+        const next = fingerprintMap(servers);
+        if (!force && sameServerFingerprints(next, appliedMcpFingerprints)) return;
+        appliedMcpFingerprints = next;
+        void mcp.refresh(servers, { force }).catch(err => {
+            outputChannel.appendLine(
+                `MCP refresh failed: ${err instanceof Error ? err.message : String(err)}`
+            );
+        });
     };
 
     const MCP_CONNECT_DELAY_MS = 3000;
     outputChannel.appendLine(`MCP: will connect inbound servers in ${MCP_CONNECT_DELAY_MS}ms…`);
     const mcpConnectTimer = setTimeout(() => {
-        void mcp.refresh(effectiveMcpServers()).catch(err => {
-            outputChannel.appendLine(
-                `MCP refresh failed: ${err instanceof Error ? err.message : String(err)}`
-            );
-        });
+        void (async () => {
+            if (context.globalState.get(USER_MCP_IMPORT_KEY) !== true) {
+                try {
+                    await importUserCatalogIntoList();
+                    await context.globalState.update(USER_MCP_IMPORT_KEY, true);
+                } catch (err) {
+                    outputChannel.appendLine(
+                        `[mcp] import from mcp.json failed: ${err instanceof Error ? err.message : String(err)}`
+                    );
+                }
+            }
+            syncMcp(true);
+        })();
     }, MCP_CONNECT_DELAY_MS);
     context.subscriptions.push({
         dispose: () => clearTimeout(mcpConnectTimer),
@@ -251,7 +275,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<CodeFo
     context.subscriptions.push(
         settingsStore.onDidChange(() => {
             chatViewProvider.refreshConfig();
-            void mcp.refresh(effectiveMcpServers());
+            syncMcp(false);
             probeLlamaSlots();
         })
     );
@@ -373,6 +397,9 @@ export async function activate(context: vscode.ExtensionContext): Promise<CodeFo
                 'mcp',
                 'guardrails',
                 'agent',
+                'tools',
+                'index',
+                'updates',
                 'profile',
                 'benchmark',
                 'plugins',
@@ -383,6 +410,9 @@ export async function activate(context: vscode.ExtensionContext): Promise<CodeFo
                         | 'mcp'
                         | 'guardrails'
                         | 'agent'
+                        | 'tools'
+                        | 'index'
+                        | 'updates'
                         | 'profile'
                         | 'benchmark'
                         | 'plugins')
@@ -589,7 +619,9 @@ export async function activate(context: vscode.ExtensionContext): Promise<CodeFo
 
     context.subscriptions.push(
         vscode.commands.registerCommand('codeforge.refreshMcp', async () => {
-            await mcp.refresh(effectiveMcpServers());
+            const servers = effectiveMcpServers();
+            appliedMcpFingerprints = fingerprintMap(servers);
+            await mcp.refresh(servers, { force: true });
             void vscode.window.showInformationMessage(`MCP tools: ${mcp.listTools().length}`);
         })
     );

@@ -82,6 +82,34 @@ export async function loadMcpSecrets(
 	return out;
 }
 
+export function keepStoredSecret(
+	incoming: string | undefined,
+	previous: string | undefined
+): string | undefined {
+	if (incoming == null || incoming === MASKED_SECRET) return previous;
+	return incoming;
+}
+
+export function keepStoredRecord(
+	incoming: Record<string, string> | undefined,
+	previous: Record<string, string> | undefined
+): Record<string, string> | undefined {
+	if (!incoming) return previous;
+	const out: Record<string, string> = { ...(previous ?? {}) };
+	for (const [key, value] of Object.entries(incoming)) {
+		if (value === MASKED_SECRET) {
+			if (previous?.[key] != null) out[key] = previous[key];
+			continue;
+		}
+		out[key] = value;
+	}
+	return out;
+}
+
+function recordHasMaskedValue(record: Record<string, string> | undefined): boolean {
+	return Object.values(record ?? {}).some(value => value === MASKED_SECRET);
+}
+
 export async function persistMcpSecrets(
 	context: vscode.ExtensionContext,
 	server: McpServerConfig
@@ -90,10 +118,10 @@ export async function persistMcpSecrets(
 	if (api && api !== MASKED_SECRET) {
 		await context.secrets.store(mcpApiKeyKey(server.id), api);
 	}
-	if (server.env && Object.keys(server.env).length) {
+	if (server.env && Object.keys(server.env).length && !recordHasMaskedValue(server.env)) {
 		await context.secrets.store(mcpEnvKey(server.id), JSON.stringify(server.env));
 	}
-	if (server.headers && Object.keys(server.headers).length) {
+	if (server.headers && Object.keys(server.headers).length && !recordHasMaskedValue(server.headers)) {
 		await context.secrets.store(mcpHeadersKey(server.id), JSON.stringify(server.headers));
 	}
 }

@@ -383,7 +383,7 @@ export const TOOL_DESCRIPTIONS = {
 		'task required; optional context. A focused lookup uses retrieve, then one read of each hit, not this tool.',
 	].join(' '),
 	mcp_call:
-		'Call an MCP tool by full name (server__tool). tool required; optional arguments object.',
+		'Call an MCP tool by its full name server__tool. tool is required. arguments is optional. A bare tool name is rejected when two connected servers expose it. Do not read mcp.json and do not spawn node or npx to reach an MCP server.',
 	skill:
 		'Load a playbook/skill by id or title when you need domain conventions or a workflow. name required. Catalog is injected at runtime.',
 } as const;

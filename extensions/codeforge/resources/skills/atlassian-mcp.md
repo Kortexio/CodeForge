@@ -35,5 +35,5 @@ Typical tools (names may vary by Rovo version):
 
 1. Prefer read tools before writes; confirm destructive actions with the user.
 2. For site-scoped APIs, call `getAccessibleAtlassianResources` once and reuse `cloudId`.
-3. If MCP auth fails or no Atlassian tools are listed, tell the user to run **CodeForge: Add Atlassian MCP**, complete browser OAuth, then **CodeForge: Refresh MCP Servers**.
+3. If MCP auth fails or no Atlassian tools are listed, tell the user to open CodeForge Settings, MCP, and confirm the server is in the list (Import from mcp.json copies ~/.CodeForge/mcp.json once). Then press Refresh MCP servers. Do not read mcp.json. Do not write a client or spawn node or npx.
 4. Do not invent issue keys or page IDs — search first.
