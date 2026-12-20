@@ -73,6 +73,8 @@ import {
 	parseSlashInput,
 	getSlashCommand,
 } from './slashCommands';
+import { parseLoopArgs } from '../agent/chatLoop';
+import { runLiteralShell } from '../agent/literalShell';
 import {
 	agentsMdExists,
 	generateAgentsMd,
@@ -242,6 +244,8 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
 	};
 	/** Last 10 editors the user focused, workspace-relative. */
 	private _recentFiles: string[] = [];
+	private _loopTimer?: ReturnType<typeof setInterval>;
+	private _loopPrompt?: string;
 	private _mode: AgentMode = 'agent';
 	private _permissions: Permissions = 'default';
 	private _contextBadge = { indexed: 0, inContext: 0 };
@@ -3006,6 +3010,109 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
 			case 'instructions':
 				await this.runGenerateInstructions();
 				return true;
+			case 'goal': {
+				this.addMessage('user', `/goal${args ? ` ${args}` : ''}`);
+				const sessionId = this._currentSessionId ?? this._sessions.getActiveId();
+				if (!sessionId) {
+					this.addMessage('assistant', 'Open or start a chat before setting a goal.');
+					return true;
+				}
+				if (!args) {
+					const goal = this._sessions.get(sessionId)?.goal;
+					this.addMessage(
+						'assistant',
+						goal?.status === 'open' ? `Active goal: ${goal.text}` : 'No active goal.'
+					);
+					return true;
+				}
+				if (/^done$/i.test(args)) {
+					await this._sessions.completeGoal(sessionId);
+					this.addMessage('assistant', 'Goal marked done.');
+					return true;
+				}
+				await this._sessions.setGoal(sessionId, args);
+				this.addMessage('assistant', `Goal set: ${args}`);
+				return true;
+			}
+			case 'rename-chat': {
+				this.addMessage('user', `/rename-chat${args ? ` ${args}` : ''}`);
+				const sessionId = this._currentSessionId ?? this._sessions.getActiveId();
+				if (!sessionId) {
+					this.addMessage('assistant', 'Open or start a chat before renaming it.');
+					return true;
+				}
+				if (!args) {
+					this.addMessage('assistant', 'Usage: /rename-chat <title>');
+					return true;
+				}
+				const session = await this._sessions.updateSessionTitle(sessionId, args);
+				if (this._view && session) this._view.title = session.title.slice(0, 40);
+				this.addMessage('assistant', session ? `Chat renamed to: ${session.title}` : 'Session not found.');
+				return true;
+			}
+			case 'shell': {
+				this.addMessage('user', `/shell${args ? ` ${args}` : ''}`);
+				const root = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
+				if (!root) {
+					this.addMessage('assistant', 'Open a workspace folder before /shell.');
+					return true;
+				}
+				const result = await runLiteralShell(args, root);
+				this.addMessage('assistant', result.output);
+				return true;
+			}
+			case 'loop': {
+				this.addMessage('user', `/loop${args ? ` ${args}` : ''}`);
+				const parsed = parseLoopArgs(args);
+				if ('error' in parsed) {
+					this.addMessage('assistant', parsed.error);
+					return true;
+				}
+				if (parsed.stop) {
+					if (this._loopTimer) clearInterval(this._loopTimer);
+					this._loopTimer = undefined;
+					this._loopPrompt = undefined;
+					this.addMessage('assistant', 'Loop stopped.');
+					return true;
+				}
+				if (this._loopTimer) clearInterval(this._loopTimer);
+				this._loopPrompt = parsed.prompt;
+				this._loopTimer = setInterval(() => {
+					if (this._loopPrompt) void this.runTask(this._loopPrompt);
+				}, parsed.intervalMs);
+				this.addMessage(
+					'assistant',
+					`Loop started every ${Math.round((parsed.intervalMs ?? 0) / 1000)}s. /loop stop ends it.`
+				);
+				void this.runTask(parsed.prompt ?? '');
+				return true;
+			}
+			case 'onboard': {
+				this.addMessage('user', '/onboard');
+				await this.runTask(
+					'Onboard me to CodeForge. Ask which model I want, confirm the workspace folder, and ask for the first coding request. Keep it short.',
+					'agent'
+				);
+				return true;
+			}
+			case 'review-bugbot': {
+				this.addMessage('user', `/review-bugbot${args ? ` ${args}` : ''}`);
+				await this.runTask(
+					args ||
+						'Review the current git diff for bugs. Call delegate_task with mode bugbot. Report findings with path and line.',
+					'agent'
+				);
+				return true;
+			}
+			case 'review-security': {
+				this.addMessage('user', `/review-security${args ? ` ${args}` : ''}`);
+				await this.runTask(
+					args ||
+						'Review the current git diff for security issues. Call delegate_task with mode security-review. Report findings with path and line.',
+					'agent'
+				);
+				return true;
+			}
 			default: {
 				const ext = getSlashCommand(command);
 				if (ext?.run) {

@@ -115,6 +115,8 @@ import { getGovernanceStore } from '../governance/governanceStore';
 import { GuardrailSession } from '../governance/guardrailEngine';
 import { decideGates, enabledGates, getGateRegistry, type GateSession } from '../governance/gateRegistry';
 import { getSkillsRules, skillsMatchingHints } from '../skills/skillsRulesLoader';
+import { applyGoalToTask } from '../sessions/sessionGoal';
+import { findCustomAgent } from './customAgents';
 import {
 	buildForcedSkillSection,
 	formatSkillCatalogForTool,
@@ -1830,7 +1832,8 @@ export const AGENT_TOOLS = [
 					context: { type: 'string' },
 					mode: {
 						type: 'string',
-						description: 'explore | general | plan (default general)',
+						description:
+							'explore | general | plan | bugbot | security-review | custom agent name (default general)',
 					},
 					thoroughness: {
 						type: 'string',
@@ -1853,6 +1856,49 @@ export const AGENT_TOOLS = [
 					arguments: { type: 'object' },
 				},
 				required: ['tool'],
+			},
+		},
+	},
+	{
+		type: 'function' as const,
+		function: {
+			name: 'create_goal',
+			description: toolDescription('create_goal'),
+			parameters: {
+				type: 'object',
+				properties: {
+					text: { type: 'string' },
+				},
+				required: ['text'],
+			},
+		},
+	},
+	{
+		type: 'function' as const,
+		function: {
+			name: 'update_goal',
+			description: toolDescription('update_goal'),
+			parameters: {
+				type: 'object',
+				properties: {
+					action: { type: 'string', description: 'done | replace' },
+					text: { type: 'string' },
+				},
+				required: ['action'],
+			},
+		},
+	},
+	{
+		type: 'function' as const,
+		function: {
+			name: 'rename_chat',
+			description: toolDescription('rename_chat'),
+			parameters: {
+				type: 'object',
+				properties: {
+					title: { type: 'string' },
+				},
+				required: ['title'],
 			},
 		},
 	},
@@ -2189,6 +2235,9 @@ function contractClassOf(opts: AgentLoopOptions): ContractClass {
 }
 
 export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string> {
+	if (opts.sessionId && opts.sessionStore) {
+		opts.task = applyGoalToTask(opts.task, opts.sessionStore.get(opts.sessionId)?.goal);
+	}
 	const checkpointSize = opts.maxSteps ?? 30;
 	const hardCap = opts.hardCap ?? 100;
 	const depth = opts.depth ?? 0;
@@ -7212,8 +7261,26 @@ async function executeToolCall(
 				}
 				{
 					const modeRaw = String(args.mode ?? 'general').toLowerCase();
-					const wantExplore = modeRaw === 'explore';
+					const wantBugbot = modeRaw === 'bugbot';
+					const wantSecurity = modeRaw === 'security-review';
+					const custom = !wantBugbot && !wantSecurity && !['explore', 'general', 'plan'].includes(modeRaw)
+						? await findCustomAgent(modeRaw, opts.workspaceRoot)
+						: undefined;
+					if (
+						!custom &&
+						!['explore', 'general', 'plan', 'bugbot', 'security-review'].includes(modeRaw)
+					) {
+						return `Error: unknown delegate_task mode "${modeRaw}". Use explore, general, plan, bugbot, security-review, or a custom agent name.`;
+					}
+					const wantExplore = modeRaw === 'explore' || wantBugbot || wantSecurity;
 					const wantPlan = modeRaw === 'plan';
+					const reviewLead = wantBugbot
+						? 'Bugbot review: read-only. Inspect the git diff and nearby code. Report defects with path:line. Do not edit files.'
+						: wantSecurity
+							? 'Security review: read-only. Inspect the git diff and nearby code for auth, injection, secrets, and unsafe defaults. Report findings with path:line. Do not edit files.'
+							: custom
+								? `Custom agent ${custom.name}: ${custom.description}\n\n${custom.prompt}`
+								: '';
 					const parentClass = contractClassOf(opts);
 					const parentSurface: MutationSurface =
 						opts.forceMutationSurface ?? mutationSurface(opts.model, parentClass);
@@ -7232,7 +7299,9 @@ async function executeToolCall(
 						transcriptKey: subKey,
 						bridge: opts.bridge.withJournal(childJournal),
 						subRuns: undefined,
-						task: wantExplore
+						task: reviewLead
+							? `${reviewLead}\n\n${String(args.task)}`
+							: wantExplore
 							? parentWeak
 								? `${String(args.task)}\n\n(Explore mode: read-only. Start with retrieve. Read each file once, in full. End with findings and path:startLine-endLine cites.)`
 								: `${String(args.task)}\n\n(Explore mode: read-only. Start with retrieve. Read each file once, in full when it fits. Do not page a file that fits. End with findings and path:startLine-endLine cites.)`
@@ -7286,6 +7355,41 @@ async function executeToolCall(
 				const toolName = String(args.tool);
 				const toolArgs = (args.arguments as Record<string, unknown>) ?? {};
 				return await mcp.callTool(toolName, toolArgs);
+			}
+			case 'create_goal': {
+				const text = String(args.text ?? '').trim();
+				if (!text) return 'Error: create_goal needs text.';
+				if (!opts.sessionId || !opts.sessionStore) {
+					return 'Error: create_goal needs an open chat session.';
+				}
+				await opts.sessionStore.setGoal(opts.sessionId, text);
+				return `Goal set: ${text}`;
+			}
+			case 'update_goal': {
+				const action = String(args.action ?? '').trim().toLowerCase();
+				if (!opts.sessionId || !opts.sessionStore) {
+					return 'Error: update_goal needs an open chat session.';
+				}
+				if (action === 'done') {
+					await opts.sessionStore.completeGoal(opts.sessionId);
+					return 'Goal marked done.';
+				}
+				if (action === 'replace') {
+					const text = String(args.text ?? '').trim();
+					if (!text) return 'Error: update_goal replace needs text.';
+					await opts.sessionStore.setGoal(opts.sessionId, text);
+					return `Goal replaced: ${text}`;
+				}
+				return 'Error: update_goal action must be done or replace.';
+			}
+			case 'rename_chat': {
+				const title = String(args.title ?? '').trim();
+				if (!title) return 'Error: rename_chat needs title.';
+				if (!opts.sessionId || !opts.sessionStore) {
+					return 'Error: rename_chat needs an open chat session.';
+				}
+				const session = await opts.sessionStore.updateSessionTitle(opts.sessionId, title);
+				return session ? `Chat renamed to: ${session.title}` : 'Error: session not found.';
 			}
 			case 'skill': {
 				const nameArg = String(args.name ?? '').trim();

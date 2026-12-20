@@ -248,7 +248,7 @@ export const TOOL_DESCRIPTIONS = {
 	generate_image:
 		'Generate an image from a prompt (local SVG or images API). Saves under .CodeForge/artifacts/images/. prompt required; optional filename.',
 	canvas_write:
-		'Write a canvas doc under .CodeForge/canvas/ (md or html). id, title, and content required; optional format (md|html).',
+		'Write a canvas doc under .CodeForge/canvas/ (md or html) and open it beside the chat. Same id reopens and replaces that artifact. id, title, and content required; optional format (md|html).',
 	voice_status: 'Report whether voice input is available (status only; does not record audio).',
 	diagnostics:
 		'Language-server errors and warnings for a file or the workspace. Optional path. Use this as proof of compile/type health alongside the oracle, not a phrase in the final summary.',
@@ -378,10 +378,13 @@ export const TOOL_DESCRIPTIONS = {
 	].join(' '),
 	delegate_task: [
 		'Run a focused subagent and return its report only. The files it read stay in the sub-run.',
-		'mode: explore (read-only, for a broad search across the repo), general (full tools), or plan.',
+		'mode: explore (read-only, for a broad search across the repo), general (full tools), plan, bugbot (read-only bug review of the diff), security-review (read-only security review of the diff), or the name of a custom agent in .CodeForge/agents or ~/.CodeForge/agents.',
 		'thoroughness on explore: quick, medium, or very thorough (default medium).',
 		'task required; optional context. A focused lookup uses retrieve, then one read of each hit, not this tool.',
 	].join(' '),
+	create_goal: 'Persist the session goal until it is done. text required.',
+	update_goal: 'Update the session goal. action: done | replace. text required when action is replace.',
+	rename_chat: 'Rename the current chat session. title required.',
 	mcp_call:
 		'Call an MCP tool by its full name server__tool. tool is required. arguments is optional. A bare tool name is rejected when two connected servers expose it. Do not read mcp.json and do not spawn node or npx to reach an MCP server.',
 	skill:

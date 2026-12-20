@@ -108,7 +108,7 @@ describe('disk skills', () => {
 	const skills = diskSkills();
 
 	it('every skill has a name, description, triggers and fits a prompt block whole', () => {
-		expect(skills.length).toBeGreaterThanOrEqual(4);
+		expect(skills.length).toBeGreaterThanOrEqual(30);
 		for (const s of skills) {
 			expect(s.description).toBeTruthy();
 			expect(s.triggers.length).toBeGreaterThan(2);

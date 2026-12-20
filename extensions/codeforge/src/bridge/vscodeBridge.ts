@@ -12,6 +12,12 @@ import { decodeConsoleBuffer } from '../sandbox/consoleDecode';
 import { killProcessTree } from '../sandbox/processKill';
 import { prepareWindowsCommand } from './shellPrep';
 import { assertWorkspaceWriteAllowed } from './workspaceWriteGate';
+import {
+	assertInsideAgentJail,
+	assertReadableAgentPath,
+	getAgentRootOverride,
+	shellJailRefusal,
+} from './agentJail';
 import { clipBuildOutput, clipData, looksLikeBuildTestOutput } from '../agent/clip';
 import { applyEdit, excerptAround, similarEditNote } from '../agent/editTool';
 import { applyPatchHunk, parsePatch } from '../agent/applyPatch';
@@ -78,6 +84,15 @@ export class VSCodeAIBridge {
         );
     }
 
+    /** Agent file tools and shell. A tenant jail replaces the open product folder. */
+    getAgentRoot(): string | undefined {
+        return getAgentRootOverride() ?? this.getWorkspaceRoot();
+    }
+
+    isAgentJailed(): boolean {
+        return Boolean(getAgentRootOverride());
+    }
+
     /** Used when the Extension Development Host opens with no folder. */
     setFallbackWorkspaceRoot(root: string | undefined): void {
         this.fallbackWorkspaceRoot = root?.trim() || undefined;
@@ -87,7 +102,7 @@ export class VSCodeAIBridge {
 
     /** Open/create the Agent Terminal so the user sees shell streaming before the first command. */
     async prepareAgentTerminal(): Promise<void> {
-        const cwd = this.getWorkspaceRoot() ?? process.cwd();
+        const cwd = this.getAgentRoot() ?? process.cwd();
         const mirror = this.ensureAgentTerminal(cwd);
         await mirror.ready;
         mirror.write('\x1b[90m[agent session ready — command output will stream here]\x1b[0m\r\n');
@@ -164,22 +179,51 @@ export class VSCodeAIBridge {
         }
     }
 
-    private resolveUri(filePath: string): vscode.Uri {
-        if (path.isAbsolute(filePath)) {
-            return vscode.Uri.file(filePath);
-        }
-        const root = this.getWorkspaceRoot();
-        if (!root) {
+    private resolveUri(filePath: string, jail = true): vscode.Uri {
+        const root = jail ? this.getAgentRoot() : this.getWorkspaceRoot();
+        const abs = path.isAbsolute(filePath)
+            ? path.resolve(filePath)
+            : root
+              ? path.resolve(root, filePath)
+              : undefined;
+        if (!abs) {
             throw new Error('No workspace folder open');
         }
-        return vscode.Uri.file(path.join(root, filePath));
+        if (jail && this.isAgentJailed()) {
+            assertInsideAgentJail(this.getAgentRoot(), abs);
+        }
+        return vscode.Uri.file(abs);
+    }
+
+    private resolveReadableUri(filePath: string): vscode.Uri {
+        const root = this.getAgentRoot();
+        const abs = path.isAbsolute(filePath)
+            ? path.resolve(filePath)
+            : root
+              ? path.resolve(root, filePath)
+              : undefined;
+        if (!abs) {
+            throw new Error('No workspace folder open');
+        }
+        if (this.isAgentJailed()) {
+            assertReadableAgentPath(this.getAgentRoot(), abs);
+        }
+        return vscode.Uri.file(abs);
+    }
+
+    private async assertAgentWrite(tool: string, paths: string[]): Promise<void> {
+        if (this.isAgentJailed()) {
+            for (const p of paths) assertInsideAgentJail(this.getAgentRoot(), p);
+            return;
+        }
+        await assertWorkspaceWriteAllowed(tool, paths, this.getWorkspaceRoot());
     }
 
     private async readFile(
 		filePath: string,
 		opts?: { startLine?: number; limit?: number; wholeWhenFits?: boolean }
 	): Promise<string> {
-        const uri = this.resolveUri(filePath);
+        const uri = this.resolveReadableUri(filePath);
         try {
 			try {
 				const st = await vscode.workspace.fs.stat(uri);
@@ -272,7 +316,7 @@ export class VSCodeAIBridge {
 	}
 
     private async writeFile(filePath: string, content: string): Promise<string> {
-        await assertWorkspaceWriteAllowed('write', [filePath], this.getWorkspaceRoot());
+        await this.assertAgentWrite('write', [filePath]);
         try {
             await this.journal().recordBeforeWrite(filePath, p => this.readRaw(p));
         } catch {
@@ -315,7 +359,7 @@ export class VSCodeAIBridge {
         replaceAll: boolean,
         similarEdit?: boolean
     ): Promise<string> {
-        await assertWorkspaceWriteAllowed('edit', [filePath], this.getWorkspaceRoot());
+        await this.assertAgentWrite('edit', [filePath]);
         try {
             await this.journal().recordBeforeWrite(filePath, p => this.readRaw(p));
         } catch {
@@ -362,7 +406,7 @@ export class VSCodeAIBridge {
 		const patchPaths = parsed.hunks.flatMap(h =>
 			h.type === 'update' ? [h.path, h.movePath].filter(Boolean) as string[] : [h.path]
 		);
-		await assertWorkspaceWriteAllowed('apply_patch', patchPaths, this.getWorkspaceRoot());
+		await this.assertAgentWrite('apply_patch', patchPaths);
 		const applied: string[] = [];
 		const diagPaths: string[] = [];
 		for (const hunk of parsed.hunks) {
@@ -480,7 +524,7 @@ export class VSCodeAIBridge {
 
     private async search(pattern: string, searchPath?: string): Promise<string> {
         const matches: string[] = [];
-        const root = this.getWorkspaceRoot();
+        const root = this.getAgentRoot();
         const fs = await import('fs/promises');
         const pathMod = await import('path');
 
@@ -489,6 +533,7 @@ export class VSCodeAIBridge {
             const abs = path.isAbsolute(searchPath)
                 ? searchPath
                 : pathMod.join(root, searchPath);
+            if (this.isAgentJailed()) assertInsideAgentJail(root, abs);
             try {
                 const st = await fs.stat(abs);
                 if (st.isFile()) {
@@ -514,8 +559,54 @@ export class VSCodeAIBridge {
             }
         }
 
+        if (this.isAgentJailed() && root) {
+            const start = searchPath
+                ? pathMod.resolve(pathMod.isAbsolute(searchPath) ? searchPath : pathMod.join(root, searchPath))
+                : root;
+            assertInsideAgentJail(root, start);
+            let regex: RegExp;
+            try {
+                regex = new RegExp(pattern, 'i');
+            } catch {
+                regex = new RegExp(pattern.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i');
+            }
+            const walk = async (dir: string): Promise<void> => {
+                if (matches.length >= 60) return;
+                let entries: Array<{ name: string; isDirectory(): boolean; isFile(): boolean }>;
+                try {
+                    entries = await fs.readdir(dir, { withFileTypes: true });
+                } catch {
+                    return;
+                }
+                for (const entry of entries) {
+                    if (matches.length >= 60) return;
+                    if (entry.name === 'node_modules' || entry.name === '.git') continue;
+                    const full = pathMod.join(dir, entry.name);
+                    if (entry.isDirectory()) {
+                        await walk(full);
+                        continue;
+                    }
+                    if (!entry.isFile()) continue;
+                    try {
+                        const text = await fs.readFile(full, 'utf8');
+                        if (text.includes('\u0000')) continue;
+                        const lines = text.split(/\r?\n/);
+                        for (let i = 0; i < lines.length && matches.length < 60; i++) {
+                            if (regex.test(lines[i])) {
+                                matches.push(`${full}:${i + 1}: ${lines[i].trim().slice(0, 200)}`);
+                            }
+                        }
+                    } catch {
+                        /* skip unreadable */
+                    }
+                }
+            };
+            await walk(start);
+            return matches.length ? matches.join('\n') : `No matches for ${pattern}`;
+        }
+
         const include = searchPath
-            ? new vscode.RelativePattern(this.resolveUri(searchPath), '**/*')
+            ? new vscode.RelativePattern(this.resolveReadableUri(searchPath), '**/*')
             : '**/*';
         const exclude = WORKSPACE_SEARCH_EXCLUDE;
 
@@ -599,7 +690,7 @@ export class VSCodeAIBridge {
     }
 
     private async deleteFile(filePath: string): Promise<string> {
-        await assertWorkspaceWriteAllowed('delete', [filePath], this.getWorkspaceRoot());
+        await this.assertAgentWrite('delete', [filePath]);
         try {
             await this.journal().recordBeforeWrite(filePath, p => this.readRaw(p), { deleting: true });
         } catch {
@@ -611,7 +702,7 @@ export class VSCodeAIBridge {
     }
 
     private async renameFile(oldPath: string, newPath: string): Promise<string> {
-        await assertWorkspaceWriteAllowed('rename', [oldPath, newPath], this.getWorkspaceRoot());
+        await this.assertAgentWrite('rename', [oldPath, newPath]);
         try {
             await this.journal().recordBeforeWrite(oldPath, p => this.readRaw(p), { deleting: true });
             await this.journal().recordBeforeWrite(newPath, p => this.readRaw(p));
@@ -814,11 +905,16 @@ export class VSCodeAIBridge {
     }
 
     private async runInTerminal(command: string, abortSignal?: AbortSignal): Promise<string> {
-        const cwd = this.getWorkspaceRoot();
+        const cwd = this.getAgentRoot();
         if (!cwd) {
             throw new Error(
                 'No workspace folder open — use File → Open Folder (or the CodeForge welcome action), then retry. Shell, list, and write need a workspace root.'
             );
+        }
+        const jailRefusal = shellJailRefusal(command, this.isAgentJailed() ? cwd : undefined);
+        if (jailRefusal) {
+            this.output.appendLine(`[shell] ${jailRefusal}`);
+            return jailRefusal;
         }
 
         if (abortSignal?.aborted) {

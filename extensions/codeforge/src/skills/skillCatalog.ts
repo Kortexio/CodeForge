@@ -56,7 +56,7 @@ export function listSkillCatalog(): SkillCatalogEntry[] {
 	return out;
 }
 
-export function formatSkillCatalogForTool(maxChars = 1800): string {
+export function formatSkillCatalogForTool(maxChars = 8000): string {
 	const entries = listSkillCatalog();
 	if (!entries.length) return '(no skills registered)';
 	const lines = entries.map(e => {

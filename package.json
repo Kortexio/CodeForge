@@ -28,6 +28,9 @@
   "engines": {
     "node": ">=22.5.0"
   },
+  "bin": {
+    "codeforge": "scripts/codeforge-cli.mjs"
+  },
   "scripts": {
     "build": "npm run build:extensions",
     "build:extensions": "node scripts/sync-calibrate-bench.mjs && npm --prefix extensions/codeforge ci && tsc -p extensions/codeforge/tsconfig.json",

@@ -5,6 +5,7 @@
 
 import * as fs from 'fs/promises';
 import * as path from 'path';
+import * as vscode from 'vscode';
 import { ensureDir } from '../storage/paths';
 
 function escapeXml(s: string): string {
@@ -126,7 +127,16 @@ ${opts.content}
 			: `# ${opts.title}\n\n${opts.content}\n`;
 	await fs.writeFile(file, body, 'utf8');
 	const rel = path.relative(root, file).replace(/\\/g, '/');
-	return `Canvas written: ${rel}\nOpen this file in the editor for a side-panel style view.`;
+	try {
+		const doc = await vscode.workspace.openTextDocument(file);
+		await vscode.window.showTextDocument(doc, {
+			viewColumn: vscode.ViewColumn.Beside,
+			preview: false,
+		});
+		return `Canvas written and opened beside the chat: ${rel}`;
+	} catch {
+		return `Canvas written: ${rel}`;
+	}
 }
 
 export function voiceStatus(): string {

@@ -7,6 +7,7 @@ import { randomUUID } from 'crypto';
 import * as fs from 'fs/promises';
 import * as path from 'path';
 import { StableFacts, normalizeFacts } from '../agent/stableFacts';
+import { normalizeGoal, type SessionGoal } from './sessionGoal';
 import { ensureDir, ensureHomeLayout, sessionDir, sessionsDir, workspaceHash } from '../storage/paths';
 import { getSessionWikiStore } from '../memory/sessionWiki';
 import { salvageSessionProgress } from '../agent/projectStatus';
@@ -89,6 +90,8 @@ export interface ChatSession {
 	serverName?: string;
 	/** Objective and next move from the latest structured summary. */
 	tldr?: string;
+	/** Goal kept until update_goal marks it done. */
+	goal?: SessionGoal;
 }
 
 const STORAGE_KEY = 'codeforge.ai.sessions.v2';
@@ -245,6 +248,46 @@ export class SessionStore {
 		all.unshift(session);
 		this.cache = all;
 		await this.persistChanged(session.id, { rewriteIndex: true, incremental: 'message' });
+		return session;
+	}
+
+	async updateSessionTitle(id: string, title: string): Promise<ChatSession | undefined> {
+		await this.ensureReady();
+		const all = this.list();
+		const session = all.find(s => s.id === id);
+		if (!session) return undefined;
+		const next = title.replace(/\s+/g, ' ').trim();
+		if (!next) return session;
+		session.title = truncate(next, 80);
+		session.updatedAt = new Date().toISOString();
+		this.cache = all;
+		await this.persistChanged(session.id, { rewriteIndex: true });
+		return session;
+	}
+
+	async setGoal(id: string, text: string): Promise<ChatSession | undefined> {
+		await this.ensureReady();
+		const all = this.list();
+		const session = all.find(s => s.id === id);
+		if (!session) return undefined;
+		const goal = normalizeGoal({ text, status: 'open' });
+		if (!goal) return session;
+		session.goal = goal;
+		session.updatedAt = new Date().toISOString();
+		this.cache = all;
+		await this.persistChanged(session.id, { rewriteIndex: true });
+		return session;
+	}
+
+	async completeGoal(id: string): Promise<ChatSession | undefined> {
+		await this.ensureReady();
+		const all = this.list();
+		const session = all.find(s => s.id === id);
+		if (!session?.goal) return session;
+		session.goal = { ...session.goal, status: 'done' };
+		session.updatedAt = new Date().toISOString();
+		this.cache = all;
+		await this.persistChanged(session.id, { rewriteIndex: true });
 		return session;
 	}
 
@@ -648,6 +691,7 @@ function normalizeSession(s: ChatSession): ChatSession {
 		checkpoints: s.checkpoints ?? [],
 		messages: s.messages ?? [],
 		stableFacts: s.stableFacts ? normalizeFacts(s.stableFacts) : undefined,
+		goal: normalizeGoal(s.goal),
 	};
 }
 

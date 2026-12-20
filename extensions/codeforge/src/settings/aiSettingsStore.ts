@@ -504,15 +504,12 @@ export class AiSettingsStore {
 		const state = this.getState();
 		const server = state.servers.find(s => s.id === serverId);
 		if (!server) return;
-		if (server.numCtx !== n) {
-			server.numCtx = n;
-			await this.save(state);
-			return;
-		}
-		const cfg = vscode.workspace.getConfiguration('codeforge.ai');
-		if (cfg.get<number>('contextBudget') !== n) {
-			await cfg.update('contextBudget', n, vscode.ConfigurationTarget.Global);
-		}
+		// Already mirrored on the server — do not touch workspace settings.
+		// codeforge.ai.contextBudget is included:false (unregistered); updating it
+		// throws and used to re-enter save → onDidChange → probe → loop.
+		if (server.numCtx === n) return;
+		server.numCtx = n;
+		await this.save(state);
 	}
 
 	createServerDraft(kind: ServerKind = 'openai'): AiServer {
@@ -787,25 +784,31 @@ export class AiSettingsStore {
 	private async syncActiveToWorkspaceSettings(state: AiSettingsState): Promise<void> {
 		const server = state.servers.find(s => s.id === state.activeServerId);
 		const cfg = vscode.workspace.getConfiguration('codeforge.ai');
+		// Many codeforge.ai.* keys are included:false (unregistered in this host).
+		// Never let a failed mirror abort save or re-trigger the settings change loop.
+		const mirror = async (key: string, value: unknown): Promise<void> => {
+			try {
+				await cfg.update(key, value, vscode.ConfigurationTarget.Global);
+			} catch {
+				/* included:false — leave AI settings.json as source of truth */
+			}
+		};
 		if (!server) {
 			await Promise.all([
-				cfg.update('provider', 'openai', vscode.ConfigurationTarget.Global),
-				cfg.update('baseUrl', '', vscode.ConfigurationTarget.Global),
-				cfg.update('apiKey', '', vscode.ConfigurationTarget.Global),
-				cfg.update('model', '', vscode.ConfigurationTarget.Global),
+				mirror('provider', 'openai'),
+				mirror('baseUrl', ''),
+				mirror('apiKey', ''),
+				mirror('model', ''),
 			]);
 			return;
 		}
-		const updates: Thenable<unknown>[] = [
-			cfg.update('provider', server.kind, vscode.ConfigurationTarget.Global),
-			cfg.update('baseUrl', server.baseUrl, vscode.ConfigurationTarget.Global),
-			cfg.update('apiKey', '', vscode.ConfigurationTarget.Global),
-			cfg.update('model', state.activeModel ?? server.models[0] ?? '', vscode.ConfigurationTarget.Global),
-		];
-		if (server.numCtx && server.numCtx >= 2048) {
-			updates.push(cfg.update('contextBudget', server.numCtx, vscode.ConfigurationTarget.Global));
-		}
-		await Promise.all(updates);
+		await Promise.all([
+			mirror('provider', server.kind),
+			mirror('baseUrl', server.baseUrl),
+			mirror('apiKey', ''),
+			mirror('model', state.activeModel ?? server.models[0] ?? ''),
+			// Prefer server.numCtx; skip contextBudget mirror (unregistered + redundant).
+		]);
 	}
 }
 

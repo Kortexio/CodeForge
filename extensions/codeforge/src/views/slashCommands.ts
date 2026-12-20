@@ -26,6 +26,13 @@ const BUILTIN: SlashCommand[] = [
 	{ name: 'cards', description: 'Implement docs/C*.md cards one by one (optional: C01-C05)' },
 	{ name: 'plan-run', description: 'Plan the request in steps and run each step with a clean context' },
 	{ name: 'review', description: 'Find bugs: build/test signals, per-file review, BUGS.md' },
+	{ name: 'goal', description: 'Set or show the session goal until it is done' },
+	{ name: 'loop', description: 'Repeat a prompt on an interval (e.g. /loop 5m run tests). /loop stop ends it' },
+	{ name: 'rename-chat', description: 'Rename this chat session' },
+	{ name: 'shell', description: 'Run the rest of the line as a literal shell command' },
+	{ name: 'onboard', description: 'Short interview: model, folder, first request' },
+	{ name: 'review-bugbot', description: 'Review the diff for bugs with the bugbot subagent' },
+	{ name: 'review-security', description: 'Review the diff for security issues with the security-review subagent' },
 ];
 
 const extra = new Map<string, SlashCommand>();

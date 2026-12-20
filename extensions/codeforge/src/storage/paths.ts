@@ -14,6 +14,9 @@
  *   projects/{wsHash}/terminals/
  *   skills/
  *   rules/
+ *   agents/
+ *   automations/
+ *   cli-config.json
  *   hooks.json + hooks/
  *   code-index/{wsHash}/
  *   model-cache/
@@ -21,7 +24,8 @@
  *   memory/records/    # gitignored checkpoints; plan.md points at the current plan
  *   plans/<id>.plan.md # user-editable plan; plans/.gitignore ignores the tree
  *   tool-output/
- *   skills/ rules/ hooks.json
+ *   canvas/
+ *   skills/ rules/ agents/ hooks.json
  */
 
 import * as crypto from 'crypto';
@@ -72,6 +76,22 @@ export function rulesDir(): string {
 
 export function hooksDir(): string {
 	return path.join(homeRoot(), 'hooks');
+}
+
+export function agentsDir(): string {
+	return path.join(homeRoot(), 'agents');
+}
+
+export function automationsDir(): string {
+	return path.join(homeRoot(), 'automations');
+}
+
+export function cliConfigFile(): string {
+	return path.join(homeRoot(), 'cli-config.json');
+}
+
+export function canvasDir(workspaceFolder: string): string {
+	return path.join(workspaceFolder, '.CodeForge', 'canvas');
 }
 
 /** Shared AI servers/models/MCP across install + vscode:dev profiles. */
@@ -140,6 +160,8 @@ export async function ensureHomeLayout(): Promise<void> {
 		ensureDir(skillsDir()),
 		ensureDir(rulesDir()),
 		ensureDir(hooksDir()),
+		ensureDir(agentsDir()),
+		ensureDir(automationsDir()),
 		ensureDir(path.join(homeRoot(), 'ai')),
 		ensureDir(modelCacheDir()),
 		ensureDir(path.join(homeRoot(), 'ai', 'memory')),

@@ -145,6 +145,9 @@ const expected = [
 	'windows_account',
 	'run_elevated',
 	'delegate_task',
+	'create_goal',
+	'update_goal',
+	'rename_chat',
 	'mcp_call',
 	'skill',
 ] as const;

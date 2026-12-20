@@ -87,6 +87,9 @@ export const ASK_ALLOWED_TOOLS = [
 	'skill',
 	'update_status',
 	'todo_write',
+	'create_goal',
+	'update_goal',
+	'rename_chat',
 ] as const;
 
 /** Plan-mode allow-list (same surface as legacy PLAN_MODE_TOOLS). */
@@ -115,6 +118,9 @@ export const PLAN_ALLOWED_TOOLS = [
 	'web_search',
 	'web_fetch',
 	'todo_write',
+	'create_goal',
+	'update_goal',
+	'rename_chat',
 	/** Draft/lock checks for the experiment loop (path-gated at execute). */
 	'write',
 	'edit',
@@ -143,6 +149,9 @@ export const EXPLORE_ALLOWED_TOOLS = [
 	'git_log',
 	'web_search',
 	'web_fetch',
+	'create_goal',
+	'update_goal',
+	'rename_chat',
 ] as const;
 
 const EXPLORE_ALLOWED = EXPLORE_ALLOWED_TOOLS;
@@ -239,6 +248,10 @@ export const CORE = [
 	'think',
 	'update_status',
 	'skill',
+	'create_goal',
+	'update_goal',
+	'rename_chat',
+	'canvas_write',
 ] as const;
 
 export const TOOL_GROUPS = {

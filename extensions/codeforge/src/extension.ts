@@ -58,6 +58,7 @@ import { EXPLORE_MODE } from './agent/exploreMode';
 import { PRODUCT_MODE } from './agent/productMode';
 import { warnIfPlaywrightMissing } from './browser/agent';
 import { migrateWeakModelModeToContractClass } from './agent/contractClassMigration';
+import { startAutomationScheduler } from './automations/automationRunner';
 
 let chatViewProvider: ChatViewProvider;
 let sessionsTreeProvider: SessionsTreeProvider;
@@ -253,22 +254,38 @@ export async function activate(context: vscode.ExtensionContext): Promise<CodeFo
         dispose: () => clearTimeout(mcpConnectTimer),
     });
 
+    let probeInFlight: Promise<void> | undefined;
+    let lastProbeKey = '';
     const probeLlamaSlots = () => {
         const { server, model } = settingsStore.getActiveSelection();
         if (!server || !model || !server.baseUrl) return;
-        void refreshLlamaSlots({
+        // Skip repeat probes for the same active model when numCtx is already set.
+        const key = `${server.id}::${model}::${server.numCtx ?? ''}`;
+        if (key === lastProbeKey && server.numCtx && server.numCtx >= 2048) return;
+        if (probeInFlight) return;
+        probeInFlight = refreshLlamaSlots({
             serverId: server.id,
             model,
             baseUrl: server.baseUrl,
             apiKey: server.apiKey,
             configuredCtx: server.numCtx,
             log: line => outputChannel.appendLine(line),
-        }).then(caps => {
-            if (caps && caps.slotContext >= 2048) {
-                void settingsStore.applyServerNumCtx(server.id, caps.slotContext);
-            }
-            chatViewProvider.refreshConfig();
-        });
+        })
+            .then(async caps => {
+                if (caps && caps.slotContext >= 2048) {
+                    await settingsStore.applyServerNumCtx(server.id, caps.slotContext);
+                }
+                lastProbeKey = `${server.id}::${model}::${settingsStore.getActiveSelection().server?.numCtx ?? ''}`;
+                chatViewProvider.refreshConfig();
+            })
+            .catch(err => {
+                outputChannel.appendLine(
+                    `Llama slots probe failed: ${err instanceof Error ? err.message : String(err)}`
+                );
+            })
+            .finally(() => {
+                probeInFlight = undefined;
+            });
     };
     probeLlamaSlots();
 
@@ -728,6 +745,8 @@ export async function activate(context: vscode.ExtensionContext): Promise<CodeFo
             );
         });
 
+    startAutomationScheduler(context, outputChannel);
+
     const api = createCodeForgeApi();
     void getContextProviderRegistry();
     return api;
@@ -780,7 +799,11 @@ async function migrateLegacyOpencodeideSettings(): Promise<void> {
             legacyInspected?.workspaceValue ??
             legacyInspected?.workspaceFolderValue;
         if (value === undefined) continue;
-        await next.update(key, value, vscode.ConfigurationTarget.Global);
+        try {
+            await next.update(key, value, vscode.ConfigurationTarget.Global);
+        } catch {
+            /* included:false keys are unregistered — skip */
+        }
     }
 }
 

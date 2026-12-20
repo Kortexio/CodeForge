@@ -43,6 +43,7 @@ import type {
 } from './settings/aiSettingsStore';
 import { getAiSettingsStore } from './settings/aiSettingsStore';
 import { getMcp } from './mcp/mcpClient';
+import { getAgentRootOverride, setAgentRoot } from './bridge/agentJail';
 
 export type { ToolDefinition, GuardrailGate, ContextProvider, MemoryScope, IMemoryProvider };
 export type { SettingsProfile as AiSettingsProfile, AiSettingsState, McpServerConfig };
@@ -114,6 +115,11 @@ export interface CodeForgeApi {
 	};
 	mcp: {
 		setContribution(owner: string, servers: McpServerConfig[]): Promise<void>;
+	};
+	agent: {
+		/** Limit file tools and shell to this folder. Undefined restores the open workspace. */
+		setRoot(root: string | undefined): void;
+		root(): string | undefined;
 	};
 }
 
@@ -245,6 +251,10 @@ export function createCodeForgeApi(): CodeForgeApi {
 				if (!mcp) return;
 				await mcp.setContribution(owner, servers);
 			},
+		},
+		agent: {
+			setRoot: root => setAgentRoot(root),
+			root: () => getAgentRootOverride(),
 		},
 	};
 }
