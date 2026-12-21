@@ -27,7 +27,7 @@ describe('activityUi — chat progress helpers', () => {
 		expect(toolActivityPath({ path: 'src/views/chatView.ts' })).toBe('src/views/chatView.ts');
 		expect(toolActivityTarget('search', { pattern: 'renderThinking' })).toBe('renderThinking');
 		expect(toolActivityPath({ pattern: 'renderThinking' })).toBeUndefined();
-		expect(toolActivityTarget('shell', { command: 'npm test --ci' })).toBe('npm');
+		expect(toolActivityTarget('shell', { command: 'npm test --ci' })).toBe('npm test --ci');
 	});
 
 	it('filters protocol noise but keeps work checkpoints', () => {
@@ -109,7 +109,7 @@ describe('chat webview — progress look', () => {
 		expect(html).toContain('collapse: true');
 		expect(html).not.toContain('collapse: !isPending');
 		expect(html).toContain("st === 'ok'");
-		expect(html).toContain('open: st === \'running\'');
+		expect(html).toContain('open: shell && !!detail');
 	});
 });
 

@@ -12,7 +12,7 @@ export function toolActivityPath(
 	return raw || undefined;
 }
 
-/** Basename / short pattern / first command token for a tool row label. */
+/** Basename / short pattern / command text for a tool row label. */
 export function toolActivityTarget(
 	name: string,
 	args: Record<string, unknown>
@@ -31,8 +31,7 @@ export function toolActivityTarget(
 	}
 	if ((name === 'shell' || name === 'dotnet') && args.command != null) {
 		const cmd = String(args.command).replace(/\s+/g, ' ').trim();
-		const first = cmd.split(/\s+/)[0] || cmd;
-		return first.length > 48 ? `${first.slice(0, 45)}…` : first;
+		return cmd.length > 72 ? `${cmd.slice(0, 69)}…` : cmd;
 	}
 	return undefined;
 }

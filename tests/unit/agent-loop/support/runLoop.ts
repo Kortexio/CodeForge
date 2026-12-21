@@ -72,7 +72,7 @@ export type RunLoopOptions = {
 export type RunLoopResult = {
 	reply: string;
 	requests: RecordedRequest[];
-	activities: Array<{ kind?: string; label?: string; tool?: string; detail?: string }>;
+	activities: Array<{ kind?: string; label?: string; tool?: string; detail?: string; toolStatus?: string }>;
 	files: Map<string, string>;
 	workspaceRoot: string;
 	codeforgeHome: string;
@@ -264,6 +264,7 @@ export async function runLoop(opts: RunLoopOptions): Promise<RunLoopResult> {
 					label: ev.label,
 					tool: ev.tool,
 					detail: ev.detail,
+					toolStatus: ev.toolStatus,
 				});
 			},
 			onStatus: text => {

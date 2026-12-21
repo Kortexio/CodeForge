@@ -309,16 +309,16 @@ const leakedCot = visibleToolRoundText({
 	thought: '',
 	hasToolCalls: true,
 });
-assert(leakedCot.content === '', 'tool-round CoT without a think channel is not the chat body');
-assert(leakedCot.thought.includes('phases 1-8'), 'tool-round CoT is the thought');
+assert(leakedCot.content.includes('phases 1-8'), 'tool-round content is a chat message');
+assert(leakedCot.thought === '', 'tool-round content stays out of thought');
 const cursorRound = visibleToolRoundText({
 	content: 'Baseline is green. Next I will audit client integration.',
 	thought: 'Need the test counts before listing gaps.',
 	hasToolCalls: true,
 });
-assert(cursorRound.content === '', 'tool-round progress is not the chat body');
+assert(cursorRound.content.includes('Baseline is green'), 'tool-round progress is a chat message');
 assert(cursorRound.thought.includes('test counts'), 'think-channel stays thought');
-assert(cursorRound.thought.includes('Baseline is green'), 'tool-round content folds into thought');
+assert(!cursorRound.thought.includes('Baseline is green'), 'tool-round content stays out of thought');
 const finalAnswer = visibleToolRoundText({
 	content: 'The clone is at phase 4.',
 	thought: 'I compared the plan to main.ts.',

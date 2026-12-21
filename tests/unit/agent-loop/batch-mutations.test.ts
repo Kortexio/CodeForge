@@ -42,9 +42,9 @@ describe('agent loop: batched mutations', () => {
 		});
 		expect(result.files.get('src/a.txt')).toBe('alpha\ngamma\n');
 		expect(result.files.get('src/b.txt')).toBe('one\n');
-		// Each call emits a "running" row (detail is its JSON args) and a completion row; keep the first.
+		// Each call emits a running row and a completion row; keep the running order.
 		const order = result.activities
-			.filter(a => a.kind === 'tool' && a.tool && ['write', 'edit'].includes(a.tool) && String(a.detail).startsWith('{'))
+			.filter(a => a.kind === 'tool' && a.tool && ['write', 'edit'].includes(a.tool) && a.toolStatus === 'running')
 			.map(a => a.tool);
 		expect(order.slice(0, 3)).toEqual(['write', 'write', 'edit']);
 		// The second model request already carries all three tool results: one round for the batch.

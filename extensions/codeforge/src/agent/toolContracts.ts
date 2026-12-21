@@ -224,6 +224,7 @@ export const TOOL_DESCRIPTIONS = {
 		'Run a cmd.exe command in the workspace (&& chaining OK; no PowerShell/Unix pipes).',
 		'Use for builds/tests/dev servers. Prefer web_search/web_fetch for HTTP and dedicated tools for file/git ops.',
 		'Long jobs: background=true then await_shell. command required.',
+		'description is a short sentence of what the command does; the chat card shows it.',
 	].join(' '),
 	shellUnixHints:
 		'cmd.exe has no Unix tools or heredocs: use del (not rm), type (not cat), findstr (not grep/tail/head), %TEMP% (not /tmp); create files with write, not `cat > file << EOF`; PowerShell cmdlets (Set-Content, Out-File) do not run here.',

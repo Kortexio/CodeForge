@@ -139,6 +139,10 @@ interface TimelineItem {
 	target?: string;
 	/** Workspace-relative path for openPath (UI only). */
 	path?: string;
+	/** Human sentence on a shell card (UI only). */
+	description?: string;
+	/** Thought duration in milliseconds (UI only). */
+	durationMs?: number;
 	/** Harness bookkeeping: shown in the turn's closed harness group (UI only). */
 	harness?: boolean;
 	/** Must be seen: never hidden as noise and never folded (UI only). */
@@ -665,45 +669,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
 		this._cancelled = false;
 		const userTurns = session.messages.filter(m => m.role === 'user').length;
 		const lastTurn = Math.max(0, userTurns - 1);
-		this._timeline = (session.toolTraces || []).slice(-80).map(t => {
-			const args = (t.arguments || {});
-			const primary = String(
-				args.path ?? args.command ?? args.pattern ?? args.query ?? ''
-			)
-				.replace(/\s+/g, ' ')
-				.trim();
-			const title = t.name.replace(/_/g, ' ').replace(/\b\w/g, c => c.toUpperCase());
-			const label =
-				t.name === 'shell' || t.name === 'dotnet'
-					? `Shell ${primary.slice(0, 72) || ''}`.trim()
-					: primary
-						? `${title} ${primary.slice(0, 72)}`
-						: title;
-			return {
-				id: t.id,
-				kind: 'tool' as const,
-				label,
-				detail: String(t.output || '')
-					.replace(/\n*\(lesson —[\s\S]*$/i, '')
-					.split(/\r?\n/)
-					.filter(
-						line =>
-							line.trim() &&
-							!/^cwd:\s/i.test(line) &&
-							!/^sandbox:\s/i.test(line) &&
-							!/^exit\s+\d+\s*$/i.test(line.trim())
-					)
-					.slice(0, 6)
-					.join('\n')
-					.slice(0, 400),
-				tool: t.name,
-				toolCallId: t.id,
-				toolStatus: (t.success ? 'ok' : 'failed'),
-				success: t.success,
-				turn: t.turn ?? lastTurn,
-				ts: Date.parse(t.timestamp) || Date.now(),
-			};
-		});
+		this._timeline = timelineFromSession(session, lastTurn);
 		this._messages = session.messages.map(m => ({
 			role: m.role,
 			content: m.content,
@@ -2029,13 +1995,15 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
 					? `${this._turnReasoning}\n\n${event.detail}`
 					: event.detail;
 			}
+			const thoughtId = event.toolCallId || `thought:${this._currentTurn}:${this._timeline.length}`;
 			this.upsertTimelineItem({
-				id: `thought:${this._currentTurn}`,
+				id: thoughtId,
 				kind: 'thought',
 				label: 'Thought',
-				detail: this._turnReasoning,
-				toolCallId: `thought:${this._currentTurn}`,
+				detail: event.detail || this._turnReasoning,
+				toolCallId: thoughtId,
 				toolStatus: 'ok',
+				durationMs: event.durationMs,
 			});
 			return;
 		}
@@ -2120,6 +2088,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
 					toolStatus: event.toolStatus,
 					target: event.target,
 					path: event.path,
+					description: event.description,
 				});
 				return;
 			}
@@ -2137,6 +2106,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
 			toolStatus: event.toolStatus,
 			target: event.target,
 			path: event.path,
+			description: event.description,
 		});
 	}
 
@@ -2155,6 +2125,8 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
 			existing.tool = item.tool;
 			existing.target = item.target;
 			existing.path = item.path;
+			existing.description = item.description;
+			existing.durationMs = item.durationMs;
 			existing.kind = item.kind;
 			existing.harness = item.harness;
 			existing.attention = item.attention;
@@ -2176,6 +2148,8 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
 			toolStatus: item.toolStatus,
 			target: item.target,
 			path: item.path,
+			description: item.description,
+			durationMs: item.durationMs,
 			turn: this._currentTurn,
 			ts: Date.now(),
 		});
@@ -3639,6 +3613,95 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
 			mermaidJs: asUri(...base, 'mermaid.min.js'),
 		});
 	}
+}
+
+/** Restore tool cards and the assistant messages that sat between them. */
+export function timelineFromSession(session: ChatSession, lastTurn: number): TimelineItem[] {
+	const traces = session.toolTraces || [];
+	const byId = new Map(traces.map(trace => [trace.id, trace]));
+	const used = new Set<string>();
+	const items: TimelineItem[] = [];
+
+	const toolItem = (trace: (typeof traces)[number]): TimelineItem => {
+		const args = trace.arguments || {};
+		const command = String(args.command ?? '')
+			.replace(/\s+/g, ' ')
+			.trim();
+		const primary = String(args.path ?? args.command ?? args.pattern ?? args.query ?? '')
+			.replace(/\s+/g, ' ')
+			.trim();
+		const shell = trace.name === 'shell' || trace.name === 'dotnet';
+		const sentence = String(args.description ?? '')
+			.replace(/\s+/g, ' ')
+			.trim();
+		const label = shell
+			? sentence || 'Ran command'
+			: primary
+				? `${trace.name} ${primary.slice(0, 72)}`
+				: trace.name;
+		const target = shell
+			? command.slice(0, 160)
+			: primary
+				? primary.split(/[/\\]/).pop() || primary
+				: undefined;
+		return {
+			id: trace.id,
+			kind: 'tool',
+			label,
+			detail: String(trace.output || '')
+				.replace(/\n*\(lesson —[\s\S]*$/i, '')
+				.split(/\r?\n/)
+				.filter(
+					line =>
+						line.trim() &&
+						!/^cwd:\s/i.test(line) &&
+						!/^sandbox:\s/i.test(line) &&
+						!/^exit\s+\d+\s*$/i.test(line.trim())
+				)
+				.slice(0, 6)
+				.join('\n')
+				.slice(0, 400),
+			tool: trace.name,
+			toolCallId: trace.id,
+			toolStatus: trace.success ? 'ok' : 'failed',
+			success: trace.success,
+			description: shell ? sentence || undefined : undefined,
+			target: target || undefined,
+			path: typeof args.path === 'string' ? args.path : undefined,
+			turn: trace.turn ?? lastTurn,
+			ts: Date.parse(trace.timestamp) || Date.now(),
+		};
+	};
+
+	for (const entry of session.toolProtocol ?? []) {
+		if (entry.role === 'assistant' && entry.toolCalls?.length) {
+			const text = String(entry.content || '').trim();
+			if (text) {
+				items.push({
+					id: `prose:${entry.turn}:${items.length}`,
+					kind: 'prose',
+					label: text.slice(0, 80),
+					detail: text.slice(0, 12000),
+					toolCallId: `prose:${entry.turn}:${items.length}`,
+					toolStatus: 'ok',
+					turn: entry.turn,
+					ts: Date.now(),
+				});
+			}
+			continue;
+		}
+		if (entry.role === 'tool' && entry.toolCallId) {
+			const trace = byId.get(entry.toolCallId);
+			if (!trace || used.has(trace.id)) continue;
+			used.add(trace.id);
+			items.push(toolItem(trace));
+		}
+	}
+	for (const trace of traces) {
+		if (used.has(trace.id)) continue;
+		items.push(toolItem(trace));
+	}
+	return items.slice(-80);
 }
 
 /** Visible chat text for the next model turn. Tool protocol is joined later from the session. */

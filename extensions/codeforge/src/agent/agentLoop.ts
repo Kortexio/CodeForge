@@ -850,6 +850,10 @@ export const AGENT_TOOLS = [
 				type: 'object',
 				properties: {
 					command: { type: 'string', description: 'Command to run' },
+					description: {
+						type: 'string',
+						description: 'Short sentence of what this command does, shown on the chat card',
+					},
 					background: {
 						type: 'boolean',
 						description: 'If true, start in background and return a job id',
@@ -2073,6 +2077,10 @@ export interface AgentActivityEvent {
 	target?: string;
 	/** Workspace-relative path for openPath (UI only). */
 	path?: string;
+	/** Human sentence for a shell card (UI only). */
+	description?: string;
+	/** Wall time of the model call that produced this thought (UI only). */
+	durationMs?: number;
 	/** A checkpoint the person must see (oracle red, model error, truncation stop); never folded. */
 	attention?: boolean;
 }
@@ -2131,7 +2139,7 @@ export interface AgentLoopOptions {
 	cancelled: () => boolean;
 	abortSignal?: AbortSignal;
 	onStatus?: (text: string, visibility?: 'chat' | 'log') => void;
-	/** Live assistant prose for this round (already buffered); rendered in the pending bubble. */
+	/** Live assistant prose for this round. A tool round commits it to the timeline, then clears the bubble. */
 	onStreamingText?: (textSoFar: string) => void;
 	onActivity?: (event: AgentActivityEvent) => void;
 	/** How the tool loop ended (budget / stuck / length / done). Used for Continue UI. */
@@ -3962,6 +3970,7 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 					label: 'Thought',
 					detail: visible.content.slice(0, 12000),
 					toolCallId: `thought:${step + 1}`,
+					durationMs: callDuration,
 				});
 			}
 			if (visible.thought) {
@@ -3971,7 +3980,19 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 					label: 'Thought',
 					detail: visible.thought.slice(0, 12000),
 					toolCallId: `thought:${step + 1}`,
+					durationMs: callDuration,
 				});
+			}
+			// Cursor timeline: the tool-round message stays above the cards of this round.
+			if (toolCalls.length && assistantContent.trim()) {
+				opts.onActivity?.({
+					kind: 'prose',
+					label: assistantContent.slice(0, 80),
+					detail: assistantContent.slice(0, 12000),
+					toolCallId: `prose:${step + 1}`,
+					toolStatus: 'ok',
+				});
+				opts.onStreamingText?.('');
 			}
 
 			// finish_reason=length with tool_calls: only run if arguments parse strictly (no repair).
@@ -5195,6 +5216,7 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 					toolCallId: call.id,
 					toolStatus: success ? 'ok' : 'failed',
 					success,
+					description: shellCardDescription(name, args),
 					target: toolActivityTarget(name, args),
 					path: toolActivityPath(args),
 					detail: cleanToolDetailForUi(output).slice(0, 400),
@@ -6001,9 +6023,10 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 					tool: name,
 					toolCallId: call.id,
 					toolStatus: 'running',
+					description: shellCardDescription(name, args),
 					target: toolActivityTarget(name, args),
 					path: toolActivityPath(args),
-					detail: JSON.stringify(summarizeArgs(name, args)).slice(0, 200),
+					detail: '',
 				});
 
 				// Explore cap (weak harness or profile loop.exploreCap): refuse further explore once the streak already tripped.
@@ -9697,6 +9720,14 @@ function summarizeArgs(name: string, args: Record<string, unknown>): Record<stri
 	return args;
 }
 
+function shellCardDescription(name: string, args: Record<string, unknown>): string | undefined {
+	if (name !== 'shell' && name !== 'dotnet') return undefined;
+	const sentence = String(args.description ?? '')
+		.replace(/\s+/g, ' ')
+		.trim();
+	return sentence || undefined;
+}
+
 /** Short label for the chat timeline (Cursor-like: "Shell npm test", not "shell ok"). */
 /** Cursor-style live activity label (Reading…, Grepping…, Running…). */
 function formatToolActivityLabel(name: string, args: Record<string, unknown>): string {
@@ -9740,8 +9771,12 @@ function formatToolActivityLabel(name: string, args: Record<string, unknown>): s
 		case 'rename':
 			return clipped ? `Renaming ${clipped}` : 'Renaming…';
 		case 'shell':
-		case 'dotnet':
-			return clipped ? `Running ${clipped}` : 'Running…';
+		case 'dotnet': {
+			const sentence = String(args.description ?? '')
+				.replace(/\s+/g, ' ')
+				.trim();
+			return sentence || 'Running command';
+		}
 		case 'todo_write':
 			return 'Planning…';
 		case 'submit_and_exit':

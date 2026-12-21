@@ -86,23 +86,30 @@ describe('webview: running turn', () => {
 		expect(out).toContain('npm test');
 	});
 
-	it('a prose item produces no row; thought stays before the grouped reads', () => {
+	it('keeps the assistant message between tool groups, after Thought', () => {
 		const w = page();
 		const out: string = w.turnToolsHtml(
 			[
-				{ id: 'th1', kind: 'thought', label: 'Thought', detail: 'Check the plan phases then read main.ts.', toolStatus: 'ok', turn: 0 },
+				{ id: 'th1', kind: 'thought', label: 'Thought', detail: 'Check the plan phases then read main.ts.', durationMs: 8000, toolStatus: 'ok', turn: 0 },
 				{ id: 'r1', kind: 'tool', tool: 'read', label: 'Reading main.ts', target: 'main.ts', toolStatus: 'ok', turn: 0 },
 				{ id: 'r2', kind: 'tool', tool: 'read', label: 'Reading plan.md', target: 'plan.md', toolStatus: 'ok', turn: 0 },
 				{ id: 'p1', kind: 'prose', label: 'Baseline is green.', detail: 'Baseline is green.', toolStatus: 'ok', turn: 0 },
+				{ id: 's1', kind: 'tool', tool: 'shell', label: 'Running command', target: 'npm test', toolStatus: 'ok', detail: 'ok', turn: 0 },
 			],
 			{ collapse: true, foldDone: true }
 		);
 		expect(out).toContain('Thought');
+		expect(out).toContain('8s');
 		expect(out).toContain('Check the plan phases');
-		expect(out).toContain('Read (2 completed)');
-		expect(out).not.toContain('step-prose');
-		expect(out).not.toContain('Baseline is green.');
-		expect(out.indexOf('Thought')).toBeLessThan(out.indexOf('Read (2 completed)'));
+		expect(out).toContain('Explored 2 files');
+		expect(out).toContain('explore-line');
+		expect(out).toContain('step-prose');
+		expect(out).toContain('Baseline is green.');
+		expect(out).toContain('shell-card');
+		expect(out).toContain('npm test');
+		expect(out.indexOf('Thought')).toBeLessThan(out.indexOf('Explored 2 files'));
+		expect(out.indexOf('Explored 2 files')).toBeLessThan(out.indexOf('Baseline is green.'));
+		expect(out.indexOf('Baseline is green.')).toBeLessThan(out.indexOf('shell-card'));
 	});
 
 	it('paints the action block before the body for a pending turn and a settled turn', () => {
@@ -120,12 +127,12 @@ describe('webview: running turn', () => {
 			false,
 			''
 		);
+		expect(pending.indexOf('turn-tools')).toBeLessThan(pending.indexOf('step-prose'));
+		expect(pending).not.toContain('msg-body');
+		expect(settled.indexOf('turn-tools')).toBeLessThan(settled.indexOf('msg-body'));
 		for (const html of [pending, settled]) {
-			expect(html.indexOf('turn-tools')).toBeGreaterThanOrEqual(0);
-			expect(html.indexOf('turn-tools')).toBeLessThan(html.indexOf('msg-body'));
-			expect(html.indexOf('Thought')).toBeLessThan(html.indexOf('Read (2 completed)'));
+			expect(html.indexOf('Thought')).toBeLessThan(html.indexOf('Explored 2 files'));
 		}
-		expect(pending.indexOf('turn-live')).toBeLessThan(pending.indexOf('msg-body'));
 		expect(pending).toContain('npm run build');
 		expect(pending).not.toContain('thinking-live');
 		expect(settled).not.toContain('turn-live');
@@ -175,7 +182,7 @@ describe('webview: running turn', () => {
 			],
 			{ collapse: true }
 		);
-		expect(out).toContain('Reading');
+		expect(out).toContain('Read');
 		expect(out).toContain('plan.md');
 		expect(out).not.toContain('FILE_NOT_FOUND');
 		expect(out).not.toContain('Did you mean');
@@ -203,12 +210,38 @@ describe('webview: running turn', () => {
 		expect(html).toContain('.step-row:not([open]) > .body { display: none; }');
 	});
 
+	it('a running command card shows the command, not the argument JSON', () => {
+		const w = page();
+		const out: string = w.turnToolsHtml(
+			[
+				{
+					id: 's1',
+					kind: 'tool',
+					tool: 'shell',
+					label: 'Running command',
+					description: 'Show npm version',
+					target: 'npm -v',
+					toolStatus: 'running',
+					detail: '{"command":"npm -v","description":"Show npm version"}',
+					turn: 0,
+				},
+			],
+			{ collapse: true }
+		);
+		expect(out).toContain('shell-card');
+		expect(out).toContain('Show npm version');
+		expect(out).toContain('npm -v');
+		expect(out).not.toContain('{"command"');
+		expect(out).not.toContain('shell-output');
+	});
+
 	it('draws the running step on its own row, apart from finished ones', () => {
 		const w = page();
 		const live: string = w.runningRowsHtml([...done, running]);
 		expect(live.startsWith('<div class="turn-live">')).toBe(true);
 		expect(live).toContain('npm run build');
 		expect(live).not.toContain('b.ts');
+		expect(live).not.toContain('{"command"');
 		expect(w.runningRowsHtml(done)).toBe('');
 	});
 

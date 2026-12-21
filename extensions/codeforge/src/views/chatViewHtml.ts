@@ -94,7 +94,7 @@ export function getChatViewHtml(assets: ChatViewAssets): string {
   }
   .msg { padding: 0; line-height: 1.45; max-width: 100%; }
   .msg.user {
-    align-self: flex-end; max-width: min(92%, 520px); margin: 2px 0 4px;
+    align-self: stretch; max-width: 100%; margin: 2px 0 8px;
     position: relative;
   }
   .msg.user .bubble {
@@ -120,7 +120,7 @@ export function getChatViewHtml(assets: ChatViewAssets): string {
     margin-bottom: 4px; letter-spacing: 0.02em;
   }
   .msg.user .role { display: none; }
-  .msg-meta { font-size: 0.72em; color: var(--vscode-descriptionForeground); margin-bottom: 4px; }
+  .msg-meta { display: none; }
   .msg-meta .model { font-weight: 600; color: var(--vscode-foreground); margin-right: 6px; }
   .msg-body { word-wrap: break-word; overflow-wrap: anywhere; }
   /* Live model prose while the turn runs: no layout jump when the final reply lands. */
@@ -260,6 +260,10 @@ export function getChatViewHtml(assets: ChatViewAssets): string {
     color: var(--vscode-foreground);
   }
   .step-row.thought { opacity: 0.88; }
+  .step-row.thought .step-target {
+    color: var(--vscode-descriptionForeground); cursor: default;
+  }
+  .step-row.thought .step-target:hover { text-decoration: none; }
   .step-row {
     font-size: 0.8em; color: var(--vscode-descriptionForeground);
     padding: 2px 2px; line-height: 1.45;
@@ -308,6 +312,40 @@ export function getChatViewHtml(assets: ChatViewAssets): string {
     color: transparent; font-size: 0;
   }
   .step-row.running .verb { color: var(--vscode-foreground); }
+  .shell-card {
+    margin: 6px 0; border: 1px solid var(--vscode-panel-border);
+    border-radius: 10px; background: var(--vscode-editor-background);
+    overflow: hidden;
+  }
+  .shell-card > summary {
+    list-style: none; cursor: pointer; display: flex; align-items: baseline; gap: 8px;
+    padding: 8px 10px; font-size: 0.86em;
+  }
+  .shell-card > summary::-webkit-details-marker { display: none; }
+  .shell-card .shell-desc { color: var(--vscode-foreground); }
+  .shell-card .shell-cmd {
+    color: var(--vscode-descriptionForeground); font-family: var(--vscode-editor-font-family);
+    font-size: 0.92em; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  }
+  .shell-card .shell-output {
+    margin: 0 10px 10px; padding: 8px 10px; border-radius: 8px;
+    border: 1px solid var(--vscode-panel-border);
+    background: var(--vscode-sideBar-background);
+    color: var(--vscode-descriptionForeground);
+    font-family: var(--vscode-editor-font-family); font-size: 0.78em;
+    white-space: pre-wrap; max-height: 160px; overflow: auto;
+  }
+  .explore-line {
+    margin: 8px 2px; font-size: 0.86em; color: var(--vscode-descriptionForeground);
+  }
+  .explore-line > summary {
+    list-style: none; cursor: pointer; display: flex; align-items: baseline; gap: 6px;
+  }
+  .explore-line > summary::-webkit-details-marker { display: none; }
+  .explore-line .body {
+    margin: 2px 0 4px 1.4em; white-space: pre-wrap; max-height: 120px; overflow: auto;
+    font-size: 0.95em; opacity: 0.9;
+  }
 
   .canvas-panel {
     display: none; flex: 1; flex-direction: column; min-height: 0;
@@ -1762,11 +1800,30 @@ export function getChatViewHtml(assets: ChatViewAssets): string {
   function prettyToolLabel(t) {
     var label = String(t.label || t.tool || 'Tool').replace(/\\s+/g, ' ').trim();
     label = label.replace(/\\s+(ok|failed)$/i, '');
-    label = label.replace(/^Running\\s+/i, '');
     if (/^(shell|read|write|edit|list|search)\\b/i.test(label) && label === label.toLowerCase()) {
       label = label.charAt(0).toUpperCase() + label.slice(1);
     }
     return label;
+  }
+
+  /** Cursor verbs: present while the call runs, past tense when it settles. */
+  function cursorToolParts(t, st) {
+    var tool = String(t.tool || '');
+    var target = String(t.target || '').trim();
+    var path = String(t.path || '').trim();
+    var running = st === 'running';
+    var pair = null;
+    if (tool === 'shell' || tool === 'dotnet') pair = ['Running command', 'Ran command'];
+    else if (tool === 'read' || tool === 'open') pair = ['Reading', 'Read'];
+    else if (tool === 'list') pair = ['Listing', 'Listed'];
+    else if (tool === 'search') pair = ['Grepping', 'Grepped'];
+    else if (tool === 'retrieve' || tool === 'search_history') pair = ['Searching', 'Searched'];
+    else if (tool === 'write') pair = ['Writing', 'Wrote'];
+    else if (tool === 'edit' || tool === 'apply_patch') pair = ['Editing', 'Edited'];
+    else if (tool === 'delete') pair = ['Deleting', 'Deleted'];
+    else if (tool === 'rename') pair = ['Renaming', 'Renamed'];
+    if (!pair) return null;
+    return { verb: running ? pair[0] : pair[1], target: target, path: path };
   }
 
   function isProtocolNoiseLabel(label) {
@@ -1788,24 +1845,33 @@ export function getChatViewHtml(assets: ChatViewAssets): string {
       if (!verb) verb = label;
       return { verb: verb, target: target, path: openPath || '' };
     }
-    var m = label.match(/^(Reading|Listing|Writing|Editing|Deleting|Renaming|Inspecting|Grepping|Searching|Running)\\s+(.+)$/i);
+    var m = label.match(/^(Reading|Listing|Writing|Editing|Deleting|Renaming|Inspecting|Grepping|Searching|Running|Read|Listed|Wrote|Edited|Deleted|Renamed|Grepped|Searched)\\s+(.+)$/i);
     if (m) return { verb: m[1], target: m[2], path: openPath || '' };
     return { verb: label, target: '', path: openPath || '' };
   }
 
   function rowFromItem(t, st) {
-    var parts = splitVerbTarget(t);
+    var parts = cursorToolParts(t, st) || splitVerbTarget(t);
+    var shell = t.tool === 'shell' || t.tool === 'dotnet';
+    var detail = cleanDetail(t.detail);
+    var sentence = String(t.description || '').trim();
+    if (!sentence && shell) {
+      var rawLabel = String(t.label || '').trim();
+      if (rawLabel && rawLabel !== 'Running command' && rawLabel !== 'Ran command') sentence = rawLabel;
+    }
     return {
       kind: t.kind === 'tool' ? 'tool' : 'activity',
       id: t.toolCallId || t.id || '',
-      label: prettyToolLabel(t),
+      label: parts.verb + (parts.target ? ' ' + parts.target : ''),
       verb: parts.verb,
       target: parts.target,
       path: parts.path,
-      detail: cleanDetail(t.detail),
-      open: false,
+      detail: detail,
+      description: sentence,
+      open: shell && !!detail,
       status: st,
       failed: st === 'failed',
+      shell: shell,
     };
   }
 
@@ -1816,7 +1882,7 @@ export function getChatViewHtml(assets: ChatViewAssets): string {
     var shellOkBuf = [];
     function flushExplore() {
       if (!exploreBuf.length) return;
-      if (!collapse || exploreBuf.length === 1) {
+      if (!collapse || (exploreBuf.length === 1 && exploreBuf[0].tool !== 'search' && exploreBuf[0].tool !== 'retrieve')) {
         exploreBuf.forEach(function (t) {
           rows.push(rowFromItem(t, 'ok'));
         });
@@ -1832,9 +1898,9 @@ export function getChatViewHtml(assets: ChatViewAssets): string {
       if (files) parts.push(files + ' file' + (files === 1 ? '' : 's'));
       if (searches) parts.push(searches + ' search' + (searches === 1 ? '' : 'es'));
       var exploreVerb = files && !searches
-        ? 'Read (' + exploreBuf.length + ' completed)'
+        ? 'Explored ' + files + ' file' + (files === 1 ? '' : 's')
         : searches && !files
-          ? 'Search (' + searches + ' completed)'
+          ? 'Explored ' + searches + ' search' + (searches === 1 ? '' : 'es')
           : 'Explored ' + parts.join(', ');
       rows.push({
         kind: 'explore',
@@ -1859,17 +1925,22 @@ export function getChatViewHtml(assets: ChatViewAssets): string {
       shellOkBuf = [];
     }
     var thoughtBuf = [];
+    function thoughtDurationLabel(ms) {
+      var n = Number(ms) || 0;
+      if (n <= 0) return '';
+      if (n < 1000) return 'briefly';
+      return Math.round(n / 1000) + 's';
+    }
     function flushThought() {
       if (!thoughtBuf.length) return;
       var details = thoughtBuf.map(function (t) { return String(t.detail || '').trim(); }).filter(Boolean).join('\\n\\n');
-      var preview = details.split('\\n').map(function (s) { return s.trim(); }).filter(Boolean)[0] || 'Thought';
-      if (preview.length > 88) preview = preview.slice(0, 85) + '…';
+      var durationMs = thoughtBuf.reduce(function (sum, t) { return sum + (Number(t.durationMs) || 0); }, 0);
       rows.push({
         kind: 'thought',
         id: thoughtBuf[0].toolCallId || thoughtBuf[0].id || '',
         label: 'Thought',
         verb: 'Thought',
-        target: preview,
+        target: thoughtDurationLabel(durationMs),
         path: '',
         detail: details,
         open: false,
@@ -1888,9 +1959,23 @@ export function getChatViewHtml(assets: ChatViewAssets): string {
       }
       flushThought();
       if (t.kind === 'prose') {
-        // Tool-round planning lives in the closed Thought row, never as a step-prose block.
         flushExplore();
         flushShellOk();
+        var proseText = String(t.detail || t.label || '').trim();
+        if (proseText) {
+          rows.push({
+            kind: 'prose',
+            id: t.toolCallId || t.id || '',
+            label: proseText,
+            verb: '',
+            target: '',
+            path: '',
+            detail: proseText,
+            open: false,
+            status: 'ok',
+            failed: false,
+          });
+        }
         return;
       }
       if (t.kind === 'compact') {
@@ -1971,11 +2056,33 @@ export function getChatViewHtml(assets: ChatViewAssets): string {
         if (!String(prose || '').trim()) return '';
         return '<div class="step-prose md">' + renderMarkdown(prose) + '</div>';
       }
+      if (r.kind === 'explore') {
+        var exploreBody = r.detail
+          ? '<div class="body">' + escapeHtml(r.detail) + '</div>'
+          : '';
+        return '<details class="explore-line">' +
+          '<summary><span class="chev">›</span>' + escapeHtml(r.verb || r.label || '') + '</summary>' +
+          exploreBody + '</details>';
+      }
+      if (r.shell) {
+        var desc = r.description || (r.status === 'running' ? 'Running command' : 'Ran command');
+        var cmd = r.target ? '<span class="shell-cmd">' + escapeHtml(r.target) + '</span>' : '';
+        var shellDetail = r.detail && r.detail.charAt(0) !== '{' ? r.detail : '';
+        var output = shellDetail
+          ? '<div class="shell-output">' + escapeHtml(shellDetail) + '</div>'
+          : '';
+        var shellOpen = !!(output && (r.open || r.status === 'running'));
+        return '<details class="shell-card"' + (r.id ? ' data-step-id="' + escapeHtml(r.id) + '"' : '') +
+          (shellOpen ? ' open' : '') + '>' +
+          '<summary><span class="chev">' + (shellOpen ? '▾' : '›') + '</span><span class="shell-desc">' + escapeHtml(desc) + '</span>' + cmd + '</summary>' +
+          output + '</details>';
+      }
       var cls = 'step-row' + (r.kind === 'thought' ? ' thought' : '') + (r.status === 'running' ? ' running' : '');
       var idAttr = r.id ? ' data-step-id="' + escapeHtml(r.id) + '"' : '';
       var labelHtml = renderStepLabelHtml(r);
-      // A failed tool stays a normal action row. The error text is for the model, not the chat.
-      var visibleDetail = r.failed ? '' : r.detail;
+      // A failed file tool stays a normal action row. The error text is for the model.
+      // A command card keeps the output the user reads in Cursor.
+      var visibleDetail = r.failed && !r.shell ? '' : r.detail;
       var detail = visibleDetail
         ? '<div class="body">' + escapeHtml(visibleDetail) + '</div>'
         : '';
@@ -2042,14 +2149,17 @@ export function getChatViewHtml(assets: ChatViewAssets): string {
     return inner ? '<div class="turn-tools">' + inner + '</div>' : '';
   }
 
-  /** Actions (running row last inside the block), then the answer body. */
+  /** Cursor order: timeline messages and tool cards, then the answer of this round. */
   function turnPaintHtml(items, bodyInner, isPending, liveStatus) {
     var actions = paintActionsHtml(items, { collapse: true, foldDone: !!isPending });
     var hasBody = !!String(bodyInner || '').trim();
     var hideLive = turnHasRunningTool(items);
     var wait = isPending ? renderThinking('', true, liveStatus, hasBody, hideLive) : '';
+    if (isPending && hasBody) {
+      return actions + '<div class="step-prose md streaming">' + bodyInner + '</div>' + wait;
+    }
     var body = hasBody
-      ? '<div class="msg-body md' + (isPending ? ' streaming' : '') + '">' + bodyInner + '</div>'
+      ? '<div class="msg-body md">' + bodyInner + '</div>'
       : '';
     return actions + wait + body;
   }

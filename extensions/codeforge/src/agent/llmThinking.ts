@@ -230,8 +230,8 @@ export function stripThinkBlocks(raw: string): string {
 }
 
 /**
- * Cursor / Claude Focus: the user reads `content` only on a round with no tools (the answer).
- * A tool round's `content` is planning — fold it into `thought` so it is not the chat body.
+ * Cursor chat: tool-round `content` is a message the user reads, in the same
+ * timeline as the tool cards. Think-channel text stays `thought`.
  */
 export function visibleToolRoundText(input: {
 	content: string;
@@ -240,9 +240,7 @@ export function visibleToolRoundText(input: {
 }): { content: string; thought: string } {
 	const content = String(input.content ?? '').trim();
 	const thought = String(input.thought ?? '').trim();
-	if (!input.hasToolCalls) return { content, thought };
-	const folded = [thought, content].filter(Boolean).join('\n\n');
-	return { content: '', thought: folded };
+	return { content, thought };
 }
 
 type MsgLike = {

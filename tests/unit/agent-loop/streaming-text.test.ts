@@ -30,7 +30,7 @@ describe('agent streaming text', () => {
 		expect(result.reply).toContain('one constant.');
 	}, 60_000);
 
-	it('clears a streamed tool-round preamble', async () => {
+	it('keeps a streamed tool-round message on the timeline and clears the answer bubble', async () => {
 		const preamble = 'I will read the file before answering. '.repeat(8);
 		const result = await runLoop({
 			files: { 'a.ts': 'const x = 1;\n' },
@@ -50,7 +50,9 @@ describe('agent streaming text', () => {
 		const clearAt = result.streamed.indexOf('');
 		expect(clearAt).toBeGreaterThan(0);
 		expect(result.streamed.slice(0, clearAt).some(text => text.includes('I will read'))).toBe(true);
-		expect(result.streamed[result.streamed.length - 1]).toBe('');
+		expect(result.activities.some(item => item.kind === 'prose' && String(item.detail || '').includes('I will read'))).toBe(
+			true
+		);
 		expect(result.reply).toContain('one constant.');
 		expect(result.reply).not.toContain('I will read');
 	}, 60_000);
