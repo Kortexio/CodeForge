@@ -347,7 +347,7 @@
             "agent"
           ],
           "default": "agent",
-          "description": "Default AI interaction mode (Ask = answers only, Explore = find in repo without edits/shell/oracle, Plan = explore + wiki plan, Agent = tools with approvals). Use the Allow all permission chip for session auto-approve."
+          "description": "Default mode for a new chat (Ask, Plan, Explore, or Agent). Each conversation keeps its own mode after the chip changes. Shipped default is Agent."
         },
         "codeforge.ai.weakModelMode": {
           "included": false,

@@ -37,6 +37,7 @@ import {
 } from '../agent/visionRouting';
 import {
 	SessionStore,
+	sessionChatMode,
 	type ChatSession,
 	type MessageTimings,
 	type SessionMessage,
@@ -213,6 +214,8 @@ interface ChatRun {
 	turnReasoning: string;
 	turnTimings: MessageTimings | undefined;
 	toolBridge?: VSCodeAIBridge;
+	/** Chip chosen before the first message creates a session. */
+	draftMode?: AgentMode;
 }
 
 export class ChatViewProvider implements vscode.WebviewViewProvider {
@@ -590,11 +593,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
 		);
 		vscode.workspace.onDidChangeConfiguration(e => {
 			if (e.affectsConfiguration('codeforge.ai.mode')) {
-				const next = normalizeMode(vscode.workspace.getConfiguration('codeforge.ai').get<string>('mode'));
-				if (next !== this._mode) {
-					this._mode = next;
-					this.pushConfig();
-				}
+				this.applyNewChatDefaultFromSettings();
 			}
 			if (
 				e.affectsConfiguration('codeforge.ai.collapseToolCards') ||
@@ -639,6 +638,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
 		this.stopPython();
 		this._currentSessionId = session.id;
 		await this._sessions.setActiveId(session.id);
+		this.applyStoredSessionMode(session);
 		const live = this.ensureRun(session.id);
 		if (live.running) {
 			this.ensureOpenTab(session.id);
@@ -1018,6 +1018,8 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
 		this._turnReasoning = '';
 		this._turnTimings = undefined;
 		void this._sessions.setActiveId(null);
+		this._mode = this.defaultMode();
+		this.openRun().draftMode = undefined;
 		if (previousSessionId && !this.ensureRun(previousSessionId).running) {
 			getEditJournal().clearSession(previousSessionId);
 		}
@@ -1135,6 +1137,8 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
 		this._turnReasoning = '';
 		this._turnTimings = undefined;
 		void this._sessions.setActiveId(null);
+		this._mode = this.defaultMode();
+		this.openRun().draftMode = undefined;
 		if (this._view) this._view.title = 'Agent';
 		this.updateView();
 		this.pushQueue();
@@ -1300,6 +1304,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
 				task,
 				model: model,
 				serverName: server?.name,
+				mode: this._mode,
 			});
 			this._currentSessionId = session.id;
 			this.ensureOpenTab(session.id);
@@ -1649,13 +1654,11 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
 
 	async setMode(mode: AgentMode) {
 		this._mode = mode;
-		try {
-			await vscode.workspace
-				.getConfiguration('codeforge.ai')
-				.update('mode', this._mode, vscode.ConfigurationTarget.Global);
-		} catch {
-			// included:false unregisters the key and update() throws. The mode
-			// is already stored on this chat, so Send still starts the turn.
+		const sessionId = this._viewedSessionId;
+		if (sessionId) {
+			await this._sessions.updateMode(sessionId, mode);
+		} else {
+			this.openRun().draftMode = mode;
 		}
 		// Keep Allow all if the session already granted it; otherwise refresh from policy.
 		try {
@@ -1670,6 +1673,30 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
 		} catch {
 			/* keep current permissions */
 		}
+		this.pushConfig();
+	}
+
+	private defaultMode(): AgentMode {
+		return normalizeMode(vscode.workspace.getConfiguration('codeforge.ai').get<string>('mode'));
+	}
+
+	/** Chip follows the open conversation. A missing field uses the new-chat default. */
+	private applyStoredSessionMode(session: ChatSession): void {
+		this._mode = sessionChatMode(session.mode, this.defaultMode());
+		this.pushConfig();
+	}
+
+	/**
+	 * codeforge.ai.mode is only the default for a new chat and for sessions
+	 * that have never stored a mode. A chip already saved on the conversation stays.
+	 */
+	private applyNewChatDefaultFromSettings(): void {
+		const session = this._viewedSessionId ? this._sessions.get(this._viewedSessionId) : undefined;
+		if (session?.mode) return;
+		if (!session && this.openRun().draftMode) return;
+		const next = this.defaultMode();
+		if (next === this._mode) return;
+		this._mode = next;
 		this.pushConfig();
 	}
 

@@ -224,6 +224,10 @@ function migrate(database: SqlDatabase): void {
 		`);
 		version = 7;
 	}
+	if (version < 8) {
+		database.exec(`ALTER TABLE sessions ADD COLUMN chat_mode TEXT;`);
+		version = 8;
+	}
 	database.exec(`PRAGMA user_version = ${version}`);
 }
 
@@ -235,6 +239,11 @@ function str(row: Record<string, unknown>, key: string): string {
 function opt(row: Record<string, unknown>, key: string): string | undefined {
 	const v = row[key];
 	return v == null || v === '' ? undefined : String(v);
+}
+
+function parseChatModeColumn(value: string | undefined): ChatSession['mode'] {
+	if (value === 'ask' || value === 'plan' || value === 'explore' || value === 'agent') return value;
+	return undefined;
 }
 
 export function replaceSession(session: ChatSession): void {
@@ -258,14 +267,15 @@ export function replaceSession(session: ChatSession): void {
 
 function upsertHeader(database: SqlDatabase, session: ChatSession): void {
 	database.prepare(
-		`INSERT INTO sessions (id, workspace, title, task, state, model, server, created_at, updated_at, rolling_summary, stable_facts, tldr, goal_text, goal_status)
-		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		`INSERT INTO sessions (id, workspace, title, task, state, model, server, created_at, updated_at, rolling_summary, stable_facts, tldr, goal_text, goal_status, chat_mode)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		 ON CONFLICT(id) DO UPDATE SET
 		   workspace=excluded.workspace, title=excluded.title, task=excluded.task, state=excluded.state,
 		   model=excluded.model, server=excluded.server, updated_at=excluded.updated_at,
 		   rolling_summary=excluded.rolling_summary, stable_facts=excluded.stable_facts,
 		   tldr=coalesce(excluded.tldr, sessions.tldr),
-		   goal_text=excluded.goal_text, goal_status=excluded.goal_status`
+		   goal_text=excluded.goal_text, goal_status=excluded.goal_status,
+		   chat_mode=excluded.chat_mode`
 	).run(
 		session.id,
 		session.workspaceFolder ?? null,
@@ -280,7 +290,8 @@ function upsertHeader(database: SqlDatabase, session: ChatSession): void {
 		session.stableFacts ? JSON.stringify(session.stableFacts) : null,
 		session.tldr ?? null,
 		session.goal?.text ?? null,
-		session.goal?.status ?? null
+		session.goal?.status ?? null,
+		session.mode ?? null
 	);
 }
 
@@ -418,6 +429,7 @@ function hydrate(database: SqlDatabase, header: Record<string, unknown>): ChatSe
 		model: opt(header, 'model'),
 		serverName: opt(header, 'server'),
 		tldr: opt(header, 'tldr'),
+		mode: parseChatModeColumn(opt(header, 'chat_mode')),
 		goal: opt(header, 'goal_text')
 			? {
 					text: String(opt(header, 'goal_text')),

@@ -24,6 +24,19 @@ import {
 
 export type SessionState = 'running' | 'completed' | 'failed' | 'paused' | 'cancelled';
 
+/** Ask / Plan / Explore / Agent chip stored on one conversation. */
+export type SessionChatMode = 'ask' | 'plan' | 'explore' | 'agent';
+
+export function parseSessionChatMode(value: unknown): SessionChatMode | undefined {
+	if (value === 'ask' || value === 'plan' || value === 'explore' || value === 'agent') return value;
+	return undefined;
+}
+
+/** Stored mode when present; otherwise the new-chat default from settings. */
+export function sessionChatMode(stored: unknown, fallback: SessionChatMode): SessionChatMode {
+	return parseSessionChatMode(stored) ?? fallback;
+}
+
 export interface MessageTimings {
 	promptTokens?: number;
 	completionTokens?: number;
@@ -88,6 +101,8 @@ export interface ChatSession {
 	updatedAt: string;
 	model?: string;
 	serverName?: string;
+	/** Chip for this conversation. Absent on sessions saved before per-session mode. */
+	mode?: SessionChatMode;
 	/** Objective and next move from the latest structured summary. */
 	tldr?: string;
 	/** Goal kept until update_goal marks it done. */
@@ -184,6 +199,7 @@ export class SessionStore {
 		task: string;
 		model?: string;
 		serverName?: string;
+		mode?: SessionChatMode;
 	}): Promise<ChatSession> {
 		await this.ensureReady();
 		const now = new Date().toISOString();
@@ -200,6 +216,7 @@ export class SessionStore {
 			updatedAt: now,
 			model: partial.model,
 			serverName: partial.serverName,
+			mode: parseSessionChatMode(partial.mode),
 		};
 		const all = this.list();
 		all.unshift(session);
@@ -248,6 +265,21 @@ export class SessionStore {
 		all.unshift(session);
 		this.cache = all;
 		await this.persistChanged(session.id, { rewriteIndex: true, incremental: 'message' });
+		return session;
+	}
+
+	async updateMode(id: string, mode: SessionChatMode): Promise<ChatSession | undefined> {
+		await this.ensureReady();
+		const next = parseSessionChatMode(mode);
+		if (!next) return this.get(id);
+		const all = this.list();
+		const session = all.find(s => s.id === id);
+		if (!session) return undefined;
+		if (session.mode === next) return session;
+		session.mode = next;
+		session.updatedAt = new Date().toISOString();
+		this.cache = all;
+		await this.persistChanged(session.id, { rewriteIndex: true });
 		return session;
 	}
 
@@ -332,6 +364,7 @@ export class SessionStore {
 			updatedAt: now,
 			model: source.model,
 			serverName: source.serverName,
+			mode: source.mode,
 		};
 
 		const all = this.list();
@@ -692,6 +725,7 @@ function normalizeSession(s: ChatSession): ChatSession {
 		messages: s.messages ?? [],
 		stableFacts: s.stableFacts ? normalizeFacts(s.stableFacts) : undefined,
 		goal: normalizeGoal(s.goal),
+		mode: parseSessionChatMode(s.mode),
 	};
 }
 
