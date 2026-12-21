@@ -118,10 +118,13 @@ assert(!askNoDesktop.has('computer_click'), 'ask has no computer');
 assert(toolsForGroups(['git']).includes('git_status'), 'toolsForGroups git');
 assert(
 	agentToolGroups([], { agentBuild: true }).includes('browser') &&
+		agentToolGroups([], { agentBuild: true }).includes('web') &&
 		!agentToolGroups(['git'], { agentBuild: true }).includes('browser') &&
+		!agentToolGroups(['git'], { agentBuild: true }).includes('web') &&
 		agentToolGroups(['git', 'browser'], { agentBuild: true }).includes('browser') &&
-		!agentToolGroups([], { agentBuild: false }).includes('browser'),
-	'empty Agent build adds browser; an explicit list without browser is the opt-out'
+		!agentToolGroups([], { agentBuild: false }).includes('browser') &&
+		!agentToolGroups([], { agentBuild: false }).includes('web'),
+	'empty Agent build adds browser and web; an explicit list without those groups is the opt-out'
 );
 assert(!toolsForGroups(agentToolGroups(['git'], { agentBuild: true })).includes('browser_navigate'), 'git opt-out has no browser tool');
 assert(TOOL_GROUPS.files.includes('delete'), 'files group');

@@ -3,6 +3,8 @@
  */
 
 import { AiSettingsStore } from '../settings/aiSettingsStore';
+import { readAiPref } from '../settings/agentPrefs';
+import { cachedEmbeddingApiKey } from '../settings/aiSecrets';
 
 let settingsStore: AiSettingsStore | undefined;
 
@@ -45,24 +47,22 @@ export async function embedTexts(texts: string[]): Promise<number[][]> {
  * (the retrieve stays lexical).
  */
 export function embeddingsEndpoint(): { base: string; apiKey: string; model: string } | null {
-	let cfg: { get<T>(key: string, fallback?: T): T | undefined };
+	let embeddingBase = '';
+	let embeddingModel = '';
 	try {
-		// eslint-disable-next-line @typescript-eslint/no-require-imports -- vscode is absent outside the extension host
-		const vscode = require('vscode') as typeof import('vscode');
-		cfg = vscode.workspace.getConfiguration('codeforge.ai');
+		embeddingBase = normalizeBase(readAiPref<string>('embeddingBaseUrl', ''));
+		embeddingModel = readAiPref<string>('embeddingModel', '');
 	} catch {
 		return null;
 	}
-	const embeddingBase = normalizeBase(cfg.get<string>('embeddingBaseUrl') ?? '');
 	if (!embeddingBase) return null;
-	if (embeddingBase === normalizeBase(chatBaseUrl(cfg))) return null;
+	if (embeddingBase === normalizeBase(chatBaseUrl())) return null;
 	const state = settingsStore?.getState();
 	const active = state?.servers?.find(s => s.id === state.activeServerId) ?? state?.servers?.[0];
-	const model =
-		cfg.get<string>('embeddingModel') || active?.embeddingModel || guessEmbeddingModel(active?.kind ?? 'openai');
+	const model = embeddingModel || active?.embeddingModel || guessEmbeddingModel(active?.kind ?? 'openai');
 	return {
 		base: embeddingBase,
-		apiKey: cfg.get<string>('embeddingApiKey') || '',
+		apiKey: cachedEmbeddingApiKey(),
 		model,
 	};
 }
@@ -76,11 +76,11 @@ function normalizeBase(url: string): string {
 }
 
 /** Base URL of the chat server (the active server in settings, else codeforge.ai.baseUrl). */
-function chatBaseUrl(cfg: { get<T>(key: string, fallback?: T): T | undefined }): string {
+function chatBaseUrl(): string {
 	const state = settingsStore?.getState();
 	const active = state?.servers?.find(s => s.id === state.activeServerId) ?? state?.servers?.[0];
 	if (active) return active.baseUrl || defaultBase(active.kind);
-	return cfg.get<string>('baseUrl') || defaultBase(cfg.get<string>('provider') || 'openai');
+	return readAiPref<string>('baseUrl', '') || defaultBase(readAiPref<string>('provider', 'openai'));
 }
 
 function defaultBase(provider: string): string {

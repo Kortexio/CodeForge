@@ -12,15 +12,19 @@ import { ensureDir, ensureHomeLayout, sessionDir, sessionsDir, workspaceHash } f
 import { getSessionWikiStore } from '../memory/sessionWiki';
 import { salvageSessionProgress } from '../agent/projectStatus';
 import { appendTranscript, removeTranscript, transcriptPath } from '../agent/transcriptLog';
+import type { ProtocolEntry } from '../agent/protocolHistory';
 import {
 	dataVersion,
 	deleteSessionRows,
 	importJsonSessions,
 	insertMessage,
+	insertProtocol,
 	insertToolTrace,
 	loadAllSessions,
 	replaceSession,
 } from '../storage/stateDb';
+
+export type { ProtocolEntry };
 
 export type SessionState = 'running' | 'completed' | 'failed' | 'paused' | 'cancelled';
 
@@ -93,6 +97,8 @@ export interface ChatSession {
 	state: SessionState;
 	messages: SessionMessage[];
 	toolTraces: ToolTraceEntry[];
+	/** Assistant tool_calls and tool results, in the order the model saw them. */
+	toolProtocol?: ProtocolEntry[];
 	checkpoints: SessionCheckpoint[];
 	rollingSummary?: string;
 	stableFacts?: StableFacts;
@@ -210,6 +216,7 @@ export class SessionStore {
 			state: 'running',
 			messages: [],
 			toolTraces: [],
+			toolProtocol: [],
 			checkpoints: [],
 			workspaceFolder: vscode.workspace.workspaceFolders?.[0]?.uri.fsPath,
 			createdAt: now,
@@ -266,6 +273,22 @@ export class SessionStore {
 		this.cache = all;
 		await this.persistChanged(session.id, { rewriteIndex: true, incremental: 'message' });
 		return session;
+	}
+
+	async replaceLastAssistantMessage(id: string, content: string): Promise<ChatSession | undefined> {
+		await this.ensureReady();
+		const all = this.list();
+		const idx = all.findIndex(s => s.id === id);
+		if (idx < 0) return undefined;
+		const session = all[idx];
+		const last = session.messages[session.messages.length - 1];
+		if (last?.role === 'assistant') {
+			last.content = content;
+			session.updatedAt = new Date().toISOString();
+			await this.persistChanged(session.id, { rewriteIndex: true, incremental: 'message' });
+			return session;
+		}
+		return this.appendMessage(id, 'assistant', content);
 	}
 
 	async updateMode(id: string, mode: SessionChatMode): Promise<ChatSession | undefined> {
@@ -346,6 +369,12 @@ export class SessionStore {
 		const toolTraces = (source.toolTraces ?? [])
 			.filter(t => t.turn === undefined || t.turn < userTurns)
 			.map(t => ({ ...t, id: randomUUID() }));
+		const toolProtocol = (source.toolProtocol ?? [])
+			.filter(entry => entry.turn < userTurns)
+			.map(entry => ({
+				...entry,
+				toolCalls: entry.toolCalls?.map(call => ({ ...call, function: { ...call.function } })),
+			}));
 
 		const lastUser = [...messages].reverse().find(m => m.role === 'user');
 		const now = new Date().toISOString();
@@ -356,6 +385,7 @@ export class SessionStore {
 			state: 'completed',
 			messages,
 			toolTraces,
+			toolProtocol,
 			checkpoints: [],
 			rollingSummary: source.rollingSummary,
 			stableFacts: source.stableFacts ? normalizeFacts(source.stableFacts) : undefined,
@@ -399,6 +429,18 @@ export class SessionStore {
 		session.updatedAt = new Date().toISOString();
 		this.cache = all;
 		await this.persistChanged(id, { incremental: 'trace' });
+	}
+
+	async appendProtocol(id: string, entry: ProtocolEntry): Promise<void> {
+		await this.ensureReady();
+		const all = this.list();
+		const session = all.find(s => s.id === id);
+		if (!session) return;
+		session.toolProtocol = session.toolProtocol ?? [];
+		session.toolProtocol.push(entry);
+		session.updatedAt = new Date().toISOString();
+		this.cache = all;
+		await this.persistChanged(id, { incremental: 'protocol' });
 	}
 
 	async createCheckpoint(
@@ -483,6 +525,7 @@ export class SessionStore {
 		session.toolTraces = (session.toolTraces ?? []).filter(
 			t => t.turn === undefined || t.turn < userTurnsKept
 		);
+		session.toolProtocol = (session.toolProtocol ?? []).filter(entry => entry.turn < userTurnsKept);
 		session.updatedAt = new Date().toISOString();
 		all.splice(idx, 1);
 		all.unshift(session);
@@ -666,7 +709,7 @@ export class SessionStore {
 	/** Write one session (and optionally refresh index.json). */
 	private async persistChanged(
 		sessionId: string | undefined,
-		opts?: { rewriteIndex?: boolean; incremental?: 'message' | 'trace' }
+		opts?: { rewriteIndex?: boolean; incremental?: 'message' | 'trace' | 'protocol' }
 	): Promise<void> {
 		await this.enqueueWrite(async () => {
 			await ensureDir(sessionsDir());
@@ -681,6 +724,9 @@ export class SessionStore {
 						} else if (opts?.incremental === 'trace') {
 							const trace = session.toolTraces[session.toolTraces.length - 1];
 							if (trace) insertToolTrace(session, trace);
+						} else if (opts?.incremental === 'protocol') {
+							const entry = session.toolProtocol?.[session.toolProtocol.length - 1];
+							if (entry) insertProtocol(session, entry);
 						} else {
 							replaceSession(session);
 						}
@@ -721,6 +767,7 @@ function normalizeSession(s: ChatSession): ChatSession {
 	return {
 		...s,
 		toolTraces: s.toolTraces ?? [],
+		toolProtocol: s.toolProtocol ?? [],
 		checkpoints: s.checkpoints ?? [],
 		messages: s.messages ?? [],
 		stableFacts: s.stableFacts ? normalizeFacts(s.stableFacts) : undefined,

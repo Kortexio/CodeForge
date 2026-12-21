@@ -5,6 +5,7 @@
 import * as vscode from 'vscode';
 import { VSCodeAIBridge } from '../bridge/vscodeBridge';
 import { AiSettingsStore } from '../settings/aiSettingsStore';
+import { readAiPref } from '../settings/agentPrefs';
 import { getGovernanceStore } from '../governance/governanceStore';
 
 const AGENTS_FILE = 'AGENTS.md';
@@ -107,13 +108,12 @@ export async function generateAgentsMd(opts: {
 
 	const signals = await gatherProjectSignals(opts.bridge);
 	const { server, model } = opts.store.getActiveSelection();
-	const cfg = vscode.workspace.getConfiguration('codeforge.ai');
-	const provider = server?.kind ?? cfg.get<string>('provider') ?? 'openai';
-	const apiKey = server?.apiKey ?? cfg.get<string>('apiKey') ?? '';
-	const activeModel = model || cfg.get<string>('model') || '';
+	const provider = server?.kind ?? readAiPref<string>('provider', 'openai');
+	const apiKey = server?.apiKey ?? readAiPref<string>('apiKey', '');
+	const activeModel = model || readAiPref<string>('model', '');
 	const baseUrl =
 		server?.baseUrl ||
-		cfg.get<string>('baseUrl') ||
+		readAiPref<string>('baseUrl', '') ||
 		(provider === 'ollama' ? 'http://localhost:11434/v1' : 'https://api.openai.com/v1');
 
 	const system =

@@ -14,8 +14,8 @@ export interface AgentModeDefinition {
 	skillHints?: string[];
 	/**
 	 * Optional tool groups on top of CORE in the Agent (build) profile.
-	 * Web and computer stay off unless listed. An empty list on Agent build
-	 * still adds `browser` (see agentToolGroups). Ask, Explore, and Plan do not.
+	 * Computer stays off unless listed. An empty list on Agent build
+	 * still adds `browser` and `web` (see agentToolGroups). Ask, Explore, and Plan do not.
 	 */
 	toolGroups?: string[];
 }

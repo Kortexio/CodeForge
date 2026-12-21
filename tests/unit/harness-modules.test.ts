@@ -795,7 +795,7 @@ describe('project status', () => {
 			digest: 'Cart work in progress',
 		});
 		expect(file).not.toBeNull();
-		const block = formatStatusForPrompt(file!);
+		const block = formatStatusForPrompt(file!, { statusQuestion: true });
 		expect(block).toContain('Stopped at: Cart total is implemented');
 		expect(block).toContain('src/Cart.cs');
 		expect(block).toContain('Digest');

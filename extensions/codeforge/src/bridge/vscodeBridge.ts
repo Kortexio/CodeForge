@@ -7,6 +7,7 @@
 
 import * as vscode from 'vscode';
 import * as path from 'path';
+import { readAiPref } from '../settings/agentPrefs';
 import { resolveSandboxLevel, runSandboxed } from '../sandbox/runtime';
 import { decodeConsoleBuffer } from '../sandbox/consoleDecode';
 import { killProcessTree } from '../sandbox/processKill';
@@ -926,10 +927,9 @@ export class VSCodeAIBridge {
             this.output.appendLine(`[shell] ${prepared.message}`);
             return prepared.message;
         }
-        const cfg = vscode.workspace.getConfiguration('codeforge.ai');
         const level = resolveSandboxLevel(prepared.command, {
-            configured: cfg.get<string>('shellSandbox'),
-            fullFreedom: cfg.get<boolean>('fullAgentFreedom') === true,
+            configured: readAiPref<string>('shellSandbox', 'restricted'),
+            fullFreedom: readAiPref<boolean>('fullAgentFreedom', false) === true,
         });
         this.output.appendLine(`[shell:${level}] $ ${prepared.display}`);
         if (prepared.note) {

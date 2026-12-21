@@ -49,7 +49,7 @@ describe('first request surface (frontier plan §1b)', () => {
 
 		expect(toolNames(second)).toEqual(toolNames(first));
 		expect(toolNames(first)).toContain('retrieve');
-		expect(toolNames(first)).not.toContain('web_search');
+		expect(toolNames(first)).toContain('web_search');
 		expect(toolNames(first)).toContain('browser_navigate');
 
 		const retrieveResult = (second.messages ?? []).filter(m => m.role === 'tool').map(contentOf).join('\n');

@@ -8,6 +8,7 @@ import * as fs from 'fs/promises';
 import * as path from 'path';
 import * as vscode from 'vscode';
 import { codeIndexDir, ensureDir } from '../storage/paths';
+import { readAiPref } from '../settings/agentPrefs';
 import { embedTexts, hasEmbeddingsEndpoint } from './embeddings';
 import { chunkFile, type CodeChunk } from './chunker';
 import { queryTerms, scoreFileText, minTermsRequired } from './lexicalScore';
@@ -329,7 +330,7 @@ export async function retrieveSnippets(
 	let configRerank = true;
 	try {
 		configRerank =
-			vscode.workspace.getConfiguration('codeforge.ai').get<boolean>('retrieveRerank') !== false;
+			readAiPref<boolean>('retrieveRerank', true) !== false;
 	} catch {
 		configRerank = true;
 	}

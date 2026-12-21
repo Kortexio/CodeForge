@@ -3,6 +3,7 @@
  */
 
 import * as vscode from 'vscode';
+import { readAiPref } from '../settings/agentPrefs';
 import * as lsp from '../intelligence/lspBridge';
 import * as git from '../intelligence/gitTools';
 import {
@@ -127,7 +128,9 @@ export async function buildContextPacket(opts: {
 		sources.push({
 			kind: 'status',
 			priority: 96,
-			content: status ? formatStatusForPrompt(status, { liveRepo }) : emptyStatusPrompt(),
+			content: status
+				? formatStatusForPrompt(status, { liveRepo, sessionId: opts.sessionId })
+				: emptyStatusPrompt(),
 			noTruncate: true,
 		});
 	} catch {
@@ -201,8 +204,7 @@ export async function buildContextPacket(opts: {
 	const budget = opts.budget ?? {
 		...DEFAULT_BUDGET,
 		total:
-			vscode.workspace.getConfiguration('codeforge.ai').get<number>('contextBudget') ??
-			DEFAULT_BUDGET.total,
+			readAiPref<number>('contextBudget', DEFAULT_BUDGET.total),
 	};
 
 	const assembled = assembleContext(sources, budget);

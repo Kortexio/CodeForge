@@ -15,6 +15,8 @@ export interface SkillDoc {
 	content: string;
 	triggers: string[];
 	description?: string;
+	/** False when frontmatter sets enabled: false. Missing means enabled. */
+	enabled?: boolean;
 	/** Source file — offered to the model when only the description fits. */
 	filePath?: string;
 }
@@ -28,6 +30,8 @@ export interface RuleDoc {
 	/** Glob patterns (minimatch-lite); empty = no path filter when alwaysApply. */
 	globs: string[];
 	alwaysApply: boolean;
+	/** False when frontmatter sets enabled: false. Missing means enabled. */
+	enabled?: boolean;
 	filePath?: string;
 }
 
@@ -104,7 +108,10 @@ export class SkillsRulesLoader {
 	}
 
 	matchingSkills(query: string): SkillDoc[] {
-		return matchSkills(this.skills, query);
+		return matchSkills(
+			this.skills.filter(s => s.enabled !== false),
+			query
+		);
 	}
 
 	/** Cookbook lines (`- CS0246 …`) for the given error codes, from any loaded skill. */
@@ -116,6 +123,7 @@ export class SkillsRulesLoader {
 	activeRules(filePaths: string[] = []): RuleDoc[] {
 		const normPaths = filePaths.map(normalizePath);
 		return this.rules.filter(r => {
+			if (r.enabled === false) return false;
 			if (r.alwaysApply) return true;
 			if (!r.globs.length) return false;
 			return normPaths.some(p => r.globs.some(g => matchGlob(g, p)));
@@ -193,6 +201,7 @@ export class SkillsRulesLoader {
 				(typeof parsed.meta.name === 'string' && parsed.meta.name) ||
 				(typeof parsed.meta.title === 'string' && parsed.meta.title) ||
 				name.replace(/\.(mdc|md)$/i, '');
+			const enabled = parsed.meta.enabled !== false && parsed.meta.enabled !== 'false';
 			if (kind === 'skill') {
 				this.skills.push({
 					id: `${scope}:${title}`,
@@ -204,6 +213,7 @@ export class SkillsRulesLoader {
 							? parsed.meta.description
 							: undefined,
 					triggers: extractTriggers(parsed.body, title, parsed.meta),
+					enabled,
 					filePath,
 				});
 			} else {
@@ -237,6 +247,7 @@ export class SkillsRulesLoader {
 							: undefined,
 					globs,
 					alwaysApply,
+					enabled,
 					filePath,
 				});
 			}

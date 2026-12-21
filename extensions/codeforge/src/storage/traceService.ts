@@ -5,6 +5,7 @@
 import * as fs from 'fs/promises';
 import * as path from 'path';
 import * as vscode from 'vscode';
+import { readAiPref } from '../settings/agentPrefs';
 import { ensureDir, tracesDir } from './paths';
 
 export type TraceLevel = 'none' | 'basic' | 'detailed';
@@ -38,8 +39,7 @@ export class TraceService {
 	}
 
 	getLevel(): TraceLevel {
-		const cfg = vscode.workspace.getConfiguration('codeforge.ai');
-		return (cfg.get<string>('traceLevel') as TraceLevel) || 'basic';
+		return (readAiPref<string>('traceLevel', 'basic') as TraceLevel) || 'basic';
 	}
 
 	clear(): void {

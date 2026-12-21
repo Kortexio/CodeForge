@@ -176,8 +176,8 @@ export const BROWSER_CORE = [
 ] as const;
 
 /**
- * Agent build with no explicit groups gets the in-IDE browser.
- * An explicit list that omits `browser` is the opt-out (for example `['git']`).
+ * Agent build with no explicit groups gets the in-IDE browser and web tools.
+ * An explicit list that omits `browser` or `web` is the opt-out (for example `['git']`).
  */
 export function agentToolGroups(
 	configured: readonly string[] | undefined,
@@ -187,7 +187,7 @@ export function agentToolGroups(
 		...new Set((configured ?? []).map(group => String(group).trim()).filter(Boolean)),
 	];
 	if (!opts.agentBuild) return groups;
-	if (groups.length === 0) return ['browser'];
+	if (groups.length === 0) return ['browser', 'web'];
 	return groups;
 }
 

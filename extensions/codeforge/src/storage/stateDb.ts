@@ -7,7 +7,7 @@
 import { createHash } from 'crypto';
 import * as fs from 'fs';
 import * as path from 'path';
-import type { ChatSession, SessionCheckpoint, SessionMessage, ToolTraceEntry } from '../sessions/sessionStore';
+import type { ChatSession, ProtocolEntry, SessionCheckpoint, SessionMessage, ToolTraceEntry } from '../sessions/sessionStore';
 import { ensureDir, homeRoot, sessionDir, workspaceHash } from './paths';
 
 type SqlStatement = {
@@ -228,6 +228,22 @@ function migrate(database: SqlDatabase): void {
 		database.exec(`ALTER TABLE sessions ADD COLUMN chat_mode TEXT;`);
 		version = 8;
 	}
+	if (version < 9) {
+		database.exec(`
+			CREATE TABLE IF NOT EXISTS tool_protocol (
+				session_id TEXT NOT NULL,
+				idx INTEGER NOT NULL,
+				turn INTEGER NOT NULL,
+				role TEXT NOT NULL,
+				tool_call_id TEXT,
+				name TEXT,
+				content TEXT NOT NULL,
+				tool_calls_json TEXT,
+				PRIMARY KEY (session_id, idx)
+			);
+		`);
+		version = 9;
+	}
 	database.exec(`PRAGMA user_version = ${version}`);
 }
 
@@ -253,9 +269,11 @@ export function replaceSession(session: ChatSession): void {
 		upsertHeader(database, session);
 		database.prepare('DELETE FROM messages WHERE session_id = ?').run(session.id);
 		database.prepare('DELETE FROM tool_traces WHERE session_id = ?').run(session.id);
+		database.prepare('DELETE FROM tool_protocol WHERE session_id = ?').run(session.id);
 		database.prepare('DELETE FROM session_checkpoints WHERE session_id = ?').run(session.id);
 		session.messages.forEach((message, idx) => insertMessageRow(database, session.id, idx, message));
 		session.toolTraces.forEach((trace, idx) => insertTraceRow(database, session.id, idx, trace));
+		(session.toolProtocol ?? []).forEach((entry, idx) => insertProtocolRow(database, session.id, idx, entry));
 		for (const checkpoint of session.checkpoints) insertCheckpointRow(database, session.id, checkpoint);
 		refreshFts(database, session.id);
 		database.exec('COMMIT');
@@ -332,6 +350,22 @@ function insertTraceRow(database: SqlDatabase, sessionId: string, idx: number, t
 	);
 }
 
+function insertProtocolRow(database: SqlDatabase, sessionId: string, idx: number, entry: ProtocolEntry): void {
+	database.prepare(
+		`INSERT INTO tool_protocol (session_id, idx, turn, role, tool_call_id, name, content, tool_calls_json)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+	).run(
+		sessionId,
+		idx,
+		entry.turn,
+		entry.role,
+		entry.toolCallId ?? null,
+		entry.name ?? null,
+		entry.content ?? '',
+		entry.toolCalls?.length ? JSON.stringify(entry.toolCalls) : null
+	);
+}
+
 function insertCheckpointRow(database: SqlDatabase, sessionId: string, checkpoint: SessionCheckpoint): void {
 	database.prepare(
 		`INSERT INTO session_checkpoints (session_id, id, reason, created_at, message_count, tool_trace_count, rolling_summary, pending_tool_call)
@@ -376,6 +410,22 @@ export function insertMessage(session: ChatSession, message: SessionMessage): nu
 	}
 }
 
+export function insertProtocol(session: ChatSession, entry: ProtocolEntry): number {
+	const database = getStateDb();
+	database.exec('BEGIN IMMEDIATE');
+	try {
+		upsertHeader(database, session);
+		const row = database.prepare('SELECT coalesce(max(idx), -1) + 1 AS idx FROM tool_protocol WHERE session_id = ?').get(session.id);
+		const idx = Number(row?.idx ?? 0);
+		insertProtocolRow(database, session.id, idx, entry);
+		database.exec('COMMIT');
+		return idx;
+	} catch (err) {
+		try { database.exec('ROLLBACK'); } catch { /* already closed */ }
+		throw err;
+	}
+}
+
 export function insertToolTrace(session: ChatSession, trace: ToolTraceEntry): number {
 	const database = getStateDb();
 	database.exec('BEGIN IMMEDIATE');
@@ -407,6 +457,7 @@ function hydrate(database: SqlDatabase, header: Record<string, unknown>): ChatSe
 	const id = str(header, 'id');
 	const messages = database.prepare('SELECT * FROM messages WHERE session_id = ? ORDER BY idx').all(id).map(rowToMessage);
 	const toolTraces = database.prepare('SELECT * FROM tool_traces WHERE session_id = ? ORDER BY idx').all(id).map(rowToTrace);
+	const toolProtocol = database.prepare('SELECT * FROM tool_protocol WHERE session_id = ? ORDER BY idx').all(id).map(rowToProtocol);
 	const checkpoints = database.prepare('SELECT * FROM session_checkpoints WHERE session_id = ? ORDER BY created_at').all(id).map(rowToCheckpoint);
 	let stableFacts: ChatSession['stableFacts'];
 	const factsRaw = opt(header, 'stable_facts');
@@ -420,6 +471,7 @@ function hydrate(database: SqlDatabase, header: Record<string, unknown>): ChatSe
 		state: str(header, 'state') as ChatSession['state'],
 		messages,
 		toolTraces,
+		toolProtocol,
 		checkpoints,
 		rollingSummary: opt(header, 'rolling_summary'),
 		stableFacts,
@@ -479,6 +531,28 @@ function rowToTrace(row: Record<string, unknown>): ToolTraceEntry {
 	};
 }
 
+function rowToProtocol(row: Record<string, unknown>): ProtocolEntry {
+	const role = str(row, 'role') === 'tool' ? 'tool' : 'assistant';
+	const entry: ProtocolEntry = {
+		turn: Number(row.turn ?? 0),
+		role,
+		content: str(row, 'content'),
+	};
+	const toolCallId = opt(row, 'tool_call_id');
+	if (toolCallId) entry.toolCallId = toolCallId;
+	const name = opt(row, 'name');
+	if (name) entry.name = name;
+	const rawCalls = opt(row, 'tool_calls_json');
+	if (rawCalls) {
+		try {
+			entry.toolCalls = JSON.parse(rawCalls) as ProtocolEntry['toolCalls'];
+		} catch {
+			entry.toolCalls = undefined;
+		}
+	}
+	return entry;
+}
+
 function rowToCheckpoint(row: Record<string, unknown>): SessionCheckpoint {
 	let pending: SessionCheckpoint['pendingToolCall'];
 	const raw = opt(row, 'pending_tool_call');
@@ -500,7 +574,7 @@ export function deleteSessionRows(sessionId: string): void {
 	const database = getStateDb();
 	database.exec('BEGIN IMMEDIATE');
 	try {
-		for (const table of ['messages', 'tool_traces', 'session_checkpoints', 'file_checkpoints', 'plan_links']) {
+		for (const table of ['messages', 'tool_traces', 'tool_protocol', 'session_checkpoints', 'file_checkpoints', 'plan_links']) {
 			const column = table === 'plan_links' ? 'session_id' : 'session_id';
 			database.prepare(`DELETE FROM ${table} WHERE ${column} = ?`).run(sessionId);
 		}

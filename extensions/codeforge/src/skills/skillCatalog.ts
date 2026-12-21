@@ -47,6 +47,7 @@ export function listSkillCatalog(): SkillCatalogEntry[] {
 
 	try {
 		for (const s of getSkillsRules().listSkills()) {
+			if (s.enabled === false) continue;
 			push(s.id, s.title, s.description);
 		}
 	} catch {
@@ -93,10 +94,11 @@ export function resolveSkillBody(name: string): { title: string; body: string } 
 			.listSkills()
 			.find(
 				(s: SkillDoc) =>
-					norm(s.id) === q ||
-					norm(s.title) === q ||
-					norm(s.id).endsWith(':' + q) ||
-					norm(s.id).includes(q)
+					s.enabled !== false &&
+					(norm(s.id) === q ||
+						norm(s.title) === q ||
+						norm(s.id).endsWith(':' + q) ||
+						norm(s.id).includes(q))
 			);
 		if (disk) {
 			return { title: disk.title, body: disk.content.trim() };

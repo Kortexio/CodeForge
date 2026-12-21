@@ -33,6 +33,11 @@ export type RunLoopOptions = {
 	askMode?: boolean;
 	exploreOnly?: boolean;
 	isolated?: boolean;
+	/** User-turn index stored on tool protocol rows. */
+	turnIndex?: number;
+	cancelled?: () => boolean;
+	/** Reuse a CodeForge home so a later turn can read the same session. */
+	codeforgeHome?: string;
 	/** IDE chat flag: a person reads the reply. Unset = headless (keeps the diagnose-only refusal). */
 	humanInLoop?: boolean;
 	maxSteps?: number;
@@ -151,7 +156,7 @@ async function readTree(root: string): Promise<Map<string, string>> {
 
 export async function runLoop(opts: RunLoopOptions): Promise<RunLoopResult> {
 	const workspaceRoot = opts.workspaceRoot ?? (await fsp.mkdtemp(path.join(os.tmpdir(), 'cf-loop-ws-')));
-	const codeforgeHome = await fsp.mkdtemp(path.join(os.tmpdir(), 'cf-loop-home-'));
+	const codeforgeHome = opts.codeforgeHome ?? (await fsp.mkdtemp(path.join(os.tmpdir(), 'cf-loop-home-')));
 	const prevHome = process.env.CODEFORGE_HOME;
 	process.env.CODEFORGE_HOME = codeforgeHome;
 	if (opts.modelProfilePatch) {
@@ -252,7 +257,7 @@ export async function runLoop(opts: RunLoopOptions): Promise<RunLoopResult> {
 			task: opts.task,
 			images: opts.images,
 			history: opts.history ?? [],
-			cancelled: () => false,
+			cancelled: () => opts.cancelled?.() ?? false,
 			onActivity: ev => {
 				activities.push({
 					kind: ev.kind,
@@ -282,6 +287,7 @@ export async function runLoop(opts: RunLoopOptions): Promise<RunLoopResult> {
 			humanInLoop: opts.humanInLoop,
 			sessionId: opts.sessionId ?? null,
 			sessionStore: opts.sessionStore,
+			turnIndex: opts.turnIndex,
 		};
 		const orchestrated = opts.orchestrated
 			? await runOrchestrated(agentOpts, { forced: false })

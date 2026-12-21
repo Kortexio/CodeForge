@@ -45,6 +45,8 @@ export interface StatusEntry {
 	outcome: StatusOutcome;
 	repo?: StatusRepoSnapshot;
 	refs?: StatusRef[];
+	/** Chat that wrote this entry. Missing on files saved before session isolation. */
+	sessionId?: string;
 }
 
 export interface ProjectStatusFile {
@@ -97,6 +99,7 @@ export function normalizeEntry(input: Partial<StatusEntry> & { objective?: strin
 				}
 			: undefined,
 		refs: refs.length ? refs : undefined,
+		sessionId: (input.sessionId ?? '').trim() || undefined,
 	};
 }
 
@@ -180,11 +183,38 @@ export function buildDigest(opts: {
 	return clipData(lines.join('\n'), DIGEST_MAX);
 }
 
+export function statusBelongsToSession(
+	entry: Pick<StatusEntry, 'sessionId'>,
+	sessionId?: string | null
+): boolean {
+	const current = (sessionId ?? '').trim();
+	const saved = (entry.sessionId ?? '').trim();
+	return Boolean(current && saved && current === saved);
+}
+
 export function formatStatusForPrompt(
 	file: ProjectStatusFile,
-	opts?: { liveRepo?: StatusRepoSnapshot | null }
+	opts?: {
+		liveRepo?: StatusRepoSnapshot | null;
+		sessionId?: string | null;
+		statusQuestion?: boolean;
+	}
 ): string {
 	const cur = file.current;
+	const sameSession = statusBelongsToSession(cur, opts?.sessionId);
+	if (!opts?.statusQuestion && !sameSession) {
+		return [
+			'## PROJECT STATUS',
+			'This status is a handoff from a previous session.',
+			'The current request is only the new user message.',
+			'Do not treat the previous objective as this chat\'s task.',
+			cur.stoppedAt ? `Previous stop: ${cur.stoppedAt}` : '',
+			cur.sessionId ? `Previous session: ${cur.sessionId}` : 'Previous session: (unknown)',
+			'Before the final reply, call update_status for this session.',
+		]
+			.filter(Boolean)
+			.join('\n');
+	}
 	const stale = stalenessLine(cur.repo, opts?.liveRepo);
 	const files = cur.files.filter(Boolean);
 	const historyLines = file.history
@@ -333,6 +363,7 @@ export interface AppendStatusInput {
 	repo?: StatusRepoSnapshot;
 	refs?: StatusRef[];
 	rollingSummary?: string;
+	sessionId?: string;
 	/** When true and model already wrote this turn, only merge outcome/files onto current. */
 	mergeOntoCurrent?: boolean;
 }
@@ -368,6 +399,7 @@ async function appendProjectStatusUnlocked(
 		outcome: input.outcome,
 		repo: input.repo,
 		refs: input.refs,
+		sessionId: input.sessionId,
 	});
 
 	let current: StatusEntry;
@@ -380,6 +412,7 @@ async function appendProjectStatusUnlocked(
 			blockers: input.blockers || existing.current.blockers,
 			repo: input.repo ?? existing.current.repo,
 			refs: input.refs ?? existing.current.refs,
+			sessionId: input.sessionId ?? existing.current.sessionId,
 			updatedAt: new Date().toISOString(),
 		});
 		history = existing.history;
@@ -463,6 +496,7 @@ export async function saveProjectStatus(
 		repo?: StatusRepoSnapshot;
 		refs?: StatusRef[];
 		rollingSummary?: string;
+		sessionId?: string;
 	}
 ): Promise<StatusEntry> {
 	const file = await appendProjectStatus(workspaceRoot, {
@@ -499,6 +533,7 @@ export function buildHarnessEntry(input: {
 	blockedReason?: string;
 	repo?: StatusRepoSnapshot;
 	refs?: StatusRef[];
+	sessionId?: string;
 }): StatusEntry {
 	const stopped =
 		[input.actionsSummary, input.reviewLog].filter(Boolean).join(' · ').trim() ||
@@ -513,6 +548,7 @@ export function buildHarnessEntry(input: {
 		outcome: input.outcome,
 		repo: input.repo,
 		refs: input.refs,
+		sessionId: input.sessionId,
 	});
 }
 
@@ -532,6 +568,7 @@ export async function finishTurn(opts: {
 	repo?: StatusRepoSnapshot;
 	refs?: StatusRef[];
 	rollingSummary?: string;
+	sessionId?: string | null;
 }): Promise<'skipped' | 'written' | 'merged'> {
 	if (!shouldWriteHandoff({ isolated: opts.isolated, depth: opts.depth })) return 'skipped';
 	if (!opts.workspaceRoot) return 'skipped';
@@ -545,6 +582,7 @@ export async function finishTurn(opts: {
 			repo: opts.repo,
 			refs: opts.refs,
 			rollingSummary: opts.rollingSummary,
+			sessionId: opts.sessionId ?? undefined,
 		});
 		return 'merged';
 	}
@@ -559,10 +597,12 @@ export async function finishTurn(opts: {
 		blockedReason: opts.blockedReason,
 		repo: opts.repo,
 		refs: opts.refs,
+		sessionId: opts.sessionId ?? undefined,
 	});
 	await appendProjectStatus(opts.workspaceRoot, {
 		...entry,
 		rollingSummary: opts.rollingSummary,
+		sessionId: opts.sessionId ?? undefined,
 	});
 	return 'written';
 }

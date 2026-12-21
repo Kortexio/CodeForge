@@ -3,7 +3,7 @@
  * when the repo does not cover it. The query is the task text (no intent classifier).
  */
 
-import * as vscode from 'vscode';
+import { readAiPref } from '../settings/agentPrefs';
 import { retrieveSnippets, type RetrieveHit } from '../intelligence/workspaceIndex';
 import { clipData } from './clip';
 import { retrieveQueryForTask } from './retrieveQuery';
@@ -21,7 +21,7 @@ export function selectUsefulHits(hits: RetrieveHit[]): RetrieveHit[] {
 
 export function knowledgePrefetchEnabled(): boolean {
 	try {
-		return vscode.workspace.getConfiguration('codeforge.ai').get<boolean>('knowledgePrefetch') !== false;
+		return readAiPref<boolean>('knowledgePrefetch', true) !== false;
 	} catch {
 		return true;
 	}

@@ -3,6 +3,7 @@
  */
 
 import * as vscode from 'vscode';
+import { readAiPref } from '../settings/agentPrefs';
 import { AiSettingsStore } from '../settings/aiSettingsStore';
 
 export interface TabContext {
@@ -47,8 +48,7 @@ export class TabEngine implements vscode.InlineCompletionItemProvider {
     ): Promise<vscode.InlineCompletionList | null> {
         if (!this.enabled) return null;
 
-        const cfg = vscode.workspace.getConfiguration('codeforge.ai');
-        if (cfg.get<boolean>('tabCompletion') === false) {
+        if (readAiPref<boolean>('tabCompletion', true) === false) {
             return null;
         }
 

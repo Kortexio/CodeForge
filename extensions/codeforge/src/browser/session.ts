@@ -66,6 +66,7 @@ export interface PageLike {
 interface BrowserLike {
 	newPage: () => Promise<PageLike>;
 	close: () => Promise<void>;
+	isConnected?: () => boolean;
 }
 
 type PlaywrightModule = {
@@ -250,9 +251,36 @@ async function launchChromium(pw: PlaywrightModule, headless: boolean): Promise<
 	}
 }
 
+async function pageIsLive(page: PageLike): Promise<boolean> {
+	try {
+		await page.title();
+		page.url();
+		return true;
+	} catch {
+		return false;
+	}
+}
+
+function browserIsLive(): boolean {
+	if (!browser) return false;
+	if (typeof browser.isConnected === 'function') {
+		try {
+			return browser.isConnected();
+		} catch {
+			return false;
+		}
+	}
+	return true;
+}
+
 export async function ensurePage(headless: boolean): Promise<PageLike> {
 	const existing = activePage();
-	if (existing) return existing;
+	if (existing && browserIsLive() && (await pageIsLive(existing))) {
+		return existing;
+	}
+	if (existing || browser) {
+		await resetBrowserSession();
+	}
 	const pw = await loadPlaywright();
 	browser = await launchChromium(pw, headless);
 	const page = await browser.newPage();

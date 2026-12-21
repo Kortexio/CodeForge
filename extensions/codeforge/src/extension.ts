@@ -19,6 +19,8 @@ import { TabEngine } from './tab/tabEngine';
 import { runInlineEdit } from './editor/inlineEdit';
 import { editSelection, explainSelection, fixSelection } from './editor/selectionCommands';
 import { AiSettingsStore } from './settings/aiSettingsStore';
+import { migrateAiPrefsFromProfile, readAiPref, writeAiPrefs } from './settings/agentPrefs';
+import { loadEmbeddingApiKey } from './settings/aiSecrets';
 import { listNotes, upsertNote } from './memory/notepad';
 import { AiSettingsPanel } from './settings/aiSettingsPanel';
 import { showModelQuickPick } from './settings/modelQuickPick';
@@ -73,6 +75,8 @@ export async function activate(context: vscode.ExtensionContext): Promise<CodeFo
     outputChannel = vscode.window.createOutputChannel('CodeForge AI');
     await ensureHomeLayout();
     await migrateLegacyOpencodeideSettings();
+    await migrateAiPrefsFromProfile();
+    await loadEmbeddingApiKey(context);
     bridge = new VSCodeAIBridge(outputChannel);
     settingsStore = new AiSettingsStore(context);
     setEmbeddingsSettingsStore(settingsStore);
@@ -314,10 +318,9 @@ export async function activate(context: vscode.ExtensionContext): Promise<CodeFo
 
     context.subscriptions.push(
         vscode.commands.registerCommand('codeforge.toggleAutoApproveEdits', async () => {
-            const cfg = vscode.workspace.getConfiguration('codeforge.ai');
-            const current = cfg.get<boolean>('autoApproveEdits') === true;
+            const current = readAiPref<boolean>('autoApproveEdits', false) === true;
             const next = !current;
-            await cfg.update('autoApproveEdits', next, vscode.ConfigurationTarget.Global);
+            await writeAiPrefs({ autoApproveEdits: next });
             if (next) {
                 await getApprovalPolicy().allowAllEdits('always');
                 void vscode.window.showInformationMessage(
@@ -799,11 +802,15 @@ async function migrateLegacyOpencodeideSettings(): Promise<void> {
             legacyInspected?.workspaceValue ??
             legacyInspected?.workspaceFolderValue;
         if (value === undefined) continue;
-        try {
-            await next.update(key, value, vscode.ConfigurationTarget.Global);
-        } catch {
-            /* included:false keys are unregistered — skip */
+        if (key === 'mode') {
+            try {
+                await next.update(key, value, vscode.ConfigurationTarget.Global);
+            } catch {
+                /* registered key — skip only if the host refuses */
+            }
+            continue;
         }
+        await writeAiPrefs({ [key]: value });
     }
 }
 

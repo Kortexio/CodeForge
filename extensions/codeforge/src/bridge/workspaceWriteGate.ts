@@ -4,6 +4,7 @@
 
 import * as path from 'path';
 import * as vscode from 'vscode';
+import { readAiPref } from '../settings/agentPrefs';
 import { isInsideScratch } from './scratchDir';
 import { isPathInsideWorkspace } from './shellPrep';
 
@@ -40,14 +41,13 @@ export function pathsOutsideWorkspace(
 }
 
 export function readOutsideWorkspaceMode(): OutsideWorkspaceMode {
-	const raw = vscode.workspace.getConfiguration('codeforge.ai').get<string>('outsideWorkspaceWrites', 'ask');
+	const raw = readAiPref<string>('outsideWorkspaceWrites', 'ask');
 	return raw === 'allow' || raw === 'deny' ? raw : 'ask';
 }
 
 export function allowAllApprovalsEnabled(): boolean {
-	const cfg = vscode.workspace.getConfiguration('codeforge.ai');
-	if (cfg.get<boolean>('allowAll') === true) return true;
-	if (cfg.get<boolean>('fullAgentFreedom') === true) return true;
+	if (readAiPref<boolean>('allowAll', false) === true) return true;
+	if (readAiPref<boolean>('fullAgentFreedom', false) === true) return true;
 	return false;
 }
 

@@ -11,6 +11,8 @@ import { ensureWorkspaceIndex, getIndexedCount, hasSemanticEmbeddings } from '..
 export interface LeanBootstrapOpts {
 	workspaceRoot?: string;
 	model?: string;
+	sessionId?: string | null;
+	statusQuestion?: boolean;
 }
 
 export interface LeanBootstrapResult {
@@ -33,13 +35,21 @@ export async function buildLeanContextPacket(
 		const file = await loadProjectStatus(opts.workspaceRoot);
 		if (file?.current) {
 			const c = file.current;
-			const bits = [
-				c.objective ? `objective=${clipData(c.objective, 120)}` : '',
-				c.stoppedAt ? `stoppedAt=${clipData(c.stoppedAt, 160)}` : '',
-				c.next ? `next=${clipData(c.next, 120)}` : '',
-			].filter(Boolean);
-			if (bits.length) {
-				statusLine = `Status: ${bits.join(' · ')}`;
+			const sameSession = Boolean(
+				opts.sessionId && c.sessionId && opts.sessionId === c.sessionId
+			);
+			if (!opts.statusQuestion && !sameSession) {
+				statusLine =
+					'Status: handoff from a previous session. The current request is only the new user message.';
+			} else {
+				const bits = [
+					c.objective ? `objective=${clipData(c.objective, 120)}` : '',
+					c.stoppedAt ? `stoppedAt=${clipData(c.stoppedAt, 160)}` : '',
+					c.next ? `next=${clipData(c.next, 120)}` : '',
+				].filter(Boolean);
+				if (bits.length) {
+					statusLine = `Status: ${bits.join(' · ')}`;
+				}
 			}
 		}
 	} catch {

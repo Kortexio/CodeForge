@@ -10,6 +10,7 @@
  *   ai/traces/
  *   ai/policies/
  *   ai/settings.json   # shared servers/models/MCP (install + vscode:dev)
+ *   ai/prefs.json      # shared agent and update preferences
  *   projects/{wsHash}/transcripts/
  *   projects/{wsHash}/terminals/
  *   skills/

@@ -36,7 +36,18 @@ import {
 	isPluginInstalled,
 } from './pluginsCatalog';
 import { getApprovalPolicy } from '../policy/approvalPolicy';
-import { keepStoredRecord, keepStoredSecret, maskStateForWebview, MASKED_SECRET } from './aiSecrets';
+import {
+	cachedEmbeddingApiKey,
+	keepStoredRecord,
+	keepStoredSecret,
+	maskStateForWebview,
+	MASKED_SECRET,
+	saveEmbeddingApiKey,
+} from './aiSecrets';
+import { readAiPref, readUpdatePref, writeAiPrefs, writeUpdatePrefs } from './agentPrefs';
+import { buildAppliedCatalog } from './appliedCatalog';
+import { getSkillsRules } from '../skills/skillsRulesLoader';
+import { writeDiskRule, writeDiskSkill } from '../skills/diskItemStore';
 import { codeforgeMcpJsonFile, loadCursorMcpJsonFile, mcpServersMissingFromList } from '../mcp/mcpJsonFile';
 import {
 	calibrateUnavailableMessage,
@@ -139,18 +150,17 @@ const TOOL_GROUPS = [
 ] as const;
 
 function readAgentPrefs(): AgentPrefs {
-	const cfg = vscode.workspace.getConfiguration('codeforge.ai');
-	const rawMode = cfg.get<string>('mode', 'agent');
+	const rawMode = vscode.workspace.getConfiguration('codeforge.ai').get<string>('mode', 'agent');
 	const mode = rawMode === 'auto' ? 'agent' : rawMode;
-	const shellSandbox = cfg.get<string>('shellSandbox', 'restricted');
+	const shellSandbox = readAiPref<string>('shellSandbox', 'restricted');
 	return {
-		enabled: cfg.get<boolean>('enabled', true),
+		enabled: readAiPref<boolean>('enabled', true),
 		mode,
-		weakModelMode: cfg.get<string>('weakModelMode', 'off'),
-		collapseToolCards: cfg.get<boolean>('collapseToolCards', true),
-		autoApprove: cfg.get<string[]>('autoApprove', []),
-		autoApproveEdits: cfg.get<boolean>('autoApproveEdits', false),
-		previewEdits: cfg.get<boolean>('previewEdits', false),
+		weakModelMode: readAiPref<string>('weakModelMode', 'off'),
+		collapseToolCards: readAiPref<boolean>('collapseToolCards', true),
+		autoApprove: readAiPref<string[]>('autoApprove', []) ?? [],
+		autoApproveEdits: readAiPref<boolean>('autoApproveEdits', false),
+		previewEdits: readAiPref<boolean>('previewEdits', false),
 		shellSandbox:
 			shellSandbox === 'safe-local' ||
 			shellSandbox === 'isolated' ||
@@ -158,37 +168,35 @@ function readAgentPrefs(): AgentPrefs {
 			shellSandbox === 'unrestricted'
 				? shellSandbox
 				: 'restricted',
-		fullAgentFreedom: cfg.get<boolean>('fullAgentFreedom', false),
-		allowAll: cfg.get<boolean>('allowAll', false),
-		confirmRunPython: cfg.get<boolean>('confirmRunPython', false),
-		outsideWorkspaceWrites: cfg.get<string>('outsideWorkspaceWrites', 'ask'),
-		traceLevel: cfg.get<string>('traceLevel', 'basic'),
-		tabCompletion: cfg.get<boolean>('tabCompletion', true),
-		agentCheckpointSteps: cfg.get<number>('agentCheckpointSteps', 30),
-		agentHardCap: cfg.get<number>('agentHardCap', 100),
-		autoApproveBrowser: cfg.get<boolean>('autoApproveBrowser', true),
-		protectExistingTests: cfg.get<boolean>('protectExistingTests', true),
-		toolGroups: (cfg.get<string[]>('toolGroups', []) ?? []).filter(g =>
+		fullAgentFreedom: readAiPref<boolean>('fullAgentFreedom', false),
+		allowAll: readAiPref<boolean>('allowAll', false),
+		confirmRunPython: readAiPref<boolean>('confirmRunPython', false),
+		outsideWorkspaceWrites: readAiPref<string>('outsideWorkspaceWrites', 'ask'),
+		traceLevel: readAiPref<string>('traceLevel', 'basic'),
+		tabCompletion: readAiPref<boolean>('tabCompletion', true),
+		agentCheckpointSteps: readAiPref<number>('agentCheckpointSteps', 30),
+		agentHardCap: readAiPref<number>('agentHardCap', 100),
+		autoApproveBrowser: readAiPref<boolean>('autoApproveBrowser', true),
+		protectExistingTests: readAiPref<boolean>('protectExistingTests', true),
+		toolGroups: (readAiPref<string[]>('toolGroups', []) ?? []).filter(g =>
 			(TOOL_GROUPS as readonly string[]).includes(g)
 		),
-		browserHeadless: cfg.get<boolean>('browserHeadless', false),
-		devServerUrl: cfg.get<string>('devServerUrl', ''),
-		knowledgePrefetch: cfg.get<boolean>('knowledgePrefetch', true),
-		maxParallelRuns: cfg.get<number>('maxParallelRuns', 1),
-		computerInteractive: cfg.get<boolean>('computerInteractive', true),
-		exploreSubagent: cfg.get<boolean>('exploreSubagent', false),
-		semanticIndex: cfg.get<string>('semanticIndex', 'auto') === 'off' ? 'off' : 'auto',
-		retrieveRerank: cfg.get<boolean>('retrieveRerank', true),
-		embeddingBaseUrl: cfg.get<string>('embeddingBaseUrl', ''),
-		embeddingModel: cfg.get<string>('embeddingModel', ''),
-		embeddingApiKey: cfg.get<string>('embeddingApiKey', ''),
-		checkOnStartup: vscode.workspace.getConfiguration('codeforge.update').get<boolean>('checkOnStartup', true),
-		githubRepo: vscode.workspace.getConfiguration('codeforge.update').get<string>('githubRepo', 'Kortexio/CodeForge'),
-		updateApiBaseUrl: vscode.workspace
-			.getConfiguration('codeforge.update')
-			.get<string>('apiBaseUrl', 'https://api.github.com'),
-		downloadUrl: vscode.workspace.getConfiguration('codeforge.update').get<string>('downloadUrl', ''),
-		currentVersion: vscode.workspace.getConfiguration('codeforge.update').get<string>('currentVersion', ''),
+		browserHeadless: readAiPref<boolean>('browserHeadless', false),
+		devServerUrl: readAiPref<string>('devServerUrl', ''),
+		knowledgePrefetch: readAiPref<boolean>('knowledgePrefetch', true),
+		maxParallelRuns: readAiPref<number>('maxParallelRuns', 1),
+		computerInteractive: readAiPref<boolean>('computerInteractive', true),
+		exploreSubagent: readAiPref<boolean>('exploreSubagent', false),
+		semanticIndex: readAiPref<string>('semanticIndex', 'auto') === 'off' ? 'off' : 'auto',
+		retrieveRerank: readAiPref<boolean>('retrieveRerank', true),
+		embeddingBaseUrl: readAiPref<string>('embeddingBaseUrl', ''),
+		embeddingModel: readAiPref<string>('embeddingModel', ''),
+		embeddingApiKey: cachedEmbeddingApiKey() ? MASKED_SECRET : '',
+		checkOnStartup: readUpdatePref<boolean>('checkOnStartup', true),
+		githubRepo: readUpdatePref<string>('githubRepo', 'Kortexio/CodeForge'),
+		updateApiBaseUrl: readUpdatePref<string>('apiBaseUrl', 'https://api.github.com'),
+		downloadUrl: readUpdatePref<string>('downloadUrl', ''),
+		currentVersion: readUpdatePref<string>('currentVersion', ''),
 	};
 }
 
@@ -418,6 +426,14 @@ export class AiSettingsPanel {
 			type: 'state',
 			state: sanitizeForWebview(state),
 			governance: this.governance.getState(),
+			applied: buildAppliedCatalog({
+				governance: this.governance.getState(),
+				diskSkills: getSkillsRules().listSkills(),
+				diskRules: getSkillsRules().listRules(),
+				mcpServers: state.mcpServers ?? [],
+			}),
+			diskSkills: getSkillsRules().listSkills(),
+			diskRules: getSkillsRules().listRules(),
 			agent: readAgentPrefs(),
 			calibrate: {
 				available: !!findBenchScript(this.extensionPath),
@@ -425,6 +441,49 @@ export class AiSettingsPanel {
 			},
 			modelContract: this.activeModelContractState(),
 		});
+	}
+
+	private async saveDiskItem(msg: { type: string; [k: string]: unknown }): Promise<string> {
+		const kind = msg.kind === 'rule' ? 'rule' : 'skill';
+		const id = String(msg.id || '');
+		const title = String(msg.title || '').trim();
+		if (!title) {
+			throw new Error('Title is required.');
+		}
+		const enabled = msg.enabled !== false;
+		if (kind === 'skill') {
+			const skill = getSkillsRules().listSkills().find(s => s.id === id);
+			if (!skill?.filePath) {
+				throw new Error('Skill file was not found.');
+			}
+			const triggers = Array.isArray(msg.triggers)
+				? msg.triggers.map(t => String(t).trim()).filter(Boolean)
+				: [];
+			await writeDiskSkill(skill.filePath, {
+				title,
+				description: String(msg.description || ''),
+				triggers,
+				content: String(msg.content || ''),
+				enabled,
+			});
+			return `${skill.scope}:${title}`;
+		}
+		const rule = getSkillsRules().listRules().find(r => r.id === id);
+		if (!rule?.filePath) {
+			throw new Error('Rule file was not found.');
+		}
+		const globs = Array.isArray(msg.globs)
+			? msg.globs.map(g => String(g).trim()).filter(Boolean)
+			: [];
+		await writeDiskRule(rule.filePath, {
+			title,
+			description: String(msg.description || ''),
+			alwaysApply: msg.alwaysApply === true,
+			globs,
+			content: String(msg.content || ''),
+			enabled,
+		});
+		return `${rule.scope}:${title}`;
 	}
 
 	private async onMessage(msg: { type: string; [k: string]: unknown }) {
@@ -449,115 +508,130 @@ export class AiSettingsPanel {
 
 			case 'updateAgentPrefs': {
 				const prefs = msg.prefs as Partial<AgentPrefs>;
-				const cfg = vscode.workspace.getConfiguration('codeforge.ai');
-				const wasFreedom = cfg.get<boolean>('fullAgentFreedom') === true;
-				let next = { ...prefs };
-				if (next.fullAgentFreedom === true && !wasFreedom) {
-					await this.extensionContext.globalState.update(this.freedomSnapshotKey, {
-						allowAll: cfg.get<boolean>('allowAll'),
-						shellSandbox: cfg.get<string>('shellSandbox'),
-						autoApproveEdits: cfg.get<boolean>('autoApproveEdits'),
-						previewEdits: cfg.get<boolean>('previewEdits'),
-						autoApprove: cfg.get<string[]>('autoApprove') ?? [],
-					});
-					next = {
-						...next,
-						allowAll: true,
-						shellSandbox: 'unrestricted',
-						autoApproveEdits: true,
-						previewEdits: false,
-						autoApprove: Array.from(
-							new Set([...(next.autoApprove ?? cfg.get<string[]>('autoApprove') ?? []), 'shell', 'write', 'edit', 'apply_patch', 'delete', 'rename'])
-						),
-					};
-					try {
-						await getApprovalPolicy().setGlobalAllowAll(true);
-					} catch {
-						/* policy may not be ready in settings-only path */
+				try {
+					const wasFreedom = readAiPref<boolean>('fullAgentFreedom', false) === true;
+					let next = { ...prefs };
+					if (next.fullAgentFreedom === true && !wasFreedom) {
+						await this.extensionContext.globalState.update(this.freedomSnapshotKey, {
+							allowAll: readAiPref<boolean>('allowAll', false),
+							shellSandbox: readAiPref<string>('shellSandbox', 'restricted'),
+							autoApproveEdits: readAiPref<boolean>('autoApproveEdits', false),
+							previewEdits: readAiPref<boolean>('previewEdits', false),
+							autoApprove: readAiPref<string[]>('autoApprove', []) ?? [],
+						});
+						next = {
+							...next,
+							allowAll: true,
+							shellSandbox: 'unrestricted',
+							autoApproveEdits: true,
+							previewEdits: false,
+							autoApprove: Array.from(
+								new Set([
+									...(next.autoApprove ?? readAiPref<string[]>('autoApprove', []) ?? []),
+									'shell',
+									'write',
+									'edit',
+									'apply_patch',
+									'delete',
+									'rename',
+								])
+							),
+						};
+						try {
+							await getApprovalPolicy().setGlobalAllowAll(true);
+						} catch {
+							/* policy may not be ready in settings-only path */
+						}
 					}
-				}
-				if (next.fullAgentFreedom === false && wasFreedom) {
-					const snap = this.extensionContext.globalState.get<{
-						allowAll?: boolean;
-						shellSandbox?: string;
-						autoApproveEdits?: boolean;
-						previewEdits?: boolean;
-						autoApprove?: string[];
-					}>(this.freedomSnapshotKey);
-					if (snap) {
-						if (snap.allowAll !== undefined) next.allowAll = snap.allowAll;
-						if (snap.shellSandbox) next.shellSandbox = snap.shellSandbox;
-						if (snap.autoApproveEdits !== undefined) next.autoApproveEdits = snap.autoApproveEdits;
-						if (snap.previewEdits !== undefined) next.previewEdits = snap.previewEdits;
-						if (snap.autoApprove) next.autoApprove = snap.autoApprove;
+					if (next.fullAgentFreedom === false && wasFreedom) {
+						const snap = this.extensionContext.globalState.get<{
+							allowAll?: boolean;
+							shellSandbox?: string;
+							autoApproveEdits?: boolean;
+							previewEdits?: boolean;
+							autoApprove?: string[];
+						}>(this.freedomSnapshotKey);
+						if (snap) {
+							if (snap.allowAll !== undefined) next.allowAll = snap.allowAll;
+							if (snap.shellSandbox) next.shellSandbox = snap.shellSandbox;
+							if (snap.autoApproveEdits !== undefined) next.autoApproveEdits = snap.autoApproveEdits;
+							if (snap.previewEdits !== undefined) next.previewEdits = snap.previewEdits;
+							if (snap.autoApprove) next.autoApprove = snap.autoApprove;
+						}
+						try {
+							getApprovalPolicy().clearSession();
+						} catch {
+							/* ignore */
+						}
+						await this.extensionContext.globalState.update(this.freedomSnapshotKey, undefined);
 					}
-					try {
-						getApprovalPolicy().clearSession();
-					} catch {
-						/* ignore */
+					if (next.allowAll === true && next.fullAgentFreedom !== true) {
+						try {
+							await getApprovalPolicy().setGlobalAllowAll(true);
+						} catch {
+							/* ignore */
+						}
 					}
-					await this.extensionContext.globalState.update(this.freedomSnapshotKey, undefined);
-				}
-				if (next.allowAll === true && next.fullAgentFreedom !== true) {
-					try {
-						await getApprovalPolicy().setGlobalAllowAll(true);
-					} catch {
-						/* ignore */
+					const aiPatch: Record<string, unknown> = {};
+					const entries: Array<[keyof AgentPrefs, unknown]> = [
+						['enabled', next.enabled],
+						['collapseToolCards', next.collapseToolCards],
+						['autoApprove', next.autoApprove],
+						['autoApproveEdits', next.autoApproveEdits],
+						['previewEdits', next.previewEdits],
+						['shellSandbox', next.shellSandbox],
+						['fullAgentFreedom', next.fullAgentFreedom],
+						['allowAll', next.allowAll],
+						['confirmRunPython', next.confirmRunPython],
+						['outsideWorkspaceWrites', next.outsideWorkspaceWrites],
+						['traceLevel', next.traceLevel],
+						['tabCompletion', next.tabCompletion],
+						['agentCheckpointSteps', next.agentCheckpointSteps],
+						['agentHardCap', next.agentHardCap],
+						['autoApproveBrowser', next.autoApproveBrowser],
+						['protectExistingTests', next.protectExistingTests],
+						['toolGroups', next.toolGroups],
+						['browserHeadless', next.browserHeadless],
+						['devServerUrl', next.devServerUrl],
+						['knowledgePrefetch', next.knowledgePrefetch],
+						['maxParallelRuns', next.maxParallelRuns],
+						['computerInteractive', next.computerInteractive],
+						['exploreSubagent', next.exploreSubagent],
+						['semanticIndex', next.semanticIndex],
+						['retrieveRerank', next.retrieveRerank],
+						['embeddingBaseUrl', next.embeddingBaseUrl],
+						['embeddingModel', next.embeddingModel],
+					];
+					for (const [key, value] of entries) {
+						if (value !== undefined) {
+							aiPatch[key] = value;
+						}
 					}
-				}
-				if (next.allowAll === false) {
-					await cfg.update('allowAll', false, vscode.ConfigurationTarget.Global);
-				}
-				const entries: Array<[keyof AgentPrefs, unknown]> = [
-					['enabled', next.enabled],
-					['mode', next.mode],
-					['collapseToolCards', next.collapseToolCards],
-					['autoApprove', next.autoApprove],
-					['autoApproveEdits', next.autoApproveEdits],
-					['previewEdits', next.previewEdits],
-					['shellSandbox', next.shellSandbox],
-					['fullAgentFreedom', next.fullAgentFreedom],
-					['allowAll', next.allowAll],
-					['confirmRunPython', next.confirmRunPython],
-					['outsideWorkspaceWrites', next.outsideWorkspaceWrites],
-					['traceLevel', next.traceLevel],
-					['tabCompletion', next.tabCompletion],
-					['agentCheckpointSteps', next.agentCheckpointSteps],
-					['agentHardCap', next.agentHardCap],
-					['autoApproveBrowser', next.autoApproveBrowser],
-					['protectExistingTests', next.protectExistingTests],
-					['toolGroups', next.toolGroups],
-					['browserHeadless', next.browserHeadless],
-					['devServerUrl', next.devServerUrl],
-					['knowledgePrefetch', next.knowledgePrefetch],
-					['maxParallelRuns', next.maxParallelRuns],
-					['computerInteractive', next.computerInteractive],
-					['exploreSubagent', next.exploreSubagent],
-					['semanticIndex', next.semanticIndex],
-					['retrieveRerank', next.retrieveRerank],
-					['embeddingBaseUrl', next.embeddingBaseUrl],
-					['embeddingModel', next.embeddingModel],
-					['embeddingApiKey', next.embeddingApiKey],
-				];
-				for (const [key, value] of entries) {
-					if (value !== undefined) {
-						await cfg.update(key, value, vscode.ConfigurationTarget.Global);
+					if (next.allowAll === false) {
+						aiPatch.allowAll = false;
 					}
-				}
-				const updateCfg = vscode.workspace.getConfiguration('codeforge.update');
-				const updateEntries: Array<[string, unknown]> = [
-					['checkOnStartup', next.checkOnStartup],
-					['githubRepo', next.githubRepo],
-					['apiBaseUrl', next.updateApiBaseUrl],
-					['downloadUrl', next.downloadUrl],
-					['currentVersion', next.currentVersion],
-				];
-				for (const [key, value] of updateEntries) {
-					if (value !== undefined) {
-						await updateCfg.update(key, value, vscode.ConfigurationTarget.Global);
+					await writeAiPrefs(aiPatch);
+					if (next.mode !== undefined) {
+						await vscode.workspace
+							.getConfiguration('codeforge.ai')
+							.update('mode', next.mode, vscode.ConfigurationTarget.Global);
 					}
+					if (typeof next.embeddingApiKey === 'string') {
+						await saveEmbeddingApiKey(this.extensionContext, next.embeddingApiKey);
+					}
+					const updatePatch: Record<string, unknown> = {};
+					if (next.checkOnStartup !== undefined) updatePatch.checkOnStartup = next.checkOnStartup;
+					if (next.githubRepo !== undefined) updatePatch.githubRepo = next.githubRepo;
+					if (next.updateApiBaseUrl !== undefined) updatePatch.apiBaseUrl = next.updateApiBaseUrl;
+					if (next.downloadUrl !== undefined) updatePatch.downloadUrl = next.downloadUrl;
+					if (next.currentVersion !== undefined) updatePatch.currentVersion = next.currentVersion;
+					await writeUpdatePrefs(updatePatch);
+					void this.panel.webview.postMessage({ type: 'prefsSaved', ok: true });
+					this.postState();
+				} catch (err) {
+					const message = err instanceof Error ? err.message : String(err);
+					void this.panel.webview.postMessage({ type: 'prefsSaved', ok: false, error: message });
 				}
-				this.postState();
 				return;
 			}
 
@@ -584,6 +658,7 @@ export class AiSettingsPanel {
 
 			case 'reloadSkills':
 				await vscode.commands.executeCommand('codeforge.reloadSkills');
+				this.postState();
 				return;
 
 			case 'indexEmbeddings':
@@ -941,6 +1016,21 @@ export class AiSettingsPanel {
 			case 'govReset': {
 				await this.governance.resetBuiltin(msg.kind as GovernanceKind, String(msg.id));
 				void vscode.window.showInformationMessage('Reset to built-in defaults');
+				return;
+			}
+			case 'diskSave': {
+				try {
+					const savedId = await this.saveDiskItem(msg);
+					await getSkillsRules().reload(this.extensionPath);
+					this.postState();
+					void this.panel.webview.postMessage({ type: 'diskSaved', ok: true, id: savedId });
+				} catch (err) {
+					void this.panel.webview.postMessage({
+						type: 'diskSaved',
+						ok: false,
+						error: err instanceof Error ? err.message : String(err),
+					});
+				}
 				return;
 			}
 			case 'calibrateProfiles': {
@@ -1340,7 +1430,10 @@ export class AiSettingsPanel {
   .card-head {
     display: flex; align-items: center; gap: 10px;
     padding: 12px 14px; border-bottom: 1px solid var(--border);
+    cursor: pointer;
   }
+  .card.collapsed .card-head { border-bottom: 0; }
+  .card.collapsed .card-body { display: none; }
   .card-head .title { font-weight: 600; flex: 1; }
   .badge {
     font-size: 0.75em; color: var(--muted);
@@ -1375,6 +1468,14 @@ export class AiSettingsPanel {
   }
   input[type="checkbox"] { width: auto; margin-right: 8px; }
   textarea { min-height: 64px; resize: vertical; }
+  textarea.lines {
+    min-height: 96px;
+    max-height: 220px;
+    overflow: auto;
+    white-space: pre;
+    font-family: var(--vscode-editor-font-family, ui-monospace, monospace);
+    line-height: 1.4;
+  }
   .actions { display: flex; gap: 8px; flex-wrap: wrap; }
   button.primary, button.secondary, button.danger {
     border: 0; border-radius: 6px; padding: 7px 12px; font: inherit; cursor: pointer;
@@ -1546,6 +1647,9 @@ export class AiSettingsPanel {
     <section id="tab-mcp" class="split ${tabActive('mcp')}">
       <h1>MCP</h1>
       <p class="subtitle">Configured Model Context Protocol servers. Discover one-click presets in <strong>Plugins</strong>; edit transports, env, and keys here. CodeForge connects only to this list. Import copies ~/.CodeForge/mcp.json into the list and does not read that file on startup.</p>
+      <div class="card"><div class="card-body">
+        <div class="row span"><label>Servers this window uses</label><div id="mcpApplied" class="hint">None enabled.</div></div>
+      </div></div>
       <div class="toolbar">
         <button class="primary" id="addMcp">Add MCP server</button>
         <button class="secondary" id="importUserMcp">Import from mcp.json</button>
@@ -1558,7 +1662,8 @@ export class AiSettingsPanel {
 
     <section id="tab-guardrails" class="split ${tabActive('guardrails')}">
       <h1>Skills · Rules · Policies · Guardrails</h1>
-      <p class="subtitle">Soft guidance plus hard IDE enforcement. Toggle, edit, or add custom items. Built-ins can be disabled or reset, not deleted.</p>
+      <p class="subtitle">Applied skills, rules, policies, and guardrails. Open an item to edit it, then Save, Enable, or Disable. A disk skill body enters the prompt only when the agent calls skill. Disk rules with alwaysApply enter the prompt.</p>
+      <input type="search" id="govSearch" placeholder="Search skills, rules, policies, guardrails..." autocomplete="off" style="width:100%;margin-bottom:8px" />
       <div class="subtabs">
         <button class="active" data-gov="skills">Skills</button>
         <button data-gov="rules">Rules</button>
@@ -1647,12 +1752,13 @@ export class AiSettingsPanel {
           <button type="button" class="secondary" id="agentGenerateInstructions">Generate AGENTS.md</button>
           <button class="primary" data-save-prefs id="agentSave">Save</button>
         </div>
+        <div class="hint" data-prefs-error style="display:none;color:var(--vscode-errorForeground)"></div>
       </div></div>
     </section>
 
     <section id="tab-tools" class="split ${tabActive('tools')}">
       <h1>Tools</h1>
-      <p class="subtitle">Which tools the agent may use. Empty groups keep CORE only: on an agent build the in-IDE browser is added unless you pick an explicit list that omits it.</p>
+      <p class="subtitle">Which tools the agent may use. An empty group list adds the in-IDE browser and web search on an Agent build. An explicit list without web or browser is the way to turn those groups off.</p>
       <div class="card"><div class="card-body">
         <div class="row"><label><input type="checkbox" id="agentExploreSubagent" /> Allow the explore subagent</label></div>
         <div class="row"><label><input type="checkbox" id="agentKnowledgePrefetch" /> Prefetch repository evidence</label></div>
@@ -1666,6 +1772,7 @@ export class AiSettingsPanel {
         <div class="actions">
           <button class="primary" data-save-prefs type="button">Save</button>
         </div>
+        <div class="hint" data-prefs-error style="display:none;color:var(--vscode-errorForeground)"></div>
       </div></div>
     </section>
 
@@ -1688,6 +1795,7 @@ export class AiSettingsPanel {
           <button type="button" class="secondary" id="indexInspect">Inspect workspace</button>
           <button class="primary" data-save-prefs type="button">Save</button>
         </div>
+        <div class="hint" data-prefs-error style="display:none;color:var(--vscode-errorForeground)"></div>
       </div></div>
     </section>
 
@@ -1704,6 +1812,7 @@ export class AiSettingsPanel {
           <button type="button" class="secondary" id="agentCheckForUpdates">Check for updates</button>
           <button class="primary" data-save-prefs type="button">Save</button>
         </div>
+        <div class="hint" data-prefs-error style="display:none;color:var(--vscode-errorForeground)"></div>
       </div></div>
     </section>
 
@@ -1823,6 +1932,13 @@ export class AiSettingsPanel {
   const PLUGIN_CATALOG = ${JSON.stringify(PLUGIN_CATALOG)};
   let state = { servers: [], activeServerId: null, activeModel: null, mcpServers: [] };
   let governance = { skills: [], rules: [], policies: [], guardrails: [] };
+  let applied = { skills: [], rules: [], policies: [], guardrails: [], mcp: [] };
+  let diskSkills = [];
+  let diskRules = [];
+  let govOpenId = '';
+  let mcpOpenId = '';
+  let diskSaveError = '';
+  let govQuery = '';
   let agent = {};
   let calibrateMeta = { available: false, busy: false };
   let modelContract = {
@@ -1872,6 +1988,8 @@ export class AiSettingsPanel {
       document.querySelectorAll('.subtabs button').forEach(b => b.classList.remove('active'));
       btn.classList.add('active');
       govKind = btn.dataset.gov;
+      govOpenId = '';
+      diskSaveError = '';
       renderGov();
     });
   });
@@ -1907,6 +2025,10 @@ export class AiSettingsPanel {
   document.getElementById('govAdd').addEventListener('click', () => {
     const kind = govKind === 'skills' ? 'skill' : govKind === 'rules' ? 'rule' : govKind === 'policies' ? 'policy' : 'guardrail';
     vscode.postMessage({ type: 'govAdd', kind });
+  });
+  document.getElementById('govSearch').addEventListener('input', (e) => {
+    govQuery = (e.target.value || '').trim().toLowerCase();
+    renderGov();
   });
   document.getElementById('govReload').addEventListener('click', () => {
     vscode.postMessage({ type: 'reloadSkills' });
@@ -1946,6 +2068,7 @@ export class AiSettingsPanel {
       .split(',')
       .map(s => s.trim())
       .filter(Boolean);
+    setPrefsSaveError('');
     vscode.postMessage({
       type: 'updateAgentPrefs',
       prefs: {
@@ -1985,8 +2108,14 @@ export class AiSettingsPanel {
         currentVersion: document.getElementById('agentCurrentVersion').value.trim(),
       }
     });
-    agentDirty = false;
   }));
+
+  function setPrefsSaveError(message) {
+    document.querySelectorAll('[data-prefs-error]').forEach(el => {
+      el.textContent = message || '';
+      el.style.display = message ? 'block' : 'none';
+    });
+  }
 
   function renderAutoApproveRevoke(tools) {
     const host = document.getElementById('autoApproveRevokeList');
@@ -2069,8 +2198,9 @@ export class AiSettingsPanel {
     document.getElementById('agentDevServerUrl').value = agent.devServerUrl || '';
     document.getElementById('agentMaxParallel').value = agent.maxParallelRuns || 1;
     const groups = agent.toolGroups || [];
+    const shown = groups.length ? groups : ['browser', 'web'];
     document.querySelectorAll('[data-tool-group]').forEach(el => {
-      el.checked = groups.indexOf(el.getAttribute('data-tool-group')) >= 0;
+      el.checked = shown.indexOf(el.getAttribute('data-tool-group')) >= 0;
     });
     document.getElementById('agentSemanticIndex').value = agent.semanticIndex === 'off' ? 'off' : 'auto';
     document.getElementById('agentRetrieveRerank').checked = agent.retrieveRerank !== false;
@@ -2606,9 +2736,27 @@ export class AiSettingsPanel {
       });
       return;
     }
+    if (e.data.type === 'diskSaved') {
+      diskSaveError = e.data.ok ? '' : (e.data.error || 'Save failed.');
+      if (e.data.ok && e.data.id) govOpenId = e.data.id;
+      renderGov();
+      return;
+    }
+    if (e.data.type === 'prefsSaved') {
+      if (e.data.ok) {
+        agentDirty = false;
+        setPrefsSaveError('');
+      } else {
+        setPrefsSaveError(e.data.error || 'Save failed.');
+      }
+      return;
+    }
     if (e.data.type === 'state') {
       state = e.data.state;
       governance = e.data.governance || governance;
+      applied = e.data.applied || applied;
+      diskSkills = e.data.diskSkills || diskSkills;
+      diskRules = e.data.diskRules || diskRules;
       agent = e.data.agent || agent;
       if (e.data.calibrate) calibrateMeta = e.data.calibrate;
       if (e.data.modelContract) modelContract = e.data.modelContract;
@@ -2644,24 +2792,160 @@ export class AiSettingsPanel {
     });
   }
 
+  function matchesGovQuery(text) {
+    if (!govQuery) return true;
+    return String(text || '').toLowerCase().includes(govQuery);
+  }
+
+  function cardById(root, id) {
+    const cards = root.querySelectorAll('.card[data-id]');
+    for (let i = 0; i < cards.length; i++) {
+      if (cards[i].getAttribute('data-id') === id) return cards[i];
+    }
+    return null;
+  }
+
+  function bindCardToggle(card, id, openIdName) {
+    const head = card.querySelector('.card-head');
+    head.addEventListener('click', () => {
+      const open = card.classList.contains('collapsed');
+      if (openIdName === 'mcp') mcpOpenId = open ? id : '';
+      else govOpenId = open ? id : '';
+      const root = card.parentElement;
+      root.querySelectorAll('.card').forEach(other => {
+        const isOpen = other.getAttribute('data-id') === (openIdName === 'mcp' ? mcpOpenId : govOpenId);
+        other.classList.toggle('collapsed', !isOpen);
+      });
+    });
+  }
+
+  function diskOrigin(scope) {
+    if (scope === 'extension' || scope === 'system') return 'extension';
+    if (scope === 'user' || scope === 'global') return 'user';
+    return 'workspace';
+  }
+
+  function renderMcpApplied() {
+    const host = document.getElementById('mcpApplied');
+    if (!host) return;
+    const rows = (applied.mcp || []).filter(m => m.enabled);
+    host.textContent = rows.length
+      ? rows.map(m => m.name + ' (' + m.transport + ')').join(', ')
+      : 'None enabled.';
+  }
+
+  function readDiskCard(card, item, kind) {
+    const title = card.querySelector('[data-f="title"]').value.trim() || item.title;
+    const description = card.querySelector('[data-f="description"]').value.trim();
+    const content = card.querySelector('[data-f="content"]').value;
+    if (kind === 'skill') {
+      return {
+        type: 'diskSave',
+        kind: 'skill',
+        id: item.id,
+        title,
+        description,
+        content,
+        triggers: card.querySelector('[data-f="triggers"]').value.split(',').map(s => s.trim()).filter(Boolean),
+        enabled: item.enabled !== false,
+      };
+    }
+    return {
+      type: 'diskSave',
+      kind: 'rule',
+      id: item.id,
+      title,
+      description,
+      content,
+      alwaysApply: !!card.querySelector('[data-f="alwaysApply"]').checked,
+      globs: card.querySelector('[data-f="globs"]').value.split(',').map(s => s.trim()).filter(Boolean),
+      enabled: item.enabled !== false,
+    };
+  }
+
   function renderGov() {
     const hints = {
-      skills: 'Skills = playbooks when the task matches triggers.',
-      rules: 'Rules = always-on soft constraints in the system prompt.',
-      policies: 'Policies = approval / write-budget intent (params feed guardrails).',
-      guardrails: 'Guardrails = hard enforcement in the agent loop (can block tools).',
+      skills: 'Governance skills enter the prompt. Disk skills stay behind the skill tool until the agent calls skill.',
+      rules: 'Governance rules enter the prompt. Disk rules with alwaysApply also enter the prompt.',
+      policies: 'Enabled policies and what each one does in the loop.',
+      guardrails: 'Enabled guardrails and the gate each one enforces.',
     };
-    document.getElementById('govHint').textContent = hints[govKind] || '';
+    document.getElementById('govHint').textContent = diskSaveError || hints[govKind] || '';
     const root = document.getElementById('govList');
-    root.innerHTML = '';
-    const items = governance[govKind] || [];
-    if (!items.length) {
-      root.innerHTML = '<div class="empty">No items yet.</div>';
-      return;
-    }
-    items.forEach(item => {
+    const focusedId = focusedCardIdIn(root);
+    const keepCard = focusedId ? cardById(root, focusedId) : null;
+    clearChildrenExcept(root, keepCard);
+
+    const govItems = (governance[govKind] || []).filter(item => matchesGovQuery((item.title || '') + ' ' + (item.id || '') + ' ' + (item.description || '')));
+    const diskItems = govKind === 'skills'
+      ? diskSkills.filter(item => matchesGovQuery((item.title || '') + ' ' + (item.id || '') + ' ' + (item.description || '')))
+      : govKind === 'rules'
+        ? diskRules.filter(item => matchesGovQuery((item.title || '') + ' ' + (item.id || '') + ' ' + (item.description || '')))
+        : [];
+
+    diskItems.forEach(item => {
+      if (keepCard && item.id === focusedId) {
+        root.appendChild(keepCard);
+        return;
+      }
+      const kind = govKind === 'skills' ? 'skill' : 'rule';
+      const enabled = item.enabled !== false;
       const card = document.createElement('div');
-      card.className = 'card';
+      card.className = 'card' + (govOpenId === item.id ? '' : ' collapsed');
+      card.setAttribute('data-id', item.id);
+      card.innerHTML =
+        '<div class="card-head"><div class="title"></div>' +
+        '<span class="badge">' + diskOrigin(item.scope) + '</span>' +
+        '<span class="badge ' + (enabled ? 'on' : '') + '">' + (enabled ? 'On' : 'Off') + '</span></div>' +
+        '<div class="card-body">' +
+        '<div class="hint"></div>' +
+        '<div class="row"><label>Title</label><input data-f="title" /></div>' +
+        '<div class="row"><label>Description</label><input data-f="description" /></div>' +
+        (kind === 'skill' ? '<div class="row"><label>Triggers</label><input data-f="triggers" /></div>' : '') +
+        (kind === 'rule' ? '<div class="row"><label>Always apply</label><input data-f="alwaysApply" type="checkbox" /></div>' : '') +
+        (kind === 'rule' ? '<div class="row"><label>Globs</label><input data-f="globs" /></div>' : '') +
+        '<div class="row"><label>Content</label><textarea data-f="content"></textarea></div>' +
+        '<div class="actions">' +
+        '<button class="primary" data-act="save">Save</button>' +
+        '<button class="secondary" data-act="toggle">' + (enabled ? 'Disable' : 'Enable') + '</button>' +
+        '</div></div>';
+      card.querySelector('.title').textContent = item.title;
+      card.querySelector('.hint').textContent = kind === 'skill'
+        ? 'Body enters only when the agent calls skill.'
+        : (item.alwaysApply ? 'Enters the prompt.' : 'Loaded when a matching file is in play.');
+      card.querySelector('[data-f="title"]').value = item.title || '';
+      card.querySelector('[data-f="description"]').value = item.description || '';
+      card.querySelector('[data-f="content"]').value = item.content || '';
+      if (kind === 'skill') {
+        card.querySelector('[data-f="triggers"]').value = (item.triggers || []).join(', ');
+      } else {
+        card.querySelector('[data-f="alwaysApply"]').checked = !!item.alwaysApply;
+        card.querySelector('[data-f="globs"]').value = (item.globs || []).join(', ');
+      }
+      bindCardToggle(card, item.id, 'gov');
+      card.querySelector('[data-act="save"]').addEventListener('click', (ev) => {
+        ev.stopPropagation();
+        govOpenId = item.id;
+        vscode.postMessage(readDiskCard(card, item, kind));
+      });
+      card.querySelector('[data-act="toggle"]').addEventListener('click', (ev) => {
+        ev.stopPropagation();
+        govOpenId = item.id;
+        const next = readDiskCard(card, item, kind);
+        next.enabled = !enabled;
+        vscode.postMessage(next);
+      });
+      root.appendChild(card);
+    });
+
+    govItems.forEach(item => {
+      if (keepCard && item.id === focusedId) {
+        root.appendChild(keepCard);
+        return;
+      }
+      const card = document.createElement('div');
+      card.className = 'card' + (govOpenId === item.id ? '' : ' collapsed');
+      card.setAttribute('data-id', item.id);
       const params = item.params || {};
       const paramKeys = Object.keys(params);
       card.innerHTML =
@@ -2712,7 +2996,10 @@ export class AiSettingsPanel {
           paramsEl.appendChild(row);
         });
       }
-      card.querySelector('[data-act="save"]').addEventListener('click', () => {
+      bindCardToggle(card, item.id, 'gov');
+      card.querySelector('[data-act="save"]').addEventListener('click', (ev) => {
+        ev.stopPropagation();
+        govOpenId = item.id;
         const next = Object.assign({}, item);
         next.title = card.querySelector('[data-f="title"]').value.trim() || item.title;
         next.description = card.querySelector('[data-f="description"]').value.trim();
@@ -2737,17 +3024,27 @@ export class AiSettingsPanel {
         }
         vscode.postMessage({ type: 'govUpsert', item: next });
       });
-      card.querySelector('[data-act="toggle"]').addEventListener('click', () => {
+      card.querySelector('[data-act="toggle"]').addEventListener('click', (ev) => {
+        ev.stopPropagation();
+        govOpenId = item.id;
         vscode.postMessage({ type: 'govToggle', kind: item.kind, id: item.id, enabled: !item.enabled });
       });
       const resetBtn = card.querySelector('[data-act="reset"]');
-      if (resetBtn) resetBtn.addEventListener('click', () => vscode.postMessage({ type: 'govReset', kind: item.kind, id: item.id }));
+      if (resetBtn) resetBtn.addEventListener('click', (ev) => {
+        ev.stopPropagation();
+        vscode.postMessage({ type: 'govReset', kind: item.kind, id: item.id });
+      });
       const delBtn = card.querySelector('[data-act="delete"]');
-      if (delBtn) delBtn.addEventListener('click', () => {
+      if (delBtn) delBtn.addEventListener('click', (ev) => {
+        ev.stopPropagation();
         vscode.postMessage({ type: 'govDelete', kind: item.kind, id: item.id });
       });
       root.appendChild(card);
     });
+
+    if (!root.children.length) {
+      root.innerHTML = '<div class="empty">No items yet.</div>';
+    }
   }
 
   function focusedCardIdIn(root) {
@@ -2886,6 +3183,7 @@ export class AiSettingsPanel {
       ? ('Active: ' + active.name + ' · ' + state.activeModel)
       : 'No active model';
 
+    renderMcpApplied();
     const root = document.getElementById('servers');
     const focusedServerId = focusedCardIdIn(root);
     const keepServerId = focusedServerId && state.servers.some(s => s.id === focusedServerId)
@@ -3042,17 +3340,18 @@ export class AiSettingsPanel {
     document.getElementById('mcpEmpty').style.display = state.mcpServers.length ? 'none' : 'block';
     state.mcpServers.forEach(mcp => {
       if (keepMcpCard && mcp.id === keepMcpId) {
+        keepMcpCard.classList.toggle('collapsed', mcpOpenId !== mcp.id);
         mcpRoot.appendChild(keepMcpCard);
         return;
       }
 
       const card = document.createElement('div');
-      card.className = 'card';
+      card.className = 'card' + (mcpOpenId === mcp.id ? '' : ' collapsed');
       card.setAttribute('data-id', mcp.id);
       card.innerHTML = \`
         <div class="card-head">
           <div class="title"></div>
-          <span class="badge \${mcp.enabled ? 'on' : ''}">\${mcp.enabled ? 'Enabled' : 'Disabled'}</span>
+          <span class="badge \${mcp.enabled ? 'on' : ''}">\${mcp.enabled ? 'On' : 'Off'}</span>
         </div>
         <div class="card-body">
           <div class="row"><label>Name</label><input data-f="name" /></div>
@@ -3063,10 +3362,10 @@ export class AiSettingsPanel {
             </select>
           </div>
           <div class="row"><label>Command</label><input data-f="command" placeholder="npx / node / uvx" /></div>
-          <div class="row"><label>Args</label><input data-f="args" placeholder="-y package ..." /></div>
+          <div class="row"><label>Args</label><textarea class="lines" data-f="args" placeholder="one argument per line"></textarea></div>
           <div class="row"><label>URL</label><input data-f="url" placeholder="http://127.0.0.1:3000/mcp" /></div>
           <div class="row"><label>API key</label><input data-f="apiKey" type="password" placeholder="Optional for HTTP" /></div>
-          <div class="row"><label>Env</label><input data-f="env" placeholder="KEY=value KEY2=value2" /></div>
+          <div class="row"><label>Env</label><textarea class="lines" data-f="env" placeholder="KEY=value"></textarea></div>
           <div class="actions">
             <button class="primary" data-act="save">Save</button>
             <button class="secondary" data-act="toggle">\${mcp.enabled ? 'Disable' : 'Enable'}</button>
@@ -3077,10 +3376,11 @@ export class AiSettingsPanel {
       card.querySelector('[data-f="name"]').value = mcp.name || '';
       card.querySelector('[data-f="transport"]').value = mcp.transport || (mcp.url ? 'http' : 'stdio');
       card.querySelector('[data-f="command"]').value = mcp.command || '';
-      card.querySelector('[data-f="args"]').value = (mcp.args || []).join(' ');
+      card.querySelector('[data-f="args"]').value = (mcp.args || []).join('\\n');
       card.querySelector('[data-f="url"]').value = mcp.url || '';
       card.querySelector('[data-f="apiKey"]').value = mcp.apiKey || '';
       card.querySelector('[data-f="env"]').value = envToString(mcp.env);
+      bindCardToggle(card, mcp.id, 'mcp');
 
       const persistMcp = () => {
         vscode.postMessage({ type: 'updateMcp', server: readMcp(card, mcp) });
@@ -3124,26 +3424,36 @@ export class AiSettingsPanel {
       name: card.querySelector('[data-f="name"]').value.trim() || prev.name,
       transport,
       command: card.querySelector('[data-f="command"]').value.trim(),
-      args: card.querySelector('[data-f="args"]').value.trim().split(/\\s+/).filter(Boolean),
+      args: parseArgsClient(card.querySelector('[data-f="args"]').value),
       url: card.querySelector('[data-f="url"]').value.trim(),
       apiKey: card.querySelector('[data-f="apiKey"]').value,
-      env: parseEnvClient(card.querySelector('[data-f="env"]').value.trim()),
+      env: parseEnvClient(card.querySelector('[data-f="env"]').value),
       enabled: prev.enabled,
     };
   }
 
+  function parseArgsClient(text) {
+    const raw = String(text || '');
+    if (raw.indexOf('\\n') >= 0) {
+      return raw.split(/\\r?\\n/).map(s => s.trim()).filter(Boolean);
+    }
+    return raw.trim().split(/\\s+/).filter(Boolean);
+  }
+
   function parseEnvClient(text) {
     const env = {};
-    text.split(/\\s+/).filter(Boolean).forEach(pair => {
+    const raw = String(text || '');
+    const parts = raw.indexOf('\\n') >= 0 ? raw.split(/\\r?\\n/) : raw.trim().split(/\\s+/);
+    parts.map(s => s.trim()).filter(Boolean).forEach(pair => {
       const i = pair.indexOf('=');
-      if (i > 0) env[pair.slice(0, i)] = pair.slice(i + 1);
+      if (i > 0) env[pair.slice(0, i).trim()] = pair.slice(i + 1);
     });
     return env;
   }
 
   function envToString(env) {
     if (!env) return '';
-    return Object.entries(env).map(([k, v]) => k + '=' + v).join(' ');
+    return Object.entries(env).map(([k, v]) => k + '=' + v).join('\\n');
   }
 
   vscode.postMessage({ type: 'ready' });

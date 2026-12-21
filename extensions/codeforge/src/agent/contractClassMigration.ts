@@ -5,6 +5,7 @@
 
 import * as fs from 'fs';
 import * as vscode from 'vscode';
+import { readAiPref } from '../settings/agentPrefs';
 import {
 	loadModelProfile,
 	profileFilePath,
@@ -27,7 +28,7 @@ export function migrateWeakModelModeToContractClass(
 	servers: ServerModels[]
 ): void {
 	if (context.globalState.get<boolean>(MIGRATED_KEY)) return;
-	const raw = vscode.workspace.getConfiguration('codeforge.ai').get('weakModelMode');
+	const raw = readAiPref<unknown>('weakModelMode', 'off');
 	const choice: ContractClassChoice = legacyWeakModeToContractClass(raw);
 	if (choice === 'weak') {
 		for (const server of servers) {

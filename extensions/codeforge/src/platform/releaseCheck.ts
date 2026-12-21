@@ -4,6 +4,7 @@
  */
 
 import * as vscode from 'vscode';
+import { readUpdatePref } from '../settings/agentPrefs';
 
 const SKIPPED_VERSION_KEY = 'codeforge.update.skippedVersion';
 const USER_AGENT = 'CodeForge';
@@ -78,21 +79,20 @@ export type ReleaseCheckOptions = {
 };
 
 function readUpdateConfig() {
-	const cfg = vscode.workspace.getConfiguration('codeforge.update');
 	const ext = vscode.extensions.getExtension('kortexio.codeforge');
 	const pkgVersion =
 		(ext?.packageJSON as { version?: string } | undefined)?.version ||
-		cfg.get<string>('currentVersion') ||
+		readUpdatePref<string>('currentVersion', '') ||
 		'0.0.0';
-	const currentVersion = (cfg.get<string>('currentVersion') || '').trim() || pkgVersion;
+	const currentVersion = (readUpdatePref<string>('currentVersion', '') || '').trim() || pkgVersion;
 	const githubRepo =
-		(cfg.get<string>('githubRepo') || '').trim() ||
+		(readUpdatePref<string>('githubRepo', '') || '').trim() ||
 		defaultGithubRepo(vscode.env.appName);
-	const apiBaseUrl = (cfg.get<string>('apiBaseUrl') || 'https://api.github.com').replace(
+	const apiBaseUrl = (readUpdatePref<string>('apiBaseUrl', 'https://api.github.com') || 'https://api.github.com').replace(
 		/\/$/,
 		''
 	);
-	const downloadUrl = (cfg.get<string>('downloadUrl') || '').trim();
+	const downloadUrl = (readUpdatePref<string>('downloadUrl', '') || '').trim();
 	return { currentVersion, githubRepo, apiBaseUrl, downloadUrl };
 }
 
@@ -174,8 +174,7 @@ export async function checkForAppUpdate(
 
 /** Delayed startup check when codeforge.update.checkOnStartup !== false. */
 export function scheduleStartupUpdateCheck(context: vscode.ExtensionContext): void {
-	const cfg = vscode.workspace.getConfiguration('codeforge.update');
-	if (cfg.get<boolean>('checkOnStartup') === false) return;
+	if (readUpdatePref<boolean>('checkOnStartup', true) === false) return;
 	const timer = setTimeout(() => {
 		void checkForAppUpdate({ context, interactive: false });
 	}, 3000);

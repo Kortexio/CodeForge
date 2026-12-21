@@ -53,4 +53,15 @@ describe('extension settings surface', () => {
 		expect(panel).toContain("type: 'generateInstructions'");
 		expect(panel).toContain("type: 'checkForUpdates'");
 	});
+
+	it('keeps governance and MCP cards collapsed until opened, with editable fields', () => {
+		expect(panel).toContain("card.className = 'card' + (govOpenId === item.id ? '' : ' collapsed')");
+		expect(panel).toContain("card.className = 'card' + (mcpOpenId === mcp.id ? '' : ' collapsed')");
+		expect(panel).toContain("type: 'diskSave'");
+		expect(panel).toContain('data-act="toggle"');
+		expect(panel).toContain('<textarea class="lines" data-f="args"');
+		expect(panel).toContain('<textarea class="lines" data-f="env"');
+		expect(panel).toContain('textarea.lines');
+		expect(panel).toContain('overflow: auto');
+	});
 });

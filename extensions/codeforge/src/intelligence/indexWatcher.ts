@@ -3,6 +3,7 @@
  */
 
 import * as vscode from 'vscode';
+import { readAiPref } from '../settings/agentPrefs';
 import { canRunBackgroundEmbeddings } from './embeddingGate';
 import { hasEmbeddingsEndpoint } from './embeddings';
 import {
@@ -27,7 +28,7 @@ const indexReadyEmitter = new vscode.EventEmitter<{ indexed: number; embedded: n
 export const onWorkspaceIndexReady = indexReadyEmitter.event;
 
 function semanticIndexMode(): 'auto' | 'off' {
-	const v = vscode.workspace.getConfiguration('codeforge.ai').get<string>('semanticIndex');
+	const v = readAiPref<string>('semanticIndex', 'auto');
 	return v === 'off' ? 'off' : 'auto';
 }
 

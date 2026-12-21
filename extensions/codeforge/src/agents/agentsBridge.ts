@@ -12,6 +12,7 @@
 import * as vscode from 'vscode';
 import type { AgentActivityEvent } from '../agent/agentLoop';
 import type { AiSettingsStore } from '../settings/aiSettingsStore';
+import { readAiPref, writeAiPrefs } from '../settings/agentPrefs';
 import type { PermissionLevel } from '../policy/approvalPolicy';
 import type { ChatViewProvider } from '../views/chatView';
 import {
@@ -272,7 +273,7 @@ export function registerAgentsBridge(
 	const harnessState = (): AgentsHarnessState => ({
 		mode: chatView.getMode(),
 		permission: chatView.getPermissions(),
-		fullAgentFreedom: vscode.workspace.getConfiguration('codeforge.ai').get<boolean>('fullAgentFreedom') === true,
+		fullAgentFreedom: readAiPref<boolean>('fullAgentFreedom', false) === true,
 		...listAgentsModels(store),
 	});
 
@@ -295,9 +296,7 @@ export function registerAgentsBridge(
 			return harnessState();
 		}),
 		vscode.commands.registerCommand('codeforge.agents.setFullAgentFreedom', async (enabled: unknown) => {
-			await vscode.workspace
-				.getConfiguration('codeforge.ai')
-				.update('fullAgentFreedom', enabled === true, vscode.ConfigurationTarget.Global);
+			await writeAiPrefs({ fullAgentFreedom: enabled === true });
 			return harnessState();
 		})
 	);

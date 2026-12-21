@@ -4,6 +4,7 @@
  */
 
 import * as vscode from 'vscode';
+import { readAiPref, writeAiPrefs } from '../settings/agentPrefs';
 
 const GLOBAL_KEY = 'codeforge.ai.approvals.always';
 const EDITS_ALWAYS_KEY = 'codeforge.ai.approvals.editsAlways';
@@ -40,24 +41,20 @@ export class ApprovalPolicy {
 
 	constructor(private readonly context: vscode.ExtensionContext) {}
 
-	private cfg() {
-		return vscode.workspace.getConfiguration('codeforge.ai');
-	}
-
 	globalAllowAllEnabled(): boolean {
-		if (this.cfg().get<boolean>('allowAll') === true) return true;
-		if (this.cfg().get<boolean>('fullAgentFreedom') === true) return true;
+		if (readAiPref<boolean>('allowAll', false) === true) return true;
+		if (readAiPref<boolean>('fullAgentFreedom', false) === true) return true;
 		return false;
 	}
 
 	private alwaysAllowed(): Set<string> {
-		const fromConfig = this.cfg().get<string[]>('autoApprove') ?? [];
+		const fromConfig = readAiPref<string[]>('autoApprove', []) ?? [];
 		return new Set(fromConfig.map(normalizeTool));
 	}
 
 	/** Setting or persisted "always allow all file edits". */
 	autoApproveEditsEnabled(): boolean {
-		if (this.cfg().get<boolean>('autoApproveEdits') === true) {
+		if (readAiPref<boolean>('autoApproveEdits', false) === true) {
 			return true;
 		}
 		return false;
@@ -65,7 +62,7 @@ export class ApprovalPolicy {
 
 	/** Setting or family key `browser` in autoApprove. */
 	autoApproveBrowserEnabled(): boolean {
-		if (this.cfg().get<boolean>('autoApproveBrowser') !== false) {
+		if (readAiPref<boolean>('autoApproveBrowser', true) !== false) {
 			return true;
 		}
 		const always = this.alwaysAllowed();
@@ -110,15 +107,14 @@ export class ApprovalPolicy {
 		}
 
 		this.sessionAllowed.add(key);
-		const cfg = this.cfg();
-		const current = cfg.get<string[]>('autoApprove') ?? [];
+		const current = readAiPref<string[]>('autoApprove', []) ?? [];
 		if (!current.map(normalizeTool).includes(key)) {
-			await cfg.update('autoApprove', [...current, key], vscode.ConfigurationTarget.Global);
+			await writeAiPrefs({ autoApprove: [...current, key] });
 		}
 	}
 
 	async setGlobalAllowAll(enabled: boolean): Promise<void> {
-		await this.cfg().update('allowAll', enabled, vscode.ConfigurationTarget.Global);
+		await writeAiPrefs({ allowAll: enabled });
 		if (enabled) {
 			await this.allowAutoSession();
 		} else {
@@ -133,9 +129,10 @@ export class ApprovalPolicy {
 			this.sessionAllowed.add(t);
 		}
 		if (scope === 'always') {
-			await this.cfg().update('autoApproveEdits', true, vscode.ConfigurationTarget.Global);
-			const next = Array.from(new Set([...this.alwaysAllowed(), ...EDIT_TOOLS]));
-			await this.cfg().update('autoApprove', Array.from(next), vscode.ConfigurationTarget.Global);
+			await writeAiPrefs({
+				autoApproveEdits: true,
+				autoApprove: Array.from(new Set([...this.alwaysAllowed(), ...EDIT_TOOLS])),
+			});
 		}
 	}
 
@@ -147,11 +144,12 @@ export class ApprovalPolicy {
 			this.sessionAllowed.add(t);
 		}
 		if (scope === 'always') {
-			await this.cfg().update('autoApproveBrowser', true, vscode.ConfigurationTarget.Global);
-			const next = Array.from(
-				new Set([...this.alwaysAllowed(), BROWSER_FAMILY, ...BROWSER_TOOLS])
-			);
-			await this.cfg().update('autoApprove', Array.from(next), vscode.ConfigurationTarget.Global);
+			await writeAiPrefs({
+				autoApproveBrowser: true,
+				autoApprove: Array.from(
+					new Set([...this.alwaysAllowed(), BROWSER_FAMILY, ...BROWSER_TOOLS])
+				),
+			});
 		}
 	}
 
@@ -171,7 +169,7 @@ export class ApprovalPolicy {
 	/** Composer permission chip level (does not replace Ask mode). */
 	getPermissionLevel(_mode?: string): PermissionLevel {
 		if (this.globalAllowAllEnabled()) return 'allowAll';
-		const preview = this.cfg().get<boolean>('previewEdits') === true;
+		const preview = readAiPref<boolean>('previewEdits', false) === true;
 		if (preview) return 'assisted';
 		return 'default';
 	}
@@ -181,19 +179,17 @@ export class ApprovalPolicy {
 	 * Default/Assisted/Allow all — Auto is no longer a mode).
 	 */
 	async applyPermissionLevel(level: PermissionLevel): Promise<'agent'> {
-		const cfg = this.cfg();
 		if (level === 'allowAll') {
-			await cfg.update('allowAll', true, vscode.ConfigurationTarget.Global);
-			await cfg.update('previewEdits', false, vscode.ConfigurationTarget.Global);
+			await writeAiPrefs({ allowAll: true, previewEdits: false });
 			await this.allowAutoSession();
 			return 'agent';
 		}
-		await cfg.update('allowAll', false, vscode.ConfigurationTarget.Global);
+		await writeAiPrefs({ allowAll: false });
 		this.clearSession();
 		if (level === 'assisted') {
-			await cfg.update('previewEdits', true, vscode.ConfigurationTarget.Global);
+			await writeAiPrefs({ previewEdits: true });
 		} else {
-			await cfg.update('previewEdits', false, vscode.ConfigurationTarget.Global);
+			await writeAiPrefs({ previewEdits: false });
 		}
 		return 'agent';
 	}
@@ -208,12 +204,12 @@ export class ApprovalPolicy {
 		const key = normalizeTool(tool);
 		this.sessionAllowed.delete(key);
 		const next = Array.from(this.alwaysAllowed()).filter(t => t !== key);
-		await this.cfg().update('autoApprove', next, vscode.ConfigurationTarget.Global);
+		await writeAiPrefs({ autoApprove: next });
 	}
 
 	async revokeAllEditsAlways(): Promise<void> {
 		this.sessionAllowAllEdits = false;
-		await this.cfg().update('autoApproveEdits', false, vscode.ConfigurationTarget.Global);
+		await writeAiPrefs({ autoApproveEdits: false });
 		for (const t of EDIT_TOOLS) {
 			await this.revokeAlways(t);
 		}
@@ -221,7 +217,7 @@ export class ApprovalPolicy {
 
 	async revokeAllBrowserAlways(): Promise<void> {
 		this.sessionAllowAllBrowser = false;
-		await this.cfg().update('autoApproveBrowser', false, vscode.ConfigurationTarget.Global);
+		await writeAiPrefs({ autoApproveBrowser: false });
 		await this.revokeAlways(BROWSER_FAMILY);
 		for (const t of BROWSER_TOOLS) {
 			await this.revokeAlways(t);
@@ -229,11 +225,11 @@ export class ApprovalPolicy {
 	}
 
 	async revokeAllPermissions(): Promise<void> {
-		await this.cfg().update('allowAll', false, vscode.ConfigurationTarget.Global);
+		await writeAiPrefs({ allowAll: false });
 		await this.revokeAllEditsAlways();
 		await this.revokeAllBrowserAlways();
 		this.clearSession();
-		await this.cfg().update('autoApprove', [], vscode.ConfigurationTarget.Global);
+		await writeAiPrefs({ autoApprove: [] });
 	}
 
 	/** Move legacy globalState approval lists into workspace settings once. */
@@ -242,14 +238,13 @@ export class ApprovalPolicy {
 
 		const fromState = this.context.globalState.get<string[]>(GLOBAL_KEY) ?? [];
 		const editsAlways = this.context.globalState.get<boolean>(EDITS_ALWAYS_KEY) === true;
-		const cfg = this.cfg();
-		const current = cfg.get<string[]>('autoApprove') ?? [];
+		const current = readAiPref<string[]>('autoApprove', []) ?? [];
 		const merged = Array.from(new Set([...current, ...fromState].map(normalizeTool)));
 		if (merged.length) {
-			await cfg.update('autoApprove', merged, vscode.ConfigurationTarget.Global);
+			await writeAiPrefs({ autoApprove: merged });
 		}
 		if (editsAlways) {
-			await cfg.update('autoApproveEdits', true, vscode.ConfigurationTarget.Global);
+			await writeAiPrefs({ autoApproveEdits: true });
 		}
 		await this.context.globalState.update(GLOBAL_KEY, undefined);
 		await this.context.globalState.update(EDITS_ALWAYS_KEY, undefined);

@@ -3,7 +3,7 @@
  * The per-turn grant is skipped when Allow all is on (see ApprovalPolicy.globalAllowAllEnabled).
  */
 
-import * as vscode from 'vscode';
+import { readAiPref } from '../settings/agentPrefs';
 import { isApprovalDialogOpen } from '../ui/approvalDialog';
 
 /** Turn ids granted this desktop session. Each run has its own id, so one run's grant never covers another. */
@@ -31,7 +31,7 @@ export function computerChannelOpen(): boolean {
 		return false;
 	}
 	try {
-		if (vscode.workspace.getConfiguration('codeforge.ai').get<boolean>('computerInteractive') === false) {
+		if (readAiPref<boolean>('computerInteractive', true) === false) {
 			return false;
 		}
 	} catch {

@@ -11,6 +11,7 @@ import { readFileSync } from 'fs';
 import * as fs from 'fs/promises';
 import * as path from 'path';
 import { aiSettingsFile, ensureDir, homeRoot } from '../storage/paths';
+import { readAiPref, writeAiPrefs } from './agentPrefs';
 import { readSettingsFromProfileDbs } from './settingsProfileImport';
 import {
 	loadMcpSecrets,
@@ -720,10 +721,9 @@ export class AiSettingsStore {
 	 * a key or base URL. Never invent a fake OpenAI/gpt-4o server on first run.
 	 */
 	private seedFromLegacySettings(): AiSettingsState {
-		const cfg = vscode.workspace.getConfiguration('codeforge.ai');
-		const apiKey = (cfg.get<string>('apiKey') ?? '').trim();
-		const baseUrl = (cfg.get<string>('baseUrl') ?? '').trim();
-		const kind = (cfg.get<string>('provider') as ServerKind) || 'openai';
+		const apiKey = readAiPref<string>('apiKey', '').trim();
+		const baseUrl = readAiPref<string>('baseUrl', '').trim();
+		const kind = (readAiPref<string>('provider', 'openai') as ServerKind) || 'openai';
 
 		// Only migrate when the user actually configured something.
 		if (!apiKey && !baseUrl) {
@@ -732,7 +732,7 @@ export class AiSettingsStore {
 			return empty;
 		}
 
-		const model = (cfg.get<string>('model') ?? '').trim();
+		const model = readAiPref<string>('model', '').trim();
 		const server: AiServer = {
 			id: randomUUID(),
 			name: kindLabel(kind),
@@ -783,32 +783,16 @@ export class AiSettingsStore {
 
 	private async syncActiveToWorkspaceSettings(state: AiSettingsState): Promise<void> {
 		const server = state.servers.find(s => s.id === state.activeServerId);
-		const cfg = vscode.workspace.getConfiguration('codeforge.ai');
-		// Many codeforge.ai.* keys are included:false (unregistered in this host).
-		// Never let a failed mirror abort save or re-trigger the settings change loop.
-		const mirror = async (key: string, value: unknown): Promise<void> => {
-			try {
-				await cfg.update(key, value, vscode.ConfigurationTarget.Global);
-			} catch {
-				/* included:false — leave AI settings.json as source of truth */
-			}
-		};
 		if (!server) {
-			await Promise.all([
-				mirror('provider', 'openai'),
-				mirror('baseUrl', ''),
-				mirror('apiKey', ''),
-				mirror('model', ''),
-			]);
+			await writeAiPrefs({ provider: 'openai', baseUrl: '', apiKey: '', model: '' });
 			return;
 		}
-		await Promise.all([
-			mirror('provider', server.kind),
-			mirror('baseUrl', server.baseUrl),
-			mirror('apiKey', ''),
-			mirror('model', state.activeModel ?? server.models[0] ?? ''),
-			// Prefer server.numCtx; skip contextBudget mirror (unregistered + redundant).
-		]);
+		await writeAiPrefs({
+			provider: server.kind,
+			baseUrl: server.baseUrl,
+			apiKey: '',
+			model: state.activeModel ?? server.models[0] ?? '',
+		});
 	}
 }
 

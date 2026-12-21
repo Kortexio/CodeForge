@@ -541,7 +541,7 @@
             ]
           },
           "default": [],
-          "description": "Optional tool groups on top of Agent CORE (git, wiki, media, notebook, navigation, files, web, browser, computer, system, interaction, windows_admin). system = processes, live metrics/event log, clipboard. interaction = notify_user and ask_user. windows_admin = registry, services, Task Scheduler, winget, local accounts, run as Administrator. Allow all covers these tools. Empty = CORE only."
+          "description": "Optional tool groups on top of Agent CORE (git, wiki, media, notebook, navigation, files, web, browser, computer, system, interaction, windows_admin). system = processes, live metrics/event log, clipboard. interaction = notify_user and ask_user. windows_admin = registry, services, Task Scheduler, winget, local accounts, run as Administrator. Allow all covers these tools. Empty = CORE plus browser and web on an Agent build. An explicit list that omits web or browser turns that group off."
         },
         "codeforge.ai.browserHeadless": {
           "included": false,

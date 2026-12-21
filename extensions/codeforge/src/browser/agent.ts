@@ -5,6 +5,7 @@
 
 import * as fs from 'fs/promises';
 import * as vscode from 'vscode';
+import { readAiPref } from '../settings/agentPrefs';
 import { getArtifactStore } from '../storage/artifacts';
 import { describeScreenshotPng } from './frameStats';
 import {
@@ -44,7 +45,7 @@ export interface BrowserSnapshot {
 export function browserHeadless(): boolean {
 	if (headlessFromEnv()) return true;
 	try {
-		return vscode.workspace.getConfiguration('codeforge.ai').get<boolean>('browserHeadless') === true;
+		return readAiPref<boolean>('browserHeadless', false) === true;
 	} catch {
 		return false;
 	}

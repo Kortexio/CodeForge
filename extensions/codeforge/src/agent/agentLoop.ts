@@ -4,6 +4,7 @@
 
 import * as path from 'path';
 import * as vscode from 'vscode';
+import { readAiPref } from '../settings/agentPrefs';
 import { inspectFlagRefusal } from '../bridge/shellPrep';
 import { VSCodeAIBridge } from '../bridge/vscodeBridge';
 import { createScratchDir, isInsideScratch, removeScratchDir } from '../bridge/scratchDir';
@@ -61,6 +62,13 @@ import {
 	toWireToolArguments,
 } from './toolHistory';
 import {
+	assembleProtocolHistory,
+	fitHistoryToPromptBudget,
+	textHistoryForCompaction,
+	tracesForPriorContext,
+	type ProtocolHistoryMessage,
+} from './protocolHistory';
+import {
 	applySoftThinkSwitch,
 	llmSamplingOptions,
 	shouldDisableThinking,
@@ -115,6 +123,7 @@ import { getGovernanceStore } from '../governance/governanceStore';
 import { GuardrailSession } from '../governance/guardrailEngine';
 import { decideGates, enabledGates, getGateRegistry, type GateSession } from '../governance/gateRegistry';
 import { getSkillsRules, skillsMatchingHints } from '../skills/skillsRulesLoader';
+import { formatAlwaysApplyDiskRules } from '../settings/appliedCatalog';
 import { applyGoalToTask } from '../sessions/sessionGoal';
 import { findCustomAgent } from './customAgents';
 import {
@@ -528,7 +537,7 @@ function getContextBudget(override?: number): number {
 	if (typeof override === 'number' && override >= 2048) {
 		return Math.floor(override);
 	}
-	const n = vscode.workspace.getConfiguration('codeforge.ai').get<number>('contextBudget');
+	const n = readAiPref<number>('contextBudget', 32768);
 	return n && n >= 2048 ? n : 32768;
 }
 
@@ -538,7 +547,7 @@ function outputTokenReserve(budget: number, maxTokens = 8192): number {
 }
 
 /** Effective prompt budget after reserving space for the completion. */
-function promptTokenBudget(budget: number, maxTokens = 8192): number {
+export function promptTokenBudget(budget: number, maxTokens = 8192): number {
 	return Math.max(2048, budget - outputTokenReserve(budget, maxTokens));
 }
 
@@ -548,7 +557,7 @@ function completionMaxTokens(budget: number): number {
 	return 8192;
 }
 
-function toolResultCharCap(budget: number, leanExplore = false): number {
+export function toolResultCharCap(budget: number, leanExplore = false): number {
 	const usable = promptTokenBudget(budget);
 	const soft = Math.floor(usable * 0.16);
 	const ceiling = leanExplore
@@ -2069,8 +2078,11 @@ export interface AgentActivityEvent {
 }
 
 export interface AgentHistoryMessage {
-	role: 'user' | 'assistant';
+	role: 'user' | 'assistant' | 'tool';
 	content: string;
+	tool_call_id?: string;
+	name?: string;
+	tool_calls?: ToolCall[];
 }
 
 export type AgentSamplingOptions = {
@@ -2355,10 +2367,8 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 		charBudget: 1800,
 		contractClass,
 	});
-	const devServerUrl = vscode.workspace
-		.getConfiguration('codeforge.ai')
-		.get<string>('devServerUrl')
-		?.trim();
+	const diskRulesSection = formatAlwaysApplyDiskRules(getSkillsRules().listRules(), 1800);
+	const devServerUrl = readAiPref<string>('devServerUrl', '').trim();
 
 	const statusQuestion = isStatusQuestion(opts.task);
 	if (statusQuestion) {
@@ -2370,7 +2380,7 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 	const experimentOn = !!checksLock && !opts.coachMode;
 
 	const configToolGroupsEarly =
-		vscode.workspace.getConfiguration('codeforge.ai').get<string[]>('toolGroups') ?? [];
+		readAiPref<string[]>('toolGroups', []) ?? [];
 	const modeToolGroupsEarly = agentMode?.toolGroups ?? [];
 	const agentBuild =
 		!opts.planMode && !opts.askMode && !opts.exploreOnly && !opts.coachMode && !statusQuestion;
@@ -2510,6 +2520,7 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 			: '',
 		agentsMdSection,
 		governanceSection,
+		diskRulesSection,
 		forcedSkillSection,
 		learnedHarnessBlock(learnedHarness, runStamp.contract),
 		mcpHint,
@@ -2526,14 +2537,25 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 		const { content: withoutThink } = splitThinkContent(raw);
 		return withoutThink || '(no answer was given for this turn)';
 	};
-	const history = (opts.history ?? [])
-		.filter(m => m.content?.trim())
+	const visibleHistory = (opts.history ?? [])
+		.filter(m => m.role === 'user' || m.role === 'assistant')
 		.filter(m => !(m.role === 'assistant' && isHarnessAckEcho(m.content)))
-		.slice(-16)
-		.map(m => ({
-			role: m.role,
-			content: clipData(sanitizeHistoryContent(m.role, m.content.trim()), 6000),
-		}));
+		.map(m => {
+			const raw = typeof m.content === 'string' ? m.content : '';
+			if (m.role === 'assistant' && m.tool_calls?.length) {
+				const { content: withoutThink } = splitThinkContent(raw);
+				return { role: 'assistant' as const, content: withoutThink };
+			}
+			return {
+				role: m.role as 'user' | 'assistant',
+				content: sanitizeHistoryContent(m.role as 'user' | 'assistant', raw),
+			};
+		});
+	const storedProtocol =
+		!opts.isolated && opts.sessionId && opts.sessionStore
+			? opts.sessionStore.get(opts.sessionId)?.toolProtocol ?? []
+			: [];
+	const history: ProtocolHistoryMessage[] = assembleProtocolHistory(visibleHistory, storedProtocol);
 
 	let facts: StableFacts = emptyStableFacts();
 	if (opts.sessionId && opts.sessionStore) {
@@ -2562,6 +2584,8 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 	const lean = await buildLeanContextPacket({
 		workspaceRoot: opts.workspaceRoot,
 		model: opts.model,
+		sessionId: opts.sessionId,
+		statusQuestion,
 	});
 	opts.onContextBadge?.(lean.badge);
 	opts.onActivity?.({
@@ -2582,7 +2606,7 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 
 	let messages: ChatMessage[] = [
 		{ role: 'system', content: system },
-		...history,
+		...(history as ChatMessage[]),
 		{
 			role: 'user',
 			content: buildUserContent(
@@ -2591,6 +2615,61 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 			),
 		},
 	];
+	let protocolWrite: Promise<void> = Promise.resolve();
+	const protocolContent = (content: ChatMessage['content']): string => {
+		if (typeof content === 'string') return content;
+		if (Array.isArray(content)) {
+			return content.map(part => (part.type === 'text' ? part.text : '')).join('');
+		}
+		return '';
+	};
+	const noteProtocol = (message: ChatMessage): void => {
+		if (opts.isolated || !opts.sessionId || !opts.sessionStore) return;
+		const toolTurn = message.role === 'tool';
+		const callTurn = message.role === 'assistant' && (message.tool_calls?.length ?? 0) > 0;
+		if (!toolTurn && !callTurn) return;
+		const entry = {
+			turn: opts.turnIndex ?? 0,
+			role: toolTurn ? ('tool' as const) : ('assistant' as const),
+			content: protocolContent(message.content),
+			toolCallId: message.tool_call_id,
+			name: message.name,
+			toolCalls: message.tool_calls,
+		};
+		const store = opts.sessionStore;
+		const sessionId = opts.sessionId;
+		protocolWrite = protocolWrite.then(() => store.appendProtocol(sessionId, entry)).catch(() => undefined);
+	};
+	const bindProtocolPush = (rows: ChatMessage[]): void => {
+		const push = rows.push.bind(rows);
+		rows.push = (...items: ChatMessage[]) => {
+			const length = push(...items);
+			for (const item of items) noteProtocol(item);
+			return length;
+		};
+	};
+	const replaceMessages = (rows: ChatMessage[]): void => {
+		messages = rows;
+		bindProtocolPush(messages);
+	};
+	bindProtocolPush(messages);
+	const flushProtocol = async (): Promise<void> => {
+		await protocolWrite;
+	};
+	const closeOpenToolCalls = async (reason: string): Promise<void> => {
+		let owner: ChatMessage | undefined;
+		for (let i = messages.length - 1; i >= 0; i--) {
+			if (messages[i].role === 'assistant' && messages[i].tool_calls?.length) {
+				owner = messages[i];
+				break;
+			}
+			if (messages[i].role === 'user') break;
+		}
+		if (owner?.tool_calls?.length) {
+			ensureToolResultsForCalls(messages, owner.tool_calls, reason);
+		}
+		await flushProtocol();
+	};
 
 	sm.transition('executing');
 	trace?.state?.('executing');
@@ -2655,7 +2734,7 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 	const turnStartMs = Date.now();
 	let modelCallSeq = 0;
 	const protectExistingTests =
-		vscode.workspace.getConfiguration('codeforge.ai').get<boolean>('protectExistingTests') !== false;
+		readAiPref<boolean>('protectExistingTests', true) !== false;
 	/** Test paths already classified as pre-existing (true) or new this turn (false). */
 	const testExistedAtStart = new Map<string, boolean>();
 	/** Content of each file before its first mutation this turn ('' when it did not exist). */
@@ -2953,15 +3032,20 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 	const priorSession =
 		opts.sessionId && opts.sessionStore && !opts.isolated ? opts.sessionStore.get(opts.sessionId) : undefined;
 	const priorTraces = priorSession?.toolTraces ?? [];
+	const priorProtocol = priorSession?.toolProtocol ?? [];
+	const tracesForPrior = tracesForPriorContext(priorTraces, priorProtocol);
 	const contextTokens = getContextBudget(opts.numCtx);
 	const memoryCap = memoryBlocksCharBudget(contextTokens);
 	const priorShare = Math.min(priorTranscriptCharBudget(contextTokens), Math.floor(memoryCap * 0.55));
-	const priorTranscript = buildPriorAgentTranscript(
-		priorTraces,
+	let priorTranscript = buildPriorAgentTranscript(
+		tracesForPrior,
 		priorShare,
 		contextTokens,
 		priorSession?.rollingSummary
 	);
+	if (!priorTranscript && priorTraces.length && priorSession?.rollingSummary?.trim()) {
+		priorTranscript = `### Rolling summary\n${clipData(priorSession.rollingSummary.trim(), 1500)}`;
+	}
 	let recordsBlock = '';
 	let envBlock = '';
 	if (opts.workspaceRoot && !opts.isolated) {
@@ -3086,7 +3170,7 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 	const contextBudget = getContextBudget(opts.numCtx);
 	let toolCap = toolResultCharCap(contextBudget);
 	const exploreSubagentOn =
-		vscode.workspace.getConfiguration('codeforge.ai').get<boolean>('exploreSubagent') === true;
+		readAiPref<boolean>('exploreSubagent', false) === true;
 	const mcpAvailable = mcpAvailableEarly;
 	const frozenSkillCatalog = formatSkillCatalogForTool();
 	const compactEvery = compactEveryNSteps(contextBudget);
@@ -3098,6 +3182,29 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 		label: `contextBudget ${contextBudget}`,
 		detail: `num_ctx=${contextBudget}; soft@${softCompactAt} mid@${midCompactAt} hard@${compactAt}; tool cap ${toolCap}; priorTx ${priorTranscriptCharBudget(contextBudget)}`,
 	});
+	const fitTools = toolsForRound(
+		seedActiveTools,
+		agentMode,
+		opts.model,
+		frozenSkillCatalog,
+		frozenShellHints,
+		opts.workspaceRoot,
+		contractClass,
+		mutateSurface
+	);
+	const historyFit = fitHistoryToPromptBudget(messages as ProtocolHistoryMessage[], {
+		promptBudget: promptTokenBudget(contextBudget),
+		toolCap,
+		toolSchemaChars: JSON.stringify(fitTools).length,
+	});
+	replaceMessages(historyFit.messages as ChatMessage[]);
+	if (historyFit.compactedDigest && opts.sessionId && opts.sessionStore && !opts.isolated) {
+		const previous = opts.sessionStore.get(opts.sessionId)?.rollingSummary?.trim();
+		const summary = previous
+			? `${previous}\n\n${historyFit.compactedDigest}`
+			: historyFit.compactedDigest;
+		await opts.sessionStore.setRollingSummary(opts.sessionId, summary);
+	}
 
 	// Ensure Agent Terminal is visible even before the first shell call
 	try {
@@ -3156,6 +3263,7 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 				repo: repo ?? undefined,
 				refs,
 				rollingSummary: rolling,
+				sessionId: opts.sessionId,
 			});
 		} catch {
 			/* handoff is best-effort */
@@ -3203,6 +3311,7 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 					elapsed: Date.now() - started,
 				});
 				turnOutcome = 'cancelled';
+				await closeOpenToolCalls('Cancelled by user');
 				return 'Cancelled.';
 			}
 
@@ -3223,18 +3332,18 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 					toolStatus: 'running',
 					toolCallId: 'phase:compact',
 				});
-				messages = await compactWithLlm(
+				replaceMessages(await compactWithLlm(
 					opts,
 					frozenSystem,
 					messages,
 					actions,
-					history,
+					textHistoryForCompaction(history),
 					facts,
 					gates.compactStickyExtra(),
 					buildReadLedger(),
 					lastToolSymptom,
 					buildVerificationLedger()
-				);
+				));
 				opts.onActivity?.({
 					kind: 'compact',
 					label: 'Context compacted',
@@ -3273,13 +3382,13 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 					),
 					buildVerificationLedger()
 				);
-				messages = structured
-					? (structured)
-					: (midCompactMessages(
+				replaceMessages((structured
+					? structured
+					: midCompactMessages(
 							messages as Parameters<typeof midCompactMessages>[0],
 							frozenSystem,
 							{ readLedger: buildReadLedger() }
-						) as ChatMessage[]);
+						)) as ChatMessage[]);
 				opts.onActivity?.({
 					kind: 'compact',
 					label: 'Context compacted',
@@ -3299,7 +3408,7 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 					sm.transition('compacting');
 					traceLoop('compact', { step: step + 1, rung: 'soft', tokensBefore: tokEst });
 					// Soft trim is silent in the chat (Codex/Cline only surface LLM compaction).
-					messages = trimmed;
+					replaceMessages(trimmed);
 					sm.transition('executing');
 				}
 			}
@@ -3334,6 +3443,7 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 					elapsed: Date.now() - started,
 				});
 				turnOutcome = 'cancelled';
+				await closeOpenToolCalls('Cancelled by user');
 				return 'Cancelled.';
 			}
 
@@ -3361,18 +3471,18 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 				if (knowledge.markdown) {
 					if (opts.humanInLoop) {
 						// IDE chat: no extra user turn. The evidence rides on the last tool result.
-						messages = attachEvidenceToLastToolResult(
+						replaceMessages(attachEvidenceToLastToolResult(
 							messages,
 							`Evidence gathered for this task after your first step:\n${knowledge.markdown}`
-						);
+						));
 					} else {
-						messages = [
+						replaceMessages([
 							...messages,
 							{
 								role: 'user',
 								content: `Evidence gathered for this task after your first step (web and repo):\n${knowledge.markdown}`,
 							},
-						];
+						]);
 					}
 				}
 			}
@@ -3491,7 +3601,7 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 						over.prompt
 					);
 					const aggressive = contextOverflowRetries > 1;
-					messages = midCompactMessages(
+					replaceMessages(midCompactMessages(
 						softCompactToolResults(
 							messages as Parameters<typeof softCompactToolResults>[0],
 							aggressive ? 700 : Math.floor(toolCap * 0.35),
@@ -3500,7 +3610,7 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 						),
 						frozenSystem,
 						{ readLedger: buildReadLedger() }
-					) as ChatMessage[];
+					) as ChatMessage[]);
 					normalizeToolProtocolHistory(
 						messages as Parameters<typeof normalizeToolProtocolHistory>[0]
 					);
@@ -3628,6 +3738,7 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 						result: 'truncated tool JSON',
 						elapsed: Date.now() - started,
 					});
+					await flushProtocol();
 					return [
 						'Stopped: the model kept sending incomplete/invalid tool JSON (usually an edit/write that was too large or mixed with XML).',
 						'Ask to continue and specify a small patch (one function), or break the change into steps.',
@@ -3637,18 +3748,18 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 				}
 				if (isBrokenToolHistoryError(round.status, errText) && !compactedOnce) {
 					compactedOnce = true;
-					messages = await compactWithLlm(
+					replaceMessages(await compactWithLlm(
 						opts,
 						frozenSystem,
 						messages,
 						actions,
-						history,
+						textHistoryForCompaction(history),
 						facts,
 						gates.compactStickyExtra(),
 						buildReadLedger(),
 						lastToolSymptom,
 						buildVerificationLedger()
-					);
+					));
 					normalizeToolProtocolHistory(
 						messages as Parameters<typeof normalizeToolProtocolHistory>[0]
 					);
@@ -3665,10 +3776,10 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 					]
 						.filter(Boolean)
 						.join('\n');
-					messages = [
+					replaceMessages([
 						{ role: 'system', content: frozenSystem },
 						{ role: 'user', content: digest },
-					];
+					]);
 					opts.onStatus?.('Invalid history — minimal reset, retrying…');
 					opts.onActivity?.({
 						kind: 'checkpoint',
@@ -4023,6 +4134,7 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 							? `Stopped without a final reply from the model.\n${summarizeActionsForLlm(actions)}`
 							: '(no response)';
 				if (looksLikeToolJson(summary)) {
+					await flushProtocol();
 					return [
 						'The model kept returning invalid tool JSON and ran out of retries.',
 						'Disable "Require JSON responses" on this server, or ask again with a relative file path (e.g. hello.txt).',
@@ -4639,6 +4751,7 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 				opts.onLoopExit?.(turnOutcome === 'done' ? 'done' : 'stuck');
 				// Clear the live "Thinking… step N" line so the webview does not stay pending.
 				opts.onStatus?.('');
+				await flushProtocol();
 				return finalProse;
 			}
 
@@ -5294,6 +5407,7 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 					lane.length = 0;
 					ensureToolResultsForCalls(messages, toolCalls, 'Cancelled by user');
 					turnOutcome = 'cancelled';
+					await flushProtocol();
 					return 'Cancelled.';
 				}
 
@@ -6213,6 +6327,7 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 					lane.length = 0;
 					ensureToolResultsForCalls(messages, toolCalls, 'Cancelled by user');
 					turnOutcome = 'cancelled';
+					await flushProtocol();
 					return 'Cancelled.';
 				}
 
@@ -6271,8 +6386,7 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 				if (name === 'write' || name === 'edit' || name === 'apply_patch') {
 					const policy = getApprovalPolicy();
 					const previewEdits =
-						vscode.workspace.getConfiguration('codeforge.ai').get<boolean>('previewEdits') ===
-						true;
+						readAiPref<boolean>('previewEdits', false) === true;
 					// Cursor-like: if edits are auto-approved (or user already accepted), skip DiffPreview
 					// unless previewEdits is explicitly enabled.
 					let previewArgs: Record<string, unknown> | undefined = args;
@@ -6707,10 +6821,14 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 		if (statusQuestion) {
 			const { loadProjectStatus, formatStatusForPrompt, emptyStatusPrompt } = await import('./projectStatus');
 			const saved = await loadProjectStatus(opts.workspaceRoot);
-			statusFallback = (saved ? formatStatusForPrompt(saved) : emptyStatusPrompt()) + '\n\n';
+			statusFallback =
+				(saved
+					? formatStatusForPrompt(saved, { sessionId: opts.sessionId, statusQuestion: true })
+					: emptyStatusPrompt()) + '\n\n';
 		}
 		opts.onLoopExit?.(loopExit ?? 'budget');
 		opts.onStatus?.('');
+		await flushProtocol();
 		return statusFallback + wrapFallback;
 	} catch (err) {
 		turnOutcome = 'error';
@@ -6726,6 +6844,7 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 		opts.onStatus?.('');
 		throw err;
 	} finally {
+		await flushProtocol();
 		endAgentTurn();
 		removeScratchDir(scratchDir);
 		// Fire-and-forget so the chat bubble can settle before git/status I/O.
@@ -7013,6 +7132,7 @@ async function executeToolCall(
 					blockers: args.blockers ? String(args.blockers) : '',
 					files: kept,
 					outcome: 'done',
+					sessionId: opts.sessionId ?? undefined,
 				});
 				const dropNote = dropped.length
 					? ` Dropped files not touched this turn and not in the workspace: ${dropped.join(', ')}.`
@@ -7585,7 +7705,7 @@ async function compactWithLlm(
 	system: string,
 	previous: ChatMessage[],
 	actions: string[],
-	history: AgentHistoryMessage[],
+	history: Array<{ role: 'user' | 'assistant'; content: string }>,
 	facts: StableFacts,
 	stickyExtra = '',
 	readLedger = '',
@@ -7670,6 +7790,7 @@ async function compactWithLlm(
 		includePrefetch: false,
 		retrieveK: 4,
 		rerankFn: makeRerankFn(opts),
+		sessionId: opts.sessionId ?? undefined,
 		budget: { ...DEFAULT_BUDGET, total: contextPacketTokenBudget(getContextBudget(opts.numCtx)) },
 	});
 	opts.onContextBadge?.(packet.badge);
@@ -7780,7 +7901,7 @@ function modelSlotLimit(opts: AgentLoopOptions): number {
 	const probed =
 		opts.serverId && opts.model ? cachedLlamaSlots(opts.serverId, opts.model)?.parallel : undefined;
 	if (probed && probed >= 1) return probed;
-	const configured = vscode.workspace.getConfiguration('codeforge.ai').get<number>('maxParallelRuns');
+	const configured = readAiPref<number>('maxParallelRuns', 1);
 	return typeof configured === 'number' && configured >= 1 ? Math.floor(configured) : 1;
 }
 
@@ -8508,27 +8629,9 @@ function aggregateSseChatCompletion(raw: string, recovery?: FamilyRecoveryContex
 	};
 }
 
-async function postAnthropicRound(
-	opts: AgentLoopOptions,
-	messages: ChatMessage[],
-	maxTokens = 8192,
-	activeTools: typeof AGENT_TOOLS = AGENT_TOOLS,
-	toolChoice: 'auto' | 'none' = 'auto'
-): Promise<{
-	ok: boolean;
-	status: number;
-	errorText: string;
-	data: {
-		choices?: Array<{ message?: { content?: string | null; tool_calls?: ToolCall[] } }>;
-		usage?: { input_tokens?: number; output_tokens?: number };
-	};
-}> {
-	const system = messages
-		.filter(m => m.role === 'system')
-		.map(m => contentToPlainText(m.content))
-		.join('\n');
+/** OpenAI-style history, including tool rows, converted to Anthropic tool_use / tool_result pairs. */
+export function toAnthropicChatMessages(messages: ChatMessage[]): Array<Record<string, unknown>> {
 	const converted: Array<Record<string, unknown>> = [];
-
 	for (const m of messages) {
 		if (m.role === 'system') continue;
 		if (m.role === 'user') {
@@ -8582,8 +8685,29 @@ async function postAnthropicRound(
 			}
 		}
 	}
+	return filterAnthropicToolResults(converted);
+}
 
-	const safeConverted = filterAnthropicToolResults(converted);
+async function postAnthropicRound(
+	opts: AgentLoopOptions,
+	messages: ChatMessage[],
+	maxTokens = 8192,
+	activeTools: typeof AGENT_TOOLS = AGENT_TOOLS,
+	toolChoice: 'auto' | 'none' = 'auto'
+): Promise<{
+	ok: boolean;
+	status: number;
+	errorText: string;
+	data: {
+		choices?: Array<{ message?: { content?: string | null; tool_calls?: ToolCall[] } }>;
+		usage?: { input_tokens?: number; output_tokens?: number };
+	};
+}> {
+	const system = messages
+		.filter(m => m.role === 'system')
+		.map(m => contentToPlainText(m.content))
+		.join('\n');
+	const safeConverted = toAnthropicChatMessages(messages);
 
 	const tools = activeTools.map(t => ({
 		name: t.function.name,

@@ -5,6 +5,7 @@ module.exports = {
 		getConfiguration: () => ({
 			get: () => undefined,
 			update: async () => undefined,
+			inspect: () => undefined,
 		}),
 		asRelativePath: (u) => String(u),
 		findFiles: async () => [],

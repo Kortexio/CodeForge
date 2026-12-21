@@ -11,6 +11,8 @@ import * as os from 'os';
 import * as path from 'path';
 import { VSCodeAIBridge } from '../bridge/vscodeBridge';
 import { AiSettingsStore } from '../settings/aiSettingsStore';
+import { readAiPref } from '../settings/agentPrefs';
+import { cancelledMessageForSession } from '../sessions/cancelTrace';
 import { runAgentWithTools, AgentActivityEvent, type AgentLoopOptions } from '../agent/agentLoop';
 import {
 	compactionActivityLabel,
@@ -329,7 +331,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
 	private parallelLimit(): number {
 		const { server, model } = this._store.getActiveSelection();
 		const probed = server && model ? cachedLlamaSlots(server.id, model)?.parallel : undefined;
-		const configured = vscode.workspace.getConfiguration('codeforge.ai').get<number>('maxParallelRuns');
+		const configured = readAiPref<number>('maxParallelRuns', 1);
 		return parallelRunLimit(probed, configured);
 	}
 
@@ -555,7 +557,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
 			try {
 				this._permissions = getApprovalPolicy().getPermissionLevel(this._mode);
 			} catch {
-				this._permissions = cfg.get<boolean>('previewEdits') ? 'assisted' : 'default';
+				this._permissions = readAiPref<boolean>('previewEdits', false) ? 'assisted' : 'default';
 			}
 		}
 		void ensureWorkspaceIndex().then(() => {
@@ -1250,7 +1252,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
 			await this.setMode(mode);
 		}
 		const aiEnabled =
-			vscode.workspace.getConfiguration('codeforge.ai').get<boolean>('enabled') !== false;
+			readAiPref<boolean>('enabled', true) !== false;
 		if (!aiEnabled) {
 			const disabled =
 				'AI Agent is disabled. Enable it in CodeForge Settings → Agent, then try again.';
@@ -1320,7 +1322,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
 			this.pushTabs();
 		}
 
-		if (this._permissions === 'allowAll' || vscode.workspace.getConfiguration('codeforge.ai').get<boolean>('fullAgentFreedom') === true) {
+		if (this._permissions === 'allowAll' || readAiPref<boolean>('fullAgentFreedom', false) === true) {
 			try {
 				await getApprovalPolicy().allowAutoSession();
 			} catch {
@@ -1411,13 +1413,19 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
 			const message = error instanceof Error ? error.message : String(error);
 			if (this._cancelled || /abort/i.test(message)) {
 				loopExit = 'cancelled';
-				finalReply = 'Cancelled.';
-				this.updateLastMessage('assistant', 'Cancelled.');
+				const cancelled = cancelledMessageForSession(
+					this._currentSessionId ? this._sessions.get(this._currentSessionId) : undefined,
+					this._currentTurn
+				);
+				finalReply = cancelled;
+				this.updateLastMessage('assistant', cancelled);
 				if (this._currentSessionId) {
 					const session = this._sessions.get(this._currentSessionId);
 					const last = session?.messages[session.messages.length - 1];
-					if (!(last?.role === 'assistant' && /Cancelled/i.test(last.content))) {
-						await this._sessions.appendMessage(this._currentSessionId, 'assistant', 'Cancelled.');
+					if (last?.role === 'assistant' && /Cancelled/i.test(last.content)) {
+						await this._sessions.replaceLastAssistantMessage(this._currentSessionId, cancelled);
+					} else {
+						await this._sessions.appendMessage(this._currentSessionId, 'assistant', cancelled);
 					}
 					await this._sessions.updateState(this._currentSessionId, 'cancelled');
 				}
@@ -1578,7 +1586,11 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
 			/* ignore */
 		}
 		void vscode.window.showInformationMessage('Task cancelled');
-		this.updateLastMessage('assistant', 'Cancelled.');
+		const cancelled = cancelledMessageForSession(
+			this._currentSessionId ? this._sessions.get(this._currentSessionId) : undefined,
+			this._currentTurn
+		);
+		this.updateLastMessage('assistant', cancelled);
 		this.pushActivity({
 			kind: 'checkpoint',
 			label: 'Stopped',
@@ -1587,8 +1599,10 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
 		if (this._currentSessionId) {
 			const session = this._sessions.get(this._currentSessionId);
 			const last = session?.messages[session.messages.length - 1];
-			if (!(last?.role === 'assistant' && last.content === 'Cancelled.')) {
-				await this._sessions.appendMessage(this._currentSessionId, 'assistant', 'Cancelled.');
+			if (last?.role === 'assistant' && /^Cancelled\./.test(last.content)) {
+				await this._sessions.replaceLastAssistantMessage(this._currentSessionId, cancelled);
+			} else {
+				await this._sessions.appendMessage(this._currentSessionId, 'assistant', cancelled);
 			}
 			await this._sessions.updateState(this._currentSessionId, 'cancelled');
 		}
@@ -2460,7 +2474,6 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
 				].join('\n');
 			}
 			const weakAsk = this.detectWeakHarness(server, activeModel);
-			const cfgAsk = vscode.workspace.getConfiguration('codeforge.ai');
 			return runAgentWithTools({
 				bridge: this.turnBridge(),
 				provider,
@@ -2498,7 +2511,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
 				sessionTitle: this._sessions.get(this._currentSessionId ?? '')?.title,
 				turnIndex: this._currentTurn,
 				editorContext: this.editorTurnContext(),
-				maxSteps: cfgAsk.get<number>('agentCheckpointSteps') ?? 30,
+				maxSteps: readAiPref<number>('agentCheckpointSteps', 30),
 				hardCap: 40,
 				weakProfile: weakAsk,
 				askMode: true,
@@ -2513,7 +2526,6 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
 				].join('\n');
 			}
 			const weakExplore = this.detectWeakHarness(server, activeModel);
-			const cfgExplore = vscode.workspace.getConfiguration('codeforge.ai');
 			return runAgentWithTools({
 				bridge: this.turnBridge(),
 				provider,
@@ -2551,7 +2563,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
 				sessionTitle: this._sessions.get(this._currentSessionId ?? '')?.title,
 				turnIndex: this._currentTurn,
 				editorContext: this.editorTurnContext(),
-				maxSteps: cfgExplore.get<number>('agentCheckpointSteps') ?? 30,
+				maxSteps: readAiPref<number>('agentCheckpointSteps', 30),
 				hardCap: 40,
 				weakProfile: weakExplore,
 				exploreOnly: true,
@@ -2563,7 +2575,6 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
 		this.pushConfig();
 
 		if (this._mode === 'plan') {
-			const cfgAgentPlan = vscode.workspace.getConfiguration('codeforge.ai');
 			return runAgentWithTools({
 				bridge: this.turnBridge(),
 				provider,
@@ -2602,8 +2613,8 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
 				sessionTitle: this._sessions.get(this._currentSessionId ?? '')?.title,
 				turnIndex: this._currentTurn,
 				editorContext: this.editorTurnContext(),
-				maxSteps: cfgAgentPlan.get<number>('agentCheckpointSteps') ?? 30,
-				hardCap: cfgAgentPlan.get<number>('agentHardCap') ?? 100,
+				maxSteps: readAiPref<number>('agentCheckpointSteps', 30),
+				hardCap: readAiPref<number>('agentHardCap', 100),
 				weakProfile,
 				planMode: true,
 			});
@@ -2624,7 +2635,6 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
 			].join('\n');
 		}
 
-		const cfgAgent = vscode.workspace.getConfiguration('codeforge.ai');
 		const runKind = this._runKind;
 		this._runKind = undefined;
 		const agentOpts: AgentLoopOptions = {
@@ -2669,8 +2679,8 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
 			sessionTitle: this._sessions.get(this._currentSessionId ?? '')?.title,
 			turnIndex: this._currentTurn,
 			editorContext: this.editorTurnContext(),
-			maxSteps: cfgAgent.get<number>('agentCheckpointSteps') ?? 30,
-			hardCap: cfgAgent.get<number>('agentHardCap') ?? 100,
+			maxSteps: readAiPref<number>('agentCheckpointSteps', 30),
+			hardCap: readAiPref<number>('agentHardCap', 100),
 			weakProfile,
 			// A person reads each reply here and sends the next turn.
 			humanInLoop: true,
@@ -2737,12 +2747,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
 	}
 
 	private getHistoryForLlm(): Array<{ role: 'user' | 'assistant'; content: string }> {
-		const completed = this._messages.filter(m => m.status !== 'pending');
-		const prior = completed.slice(0, -1);
-		return prior.slice(-16).map(m => ({
-			role: m.role,
-			content: truncateForLlmHistory(m.llmContent ?? m.content),
-		}));
+		return llmVisibleHistory(this._messages);
 	}
 
 	private async callLlm(
@@ -3368,8 +3373,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
 		if (!this.paintsHere()) return;
 		if (this._view) {
 			const collapseToolCards =
-				vscode.workspace.getConfiguration('codeforge.ai').get<boolean>('collapseToolCards') !==
-				false;
+				readAiPref<boolean>('collapseToolCards', true) !== false;
 			void this._view.webview.postMessage({
 				type: 'updateMessages',
 				messages: this._messages,
@@ -3508,7 +3512,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
 		this.stopPython();
 		const trimmed = code.trim();
 		const confirmRun =
-			vscode.workspace.getConfiguration('codeforge.ai').get<boolean>('confirmRunPython') === true;
+			readAiPref<boolean>('confirmRunPython', false) === true;
 		if (confirmRun) {
 			const ok = await vscode.window.showWarningMessage(
 				'Run this Python snippet from the chat?',
@@ -3637,6 +3641,23 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
 	}
 }
 
+/** Visible chat text for the next model turn. Tool protocol is joined later from the session. */
+export function llmVisibleHistory(
+	messages: Array<{
+		role: 'user' | 'assistant';
+		status?: string;
+		content: string;
+		llmContent?: string;
+	}>
+): Array<{ role: 'user' | 'assistant'; content: string }> {
+	const completed = messages.filter(m => m.status !== 'pending');
+	const prior = completed.slice(0, -1);
+	return prior.map(m => ({
+		role: m.role,
+		content: truncateForLlmHistory(m.llmContent ?? m.content),
+	}));
+}
+
 /** Strip operational footers / checkpoint dumps before sending chat history to the LLM. */
 function truncateForLlmHistory(content: string): string {
 	let text = stripOperationalFooter(content || '');
@@ -3648,9 +3669,6 @@ function truncateForLlmHistory(content: string): string {
 	if (/^### Checkpoint @ step/m.test(text) && text.length > 1200) {
 		const first = text.split(/\n\n/)[0] ?? text;
 		text = first.slice(0, 600);
-	}
-	if (text.length > 4000) {
-		text = text.slice(0, 4000) + '…';
 	}
 	return text;
 }

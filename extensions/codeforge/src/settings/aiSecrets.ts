@@ -23,6 +23,41 @@ function mcpHeadersKey(id: string): string {
 	return `codeforge.ai.mcp.${id}.headers`;
 }
 
+const EMBEDDING_KEY = 'codeforge.ai.embeddingApiKey';
+let embeddingApiKeyCache = '';
+
+export function cachedEmbeddingApiKey(): string {
+	return embeddingApiKeyCache;
+}
+
+export async function loadEmbeddingApiKey(context: vscode.ExtensionContext): Promise<string> {
+	const stored = (await context.secrets.get(EMBEDDING_KEY))?.trim() ?? '';
+	if (stored) {
+		embeddingApiKeyCache = stored;
+		return stored;
+	}
+	const legacy = (vscode.workspace.getConfiguration('codeforge.ai').get<string>('embeddingApiKey') ?? '').trim();
+	if (legacy) {
+		await context.secrets.store(EMBEDDING_KEY, legacy);
+		embeddingApiKeyCache = legacy;
+		return legacy;
+	}
+	embeddingApiKeyCache = '';
+	return '';
+}
+
+export async function saveEmbeddingApiKey(
+	context: vscode.ExtensionContext,
+	apiKey: string
+): Promise<void> {
+	const trimmed = apiKey.trim();
+	if (!trimmed || trimmed === MASKED_SECRET) {
+		return;
+	}
+	await context.secrets.store(EMBEDDING_KEY, trimmed);
+	embeddingApiKeyCache = trimmed;
+}
+
 export async function loadServerSecrets(
 	context: vscode.ExtensionContext,
 	servers: AiServer[]

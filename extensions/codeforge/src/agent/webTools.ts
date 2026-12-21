@@ -11,6 +11,11 @@ export interface WebSearchHit {
 	snippet: string;
 }
 
+export interface WebSearchDeps {
+	fetchImpl?: typeof fetch;
+	browserHtml?: (url: string) => Promise<string>;
+}
+
 /** Block non-http(s) and link-local metadata. Localhost stays allowed for the app under test. */
 export function webFetchBlockedReason(raw: string): string | null {
 	let url: URL;
@@ -66,25 +71,26 @@ function decodeDuckUrl(raw: string): string {
 	}
 }
 
-/** DuckDuckGo HTML results (no API key). */
-export async function webSearch(query: string, maxResults = MAX_SEARCH_RESULTS): Promise<string> {
-	const q = String(query ?? '').trim();
-	if (!q) return 'Error: query is required';
-	const url = `https://html.duckduckgo.com/html/?q=${encodeURIComponent(q)}`;
-	const res = await fetch(url, {
-		headers: {
-			'User-Agent': 'CodeForgeAgent/0.1 (compatible; +https://github.com/Kortexio/CodeForge)',
-			Accept: 'text/html',
-		},
-		signal: AbortSignal.timeout(20_000),
-	});
-	if (!res.ok) return `Error: web_search HTTP ${res.status}`;
-	const html = await res.text();
+/** DuckDuckGo bot-challenge pages have no result links. */
+export function isSearchChallenge(html: string): boolean {
+	const text = html.toLowerCase();
+	return (
+		text.includes('anomaly-modal') ||
+		text.includes('bots use duckduckgo') ||
+		text.includes('unfortunately, bots') ||
+		text.includes('challenge-form') ||
+		text.includes('please complete the following challenge') ||
+		(text.includes('anomaly') && text.includes('detected'))
+	);
+}
+
+export function parseDuckDuckGoHtml(html: string, maxResults = MAX_SEARCH_RESULTS): WebSearchHit[] {
 	const hits: WebSearchHit[] = [];
+	const limit = Math.min(20, Math.max(1, maxResults));
 	const re =
 		/<a[^>]+class="result__a"[^>]+href="([^"]+)"[^>]*>([\s\S]*?)<\/a>[\s\S]*?(?:class="result__snippet"[^>]*>([\s\S]*?)<\/(?:a|td|div)>)?/gi;
 	let m: RegExpExecArray | null;
-	while ((m = re.exec(html)) && hits.length < Math.min(20, Math.max(1, maxResults))) {
+	while ((m = re.exec(html)) && hits.length < limit) {
 		const href = decodeDuckUrl(m[1]);
 		const title = stripTags(m[2]).slice(0, 200);
 		const snippet = stripTags(m[3] ?? '').slice(0, 280);
@@ -92,9 +98,8 @@ export async function webSearch(query: string, maxResults = MAX_SEARCH_RESULTS):
 		hits.push({ title, url: href, snippet });
 	}
 	if (!hits.length) {
-		const loose =
-			/<a[^>]+class="[^"]*result__a[^"]*"[^>]+href="([^"]+)"[^>]*>([\s\S]*?)<\/a>/gi;
-		while ((m = loose.exec(html)) && hits.length < Math.min(20, Math.max(1, maxResults))) {
+		const loose = /<a[^>]+class="[^"]*result__a[^"]*"[^>]+href="([^"]+)"[^>]*>([\s\S]*?)<\/a>/gi;
+		while ((m = loose.exec(html)) && hits.length < limit) {
 			const href = decodeDuckUrl(m[1]);
 			const title = stripTags(m[2]).slice(0, 200);
 			if (!title || !href.startsWith('http')) continue;
@@ -102,35 +107,111 @@ export async function webSearch(query: string, maxResults = MAX_SEARCH_RESULTS):
 		}
 	}
 	if (!hits.length) {
-		// Fallback: DuckDuckGo Instant Answer API
-		const ia = await fetch(
-			`https://api.duckduckgo.com/?q=${encodeURIComponent(q)}&format=json&no_html=1&skip_disambig=1`,
-			{ signal: AbortSignal.timeout(15_000) }
-		);
-		if (ia.ok) {
-			const data = (await ia.json()) as {
-				AbstractText?: string;
-				AbstractURL?: string;
-				RelatedTopics?: Array<{ Text?: string; FirstURL?: string }>;
-			};
-			const lines: string[] = [`Web search: ${q}`, ''];
-			if (data.AbstractText) {
-				lines.push(`Summary: ${data.AbstractText}`);
-				if (data.AbstractURL) lines.push(`URL: ${data.AbstractURL}`);
-				lines.push('');
-			}
-			for (const t of data.RelatedTopics ?? []) {
-				if (t.Text && t.FirstURL) lines.push(`- ${t.Text}\n  ${t.FirstURL}`);
-			}
-			return lines.length > 2 ? lines.join('\n') : `No results for: ${q}`;
+		const anchors = /<a[^>]+href="(https?:\/\/[^"]+)"[^>]*>([\s\S]*?)<\/a>/gi;
+		while ((m = anchors.exec(html)) && hits.length < limit) {
+			const href = decodeDuckUrl(m[1]);
+			const title = stripTags(m[2]).slice(0, 200);
+			if (!title || title.length < 3) continue;
+			if (/duckduckgo\.com|javascript:/i.test(href)) continue;
+			if (!href.startsWith('http')) continue;
+			hits.push({ title, url: href, snippet: '' });
 		}
-		return `No results for: ${q}`;
 	}
+	return hits;
+}
+
+function formatHits(query: string, hits: WebSearchHit[]): string {
 	return [
-		`Web search: ${q}`,
+		`Web search: ${query}`,
 		'',
 		...hits.map((h, i) => `${i + 1}. ${h.title}\n   ${h.url}\n   ${h.snippet}`),
 	].join('\n');
+}
+
+async function defaultBrowserHtml(url: string): Promise<string> {
+	const { ensurePage } = await import('../browser/session');
+	const { browserHeadless } = await import('../browser/agent');
+	const page = await ensurePage(browserHeadless());
+	await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 25_000 });
+	return page.content();
+}
+
+async function instantAnswer(
+	query: string,
+	fetchImpl: typeof fetch
+): Promise<string | undefined> {
+	const ia = await fetchImpl(
+		`https://api.duckduckgo.com/?q=${encodeURIComponent(query)}&format=json&no_html=1&skip_disambig=1`,
+		{ signal: AbortSignal.timeout(15_000) }
+	);
+	if (!ia.ok) return undefined;
+	const data = (await ia.json()) as {
+		AbstractText?: string;
+		AbstractURL?: string;
+		RelatedTopics?: Array<{ Text?: string; FirstURL?: string }>;
+	};
+	const lines: string[] = [`Web search: ${query}`, ''];
+	if (data.AbstractText) {
+		lines.push(`Summary: ${data.AbstractText}`);
+		if (data.AbstractURL) lines.push(`URL: ${data.AbstractURL}`);
+		lines.push('');
+	}
+	for (const t of data.RelatedTopics ?? []) {
+		if (t.Text && t.FirstURL) lines.push(`- ${t.Text}\n  ${t.FirstURL}`);
+	}
+	return lines.length > 2 ? lines.join('\n') : undefined;
+}
+
+/** DuckDuckGo HTML results (no API key). Challenge pages are errors, never "No results". */
+export async function webSearch(
+	query: string,
+	maxResults = MAX_SEARCH_RESULTS,
+	deps: WebSearchDeps = {}
+): Promise<string> {
+	const q = String(query ?? '').trim();
+	if (!q) return 'Error: query is required';
+	const fetchImpl = deps.fetchImpl ?? fetch;
+	const url = `https://html.duckduckgo.com/html/?q=${encodeURIComponent(q)}`;
+	let html = '';
+	try {
+		const res = await fetchImpl(url, {
+			headers: {
+				'User-Agent': 'CodeForgeAgent/0.1 (compatible; +https://github.com/Kortexio/CodeForge)',
+				Accept: 'text/html',
+			},
+			signal: AbortSignal.timeout(20_000),
+		});
+		if (!res.ok) return `Error: web_search HTTP ${res.status}`;
+		html = await res.text();
+	} catch (err) {
+		return `Error: web_search failed: ${err instanceof Error ? err.message : String(err)}`;
+	}
+
+	let hits = isSearchChallenge(html) ? [] : parseDuckDuckGoHtml(html, maxResults);
+	let challenge = isSearchChallenge(html);
+	if (!hits.length) {
+		try {
+			const browserHtml = await (deps.browserHtml ?? defaultBrowserHtml)(url);
+			if (isSearchChallenge(browserHtml)) {
+				return 'Error: web_search blocked by a DuckDuckGo challenge page.';
+			}
+			hits = parseDuckDuckGoHtml(browserHtml, maxResults);
+			challenge = false;
+		} catch (err) {
+			if (challenge) {
+				return `Error: web_search blocked by a DuckDuckGo challenge page (${err instanceof Error ? err.message : String(err)}).`;
+			}
+		}
+	}
+	if (hits.length) return formatHits(q, hits);
+	if (challenge) return 'Error: web_search blocked by a DuckDuckGo challenge page.';
+	try {
+		const ia = await instantAnswer(q, fetchImpl);
+		if (ia) return ia;
+	} catch {
+		/* fall through */
+	}
+	return `No results for: ${q}`;
 }
 
 export async function webFetch(urlArg: string, maxChars = MAX_FETCH_CHARS): Promise<string> {

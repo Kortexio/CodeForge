@@ -8,7 +8,7 @@ import { runLoop } from './support/runLoop';
 import { BROWSER_CORE, CORE } from '../../../extensions/codeforge/src/agent/toolPermissions';
 
 describe('tool groups (phase 4)', () => {
-	it('build requests expose CORE plus the in-IDE browser by default, without web or computer', async () => {
+	it('build requests expose CORE plus the in-IDE browser and web by default, without computer', async () => {
 		const result = await runLoop({
 			files: { 'a.ts': 'const x = 1;\n' },
 			task: 'Read a.ts and summarize.',
@@ -21,10 +21,10 @@ describe('tool groups (phase 4)', () => {
 		const names = tools.map(t => t.function?.name).filter(Boolean) as string[];
 		expect(names.length).toBeGreaterThan(0);
 		for (const n of names) {
-			expect([...CORE, 'mcp_call', ...BROWSER_CORE]).toContain(n);
+			expect([...CORE, 'mcp_call', ...BROWSER_CORE, 'web_search', 'web_fetch', 'web_download']).toContain(n);
 		}
 		expect(names).not.toContain('git_status');
-		expect(names).not.toContain('web_search');
+		expect(names).toContain('web_search');
 		expect(names).toContain('browser_navigate');
 		expect(names).toContain('browser_key');
 		expect(names).toContain('browser_mouse');
