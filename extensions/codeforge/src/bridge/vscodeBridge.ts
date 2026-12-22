@@ -26,6 +26,7 @@ import { formatFileRead, normalizeReadRange } from '../agent/readMemory';
 import { getEditJournal, type EditRecorder } from '../agent/editJournal';
 import { leasedRecorder } from '../agent/pathLease';
 import { isHarnessPrivatePath, WORKSPACE_SEARCH_EXCLUDE } from '../agent/harnessPaths';
+import { envReadRefusal, isEnvSecretPath } from '../agent/acceptanceGate';
 import { writeTerminalSnapshot } from '../agent/terminalSnapshots';
 
 export interface BridgeToolCall {
@@ -224,6 +225,9 @@ export class VSCodeAIBridge {
 		filePath: string,
 		opts?: { startLine?: number; limit?: number; wholeWhenFits?: boolean }
 	): Promise<string> {
+        if (isEnvSecretPath(filePath)) {
+            return envReadRefusal(filePath);
+        }
         const uri = this.resolveReadableUri(filePath);
         try {
 			try {

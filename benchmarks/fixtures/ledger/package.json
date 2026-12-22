@@ -1,0 +1,10 @@
+{
+  "name": "ledger-fixture",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Expense ledger used by the CodeForge vague-task benchmark.",
+  "main": "src/ledger.js",
+  "scripts": {
+    "test": "node --test"
+  }
+}

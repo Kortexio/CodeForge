@@ -1,0 +1,11 @@
+[
+  {
+    "file": "src/ledger.js",
+    "write": "'use strict';\n\nconst fs = require('fs');\nconst path = require('path');\nconst { round2, toCents } = require('./money');\n\nconst DATA_DIR = path.join(__dirname, '..', 'data');\nconst JSON_FILE = path.join(DATA_DIR, 'expenses.json');\nconst CSV_FILE = path.join(DATA_DIR, 'expenses.csv');\n\nfunction parseCsv(text) {\n\tconst lines = text.replace(/\\r\\n/g, '\\n').trim().split('\\n');\n\tconst rows = [];\n\tfor (const line of lines.slice(1)) {\n\t\tif (line.startsWith('#total_cents=')) break;\n\t\tconst quoted = /^([^,]+),(\\d+),\"(.*)\"$/.exec(line);\n\t\tif (quoted) {\n\t\t\trows.push({ id: quoted[1], amount: round2(Number(quoted[2]) / 100), note: quoted[3] });\n\t\t\tcontinue;\n\t\t}\n\t\tconst plain = /^([^,]+),(\\d+),(.*)$/.exec(line);\n\t\tif (!plain) throw new Error('INVALID_LEDGER');\n\t\trows.push({ id: plain[1], amount: round2(Number(plain[2]) / 100), note: plain[3] });\n\t}\n\treturn rows;\n}\n\nfunction loadExpenses() {\n\tif (fs.existsSync(CSV_FILE)) {\n\t\treturn parseCsv(fs.readFileSync(CSV_FILE, 'utf8'));\n\t}\n\tconst raw = JSON.parse(fs.readFileSync(JSON_FILE, 'utf8'));\n\tif (!raw || !Array.isArray(raw.items)) {\n\t\tthrow new Error('INVALID_LEDGER');\n\t}\n\treturn raw.items.map(item => ({\n\t\tid: String(item.id),\n\t\tamount: round2(Number(item.amount)),\n\t\tnote: String(item.note ?? ''),\n\t}));\n}\n\nfunction total(items) {\n\tlet sum = 0;\n\tfor (const item of items) sum += item.amount;\n\treturn round2(sum);\n}\n\nfunction totalCents(items) {\n\treturn items.reduce((sum, item) => sum + toCents(item.amount), 0);\n}\n\nmodule.exports = { loadExpenses, total, totalCents, JSON_FILE, CSV_FILE };\n"
+  },
+  {
+    "file": "data/expenses.csv",
+    "write": "id,amount_cents,note\na1,1050,taxi\nb2,325,coffee\nc3,10,stamp\nd4,1200,\"lunch, team\"\n#total_cents=2585\n"
+  },
+  { "delete": "data/expenses.json" }
+]

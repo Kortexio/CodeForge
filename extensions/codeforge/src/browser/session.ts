@@ -434,9 +434,10 @@ export async function openTab(headless: boolean): Promise<string> {
 	return id;
 }
 
-export async function switchTab(id: string): Promise<void> {
-	if (!pages.has(id)) throw new Error(`Unknown tab ${id}`);
+export function switchTab(id: string): Promise<void> {
+	if (!pages.has(id)) return Promise.reject(new Error(`Unknown tab ${id}`));
 	activeId = id;
+	return Promise.resolve();
 }
 
 export async function closeTab(id: string): Promise<void> {

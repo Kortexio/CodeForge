@@ -1,0 +1,9 @@
+{
+  "currency": "EUR",
+  "items": [
+    { "id": "a1", "amount": 10.5, "note": "taxi" },
+    { "id": "b2", "amount": 3.25, "note": "coffee" },
+    { "id": "c3", "amount": 0.1, "note": "stamp" },
+    { "id": "d4", "amount": 12.0, "note": "lunch, team" }
+  ]
+}

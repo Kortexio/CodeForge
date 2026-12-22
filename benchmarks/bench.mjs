@@ -27,6 +27,7 @@ const LAYOUT = resolveBenchLayout();
 const HERE = LAYOUT.here;
 const FIXTURES = {
 	shop: path.join(HERE, 'fixtures', 'shop'),
+	ledger: path.join(HERE, 'fixtures', 'ledger'),
 	billing: path.join(HERE, 'fixtures', 'billing'),
 	scaffold: path.join(HERE, 'fixtures', 'scaffold'),
 	'billing-bugs': path.join(HERE, 'fixtures', 'billing-bugs'),

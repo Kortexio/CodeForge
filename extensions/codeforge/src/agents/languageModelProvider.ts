@@ -206,7 +206,7 @@ export async function readOpenAiStream(body: ReadableStream<Uint8Array>, emit: E
 				}>;
 			};
 			try {
-				data = JSON.parse(payload);
+				data = JSON.parse(payload) as typeof data;
 			} catch {
 				continue;
 			}
@@ -359,9 +359,9 @@ export function createLanguageModelProvider(store: StoreView, fetchImpl: typeof 
 				sub.dispose();
 			}
 		},
-		async provideTokenCount(_model, text) {
+		provideTokenCount(_model, text) {
 			const raw = typeof text === 'string' ? text : text.content.map(textOf).join('\n');
-			return Math.ceil(raw.length / 4);
+			return Promise.resolve(Math.ceil(raw.length / 4));
 		},
 	};
 }

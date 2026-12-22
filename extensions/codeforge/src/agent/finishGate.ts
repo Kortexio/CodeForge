@@ -30,7 +30,7 @@ export const EFFECTFUL_TOOLS = new Set([
 
 /** Shell/dotnet commands that only inspect — not effectful for the finish gate. */
 const READ_ONLY_SHELL_RE =
-	/^\s*(?:(?:cd|chdir|pushd|popd)\s+[^\|&;]+(?:\s*&&\s*)?)*(?:dir|ls|ll|type|cat|Get-Content|Get-ChildItem|gc|gl|pwd|echo|where|which|git\s+(?:status|log|diff|show|branch|remote|rev-parse)|rg|grep|findstr|find)\b/i;
+	/^\s*(?:(?:cd|chdir|pushd|popd)\s+[^|&;]+(?:\s*&&\s*)?)*(?:dir|ls|ll|type|cat|Get-Content|Get-ChildItem|gc|gl|pwd|echo|where|which|git\s+(?:status|log|diff|show|branch|remote|rev-parse)|rg|grep|findstr|find)\b/i;
 
 export function isReadOnlyShellCommand(command: string): boolean {
 	const c = String(command || '').trim();

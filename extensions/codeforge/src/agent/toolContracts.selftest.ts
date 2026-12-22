@@ -157,7 +157,7 @@ const keys = Object.keys(TOOL_DESCRIPTIONS)
 	.sort();
 assert(keys.length === expected.length, `description count ${keys.length} !== ${expected.length}`);
 for (const name of expected) {
-	const d = toolDescription(name as typeof expected[number]);
+	const d = toolDescription(name);
 	assert(typeof d === 'string' && d.trim().length > 20, `thin description: ${name}`);
 }
 assert(

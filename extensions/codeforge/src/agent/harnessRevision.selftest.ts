@@ -289,12 +289,15 @@ let scoreCalls = 0;
 const lost = await executeHarnessRevision({
 	artifact: empty,
 	report: 'badArgs=20 lengthExits=4',
-	propose: async () =>
-		JSON.stringify({
+	propose: async () => {
+		await Promise.resolve();
+		return JSON.stringify({
 			diagnosis: 'writes too large',
 			sections: { writePolicy: 'Write a skeleton under 40 lines, then grow it with edit.' },
-		}),
+		});
+	},
 	score: async input => {
+		await Promise.resolve();
 		scoreCalls += 1;
 		if (input.phase === 'parent') {
 			return { byTask: { T2: { parent: [70, 70, 70], candidate: [] } } };
@@ -312,12 +315,15 @@ scoreCalls = 0;
 const won = await executeHarnessRevision({
 	artifact: empty,
 	report: 'badArgs=20 lengthExits=4',
-	propose: async () =>
-		JSON.stringify({
+	propose: async () => {
+		await Promise.resolve();
+		return JSON.stringify({
 			diagnosis: 'writes too large',
 			sections: { writePolicy: 'Write a skeleton under 40 lines, then grow it with edit.' },
-		}),
+		});
+	},
 	score: async input => {
+		await Promise.resolve();
 		scoreCalls += 1;
 		if (input.phase === 'parent') {
 			return { byTask: { T2: { parent: [60, 61, 59], candidate: [] } } };
@@ -335,8 +341,12 @@ scoreCalls = 0;
 const skipped = await executeHarnessRevision({
 	artifact: empty,
 	report: 'No protocol rollup for this model yet.',
-	propose: async () => '{"diagnosis":"no evidence","sections":{},"knobs":{}}',
-	score: async input => {
+	propose: async () => {
+		await Promise.resolve();
+		return '{"diagnosis":"no evidence","sections":{},"knobs":{}}';
+	},
+	score: async _input => {
+		await Promise.resolve();
 		scoreCalls += 1;
 		return { byTask: { T2: { parent: [100, 100, 100], candidate: [] } } };
 	},
@@ -364,6 +374,7 @@ await executeHarnessRevision({
 		},
 	],
 	propose: async messages => {
+		await Promise.resolve();
 		proposeCalls += 1;
 		seenReport = messages.map(m => m.content).join('\n');
 		if (proposeCalls === 1) {
@@ -375,7 +386,10 @@ await executeHarnessRevision({
 		}
 		return '{"diagnosis":"no evidence","sections":{},"knobs":{}}';
 	},
-	score: async () => ({ byTask: { T2: { parent: [40, 40, 40], candidate: [] } } }),
+	score: async () => {
+		await Promise.resolve();
+		return { byTask: { T2: { parent: [40, 40, 40], candidate: [] } } };
+	},
 });
 assert(proposeCalls === 2, 'invalid proposal gets one retry');
 assert(seenReport.includes('rejected'), 'retry includes rejection reason');
@@ -418,6 +432,7 @@ const ppc = await executeHarnessRevision({
 		},
 	],
 	propose: async () => {
+		await Promise.resolve();
 		ppcProposes += 1;
 		if (ppcProposes <= 2) {
 			return JSON.stringify({
@@ -449,8 +464,12 @@ const ppc = await executeHarnessRevision({
 			knobs: {},
 		});
 	},
-	scoreProbe: async ({ label }) => ({ summary: `probe-${label}` }),
+	scoreProbe: async ({ label }) => {
+		await Promise.resolve();
+		return { summary: `probe-${label}` };
+	},
 	score: async (input): Promise<HarnessScoreResult> => {
+		await Promise.resolve();
 		if (input.phase === 'parent') {
 			return { byTask: { T2: { parent: [40, 40, 40], candidate: [] } } };
 		}
@@ -482,6 +501,7 @@ assert(ppc.kept && ppc.diagnosis === 'compose merge', 'PPC merge kept when gate 
 			parentsSeen.push({ step, revision: parent.revision, writePolicy: parent.sections.writePolicy });
 		},
 		propose: async messages => {
+		await Promise.resolve();
 			call += 1;
 			proposerPrompts.push(messages.map(m => m.content).join('\n'));
 			return JSON.stringify({
@@ -491,6 +511,7 @@ assert(ppc.kept && ppc.diagnosis === 'compose merge', 'PPC merge kept when gate 
 			});
 		},
 		score: async input => {
+		await Promise.resolve();
 			if (input.phase === 'parent') return { byTask: { T2: { parent: [50, 50, 50], candidate: [] } } };
 			// Step 1 wins clearly; steps 2 and 3 tie the parent exactly.
 			if (input.parent.revision === 0) {
@@ -523,6 +544,7 @@ assert(ppc.kept && ppc.diagnosis === 'compose merge', 'PPC merge kept when gate 
 			{ task: 'T2', score: 1, hiddenFailed: [], checksFailed: [], toolLog: 'ok', runId: 'T2-r1' },
 		],
 		propose: async () => {
+		await Promise.resolve();
 			seqCall += 1;
 			return JSON.stringify({
 				diagnosis: `d${seqCall}`,
@@ -530,10 +552,12 @@ assert(ppc.kept && ppc.diagnosis === 'compose merge', 'PPC merge kept when gate 
 				evidence: { writePolicy: [{ run: 'T2-r1', step: 1 }] },
 			});
 		},
-		score: async input =>
-			input.phase === 'parent'
+		score: async input => {
+			await Promise.resolve();
+			return input.phase === 'parent'
 				? { byTask: { T2: { parent: [50, 50, 50], candidate: [] } } }
-				: { byTask: { T2: { parent: [50, 51, 49], candidate: [80, 82, 81] } } },
+				: { byTask: { T2: { parent: [50, 51, 49], candidate: [80, 82, 81] } } };
+		},
 		afterStep: (_step, outcome, parent) =>
 			outcome.kept
 				? { ...outcome, kept: false, reason: 'holdout: CS2 dropped', artifact: parent }
@@ -550,8 +574,12 @@ assert(ppc.kept && ppc.diagnosis === 'compose merge', 'PPC merge kept when gate 
 		artifact: emptyHarnessArtifact(),
 		steps: 3,
 		report: 'T2: score 40/100',
-		propose: async () => '{"diagnosis":"no evidence","sections":{},"knobs":{}}',
+		propose: async () => {
+		await Promise.resolve();
+		return '{"diagnosis":"no evidence","sections":{},"knobs":{}}';
+	},
 		score: async () => {
+		await Promise.resolve();
 			leakScores += 1;
 			return { byTask: { T2: { parent: [40, 40, 40], candidate: [] } } };
 		},

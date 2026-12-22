@@ -51,7 +51,7 @@ export function attachEvidenceToLastToolResult<M extends { role: string; content
 ): M[] {
 	if (!evidence.trim()) return messages;
 	for (let i = messages.length - 1; i >= 0; i--) {
-		const m = messages[i]!;
+		const m = messages[i];
 		if (m.role !== 'tool' || typeof m.content !== 'string') continue;
 		const next = [...messages];
 		next[i] = { ...m, content: `${m.content}\n\n${evidence}` };

@@ -1026,7 +1026,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
 			if (active) return active;
 			const raw = this._sessions.get(activeId);
 			if (raw && root && raw.workspaceFolder && raw.workspaceFolder !== root) {
-				/* global active pointer from another folder — ignore */
+				// Global active pointer from another folder; ignore.
 			} else if (raw && forWs.some(s => s.id === raw.id)) {
 				return raw;
 			}

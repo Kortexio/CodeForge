@@ -28,6 +28,10 @@ export interface ReviewOptions {
 	forced?: boolean;
 	/** Report file relative to the root. */
 	reportPath?: string;
+	/** Cap confirmed findings (fresh review uses 5). */
+	maxFindings?: number;
+	/** When false, return findings without writing a report file. */
+	writeReport?: boolean;
 }
 
 function walk(root: string, rel = '', out: Array<{ rel: string; text: string }> = [], depth = 6): typeof out {
@@ -156,15 +160,20 @@ export async function runReviewPipeline(opts: AgentLoopOptions, o: ReviewOptions
 				return rel ? confirmFinding({ ...f, file: rel.rel }, rel.text) : undefined;
 			})
 			.filter((f): f is Finding => !!f)
-	).sort((a, b) => Number(b.confirmed ?? false) - Number(a.confirmed ?? false) || b.confidence - a.confidence);
+	)
+		.filter(f => f.file && f.line > 0)
+		.sort((a, b) => Number(b.confirmed ?? false) - Number(a.confirmed ?? false) || b.confidence - a.confidence)
+		.slice(0, o.maxFindings ?? 12);
 
-	const md = formatBugsMd(confirmed, { files: candidates, signals: signalCount });
-	await opts.bridge.execute({ id: 'review-write', name: 'write', arguments: { path: reportPath, content: md } });
-	opts.onActivity?.({ kind: 'tool', label: `write ${reportPath}`, tool: 'write', success: true });
+	if (o.writeReport !== false) {
+		const md = formatBugsMd(confirmed, { files: candidates, signals: signalCount });
+		await opts.bridge.execute({ id: 'review-write', name: 'write', arguments: { path: reportPath, content: md } });
+		opts.onActivity?.({ kind: 'tool', label: `write ${reportPath}`, tool: 'write', success: true });
+	}
 
 	return [
-		`Review done: ${confirmed.length} bug(s) in ${candidates.length} file(s) → \`${reportPath}\`.`,
+		`Review done: ${confirmed.length} bug(s) in ${candidates.length} file(s)${o.writeReport === false ? '' : ` → \`${reportPath}\``}.`,
 		'',
-		...confirmed.slice(0, 12).map(f => `- ${f.file}:${f.line} — ${f.description || f.kind}${f.confirmed === false ? ' (unconfirmed)' : ''}`),
+		...confirmed.map(f => `- ${f.file}:${f.line} — ${f.description || f.kind}${f.confirmed === false ? ' (unconfirmed)' : ''}`),
 	].join('\n');
 }

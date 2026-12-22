@@ -9,7 +9,10 @@ import { readAiPref } from '../settings/agentPrefs';
 import { getGovernanceStore } from '../governance/governanceStore';
 
 const AGENTS_FILE = 'AGENTS.md';
-const MAX_INJECT_CHARS = 12_000;
+const MAX_INJECT_CHARS = 1_800;
+const VERIFY_LINE =
+	/\b(npm run (?:verify|test:unit|build:extensions)|npm test|dotnet test|pytest|cargo test|go test|set_verify_command|oracle\.json)\b/i;
+const SKIP_HEADING = /^(stack|key directories|conventions|do|don't|project overview)\b/i;
 
 export function agentsMdUri(): Promise<vscode.Uri | undefined> {
 	const folder = vscode.workspace.workspaceFolders?.[0];
@@ -28,6 +31,35 @@ export async function agentsMdExists(): Promise<boolean> {
 	}
 }
 
+/** Short excerpt: verify commands and facts the tree does not show. */
+export function excerptAgentsMd(text: string): string {
+	const lines = text.replace(/\r\n/g, '\n').split('\n');
+	const kept: string[] = [];
+	let skipping = false;
+	let inFence = false;
+	for (const line of lines) {
+		if (/^```/.test(line)) {
+			inFence = !inFence;
+			if (!skipping) kept.push(line);
+			continue;
+		}
+		const heading = /^##\s+(.+)$/.exec(line);
+		if (heading) {
+			skipping = SKIP_HEADING.test(heading[1].trim());
+			if (!skipping) kept.push(line);
+			continue;
+		}
+		if (skipping && !inFence) continue;
+		if (/\b(IMPORTANT|MUST)\b/.test(line)) continue;
+		if (inFence || VERIFY_LINE.test(line) || /^(?:[-*]|\d+\.)\s+/.test(line) || line.trim() === '') {
+			kept.push(line);
+		}
+	}
+	const excerpt = kept.join('\n').replace(/\n{3,}/g, '\n\n').trim();
+	if (!excerpt) return '';
+	return excerpt.length > MAX_INJECT_CHARS ? excerpt.slice(0, MAX_INJECT_CHARS) + '\n…' : excerpt;
+}
+
 export async function readAgentsMd(): Promise<string | undefined> {
 	const uri = await agentsMdUri();
 	if (!uri) return undefined;
@@ -35,7 +67,8 @@ export async function readAgentsMd(): Promise<string | undefined> {
 		const bytes = await vscode.workspace.fs.readFile(uri);
 		const text = Buffer.from(bytes).toString('utf8').trim();
 		if (!text) return undefined;
-		return text.length > MAX_INJECT_CHARS ? text.slice(0, MAX_INJECT_CHARS) + '\n…' : text;
+		const excerpt = excerptAgentsMd(text);
+		return excerpt || undefined;
 	} catch {
 		return undefined;
 	}

@@ -3,9 +3,9 @@
  */
 
 import { spawn, SpawnOptionsWithoutStdio } from 'child_process';
-import * as path from 'path';
 import { killProcessTree } from './processKill';
 import { decodeConsoleBuffer } from './consoleDecode';
+import { runIsolatedJail } from './isolatedJail';
 
 export type SandboxLevel =
 	| 'safe-local'
@@ -108,6 +108,11 @@ const BLOCKED_PATTERNS = [
 	/\breg\s+delete\b/i,
 	/\bcurl\s+.*\|\s*(sh|bash|powershell)/i,
 	/\bwget\s+.*\|\s*(sh|bash)/i,
+	/\bgit\s+reset\s+--hard\b/i,
+	/\bgit\s+clean\b/i,
+	/\bgit\s+checkout\s+--(?:\s|$)/i,
+	/\bgit\s+restore\b/i,
+	/\bgit\s+stash\s+drop\b/i,
 ];
 
 const SHELL_CHAIN_RE = /(?:&&|\|\||\||;)/;
@@ -225,26 +230,14 @@ export async function runSandboxed(opts: SandboxOptions): Promise<SandboxResult>
 		...(cmdDefault ? { windowsVerbatimArguments: true } : {}),
 	};
 
-	// isolated: attempt platform helpers; fall back to restricted semantics
+	// isolated: real file jail. Missing helper fails closed — never restricted-as-isolated.
 	if (level === 'isolated') {
-		const helper = await tryIsolatedHelper(opts, env);
-		if (helper) return helper;
+		return runIsolatedJail(opts, env, (jailShell, jailArgs, jailSpawn, jailLevel, jailOpts) =>
+			spawnOnce(jailShell, jailArgs, jailSpawn, jailLevel, jailOpts)
+		);
 	}
 
 	return spawnOnce(shell, args, spawnOpts, level, opts);
-}
-
-function tryIsolatedHelper(
-	opts: SandboxOptions,
-	env: NodeJS.ProcessEnv
-): Promise<SandboxResult | null> {
-	// Soft isolation without external binaries: restricted env + cwd jail already applied.
-	// Job Objects / sandbox-exec / bwrap can be wired via resources/binaries when present.
-	const binariesRoot = path.join(__dirname, '..', '..', '..', '..', 'resources', 'binaries');
-	void binariesRoot;
-	void env;
-	void opts;
-	return Promise.resolve(null);
 }
 
 async function runDocker(opts: SandboxOptions): Promise<SandboxResult> {

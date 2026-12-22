@@ -48,7 +48,7 @@ function testFinishAndParallel(): void {
 	assert.equal(batchTerminates(['update_status', 'read']), false);
 }
 
-async function run(): Promise<void> {
+function run(): void {
 	testQueueModes();
 	testLeftoverSteerBecomesNextTurn();
 	testClear();
@@ -57,7 +57,9 @@ async function run(): Promise<void> {
 }
 
 if (require.main === module) {
-	run().catch(err => {
+	Promise.resolve()
+		.then(() => run())
+		.catch(err => {
 		console.error(err);
 		process.exit(1);
 	});

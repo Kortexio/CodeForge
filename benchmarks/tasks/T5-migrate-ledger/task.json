@@ -1,0 +1,10 @@
+{
+  "id": "T5-migrate-ledger",
+  "category": "feature",
+  "title": "Migrate the expenses file (vague one-line request)",
+  "prompt": "Migrate the expenses file to the new format.",
+  "fixture": "ledger",
+  "protected": [".bench-hidden/", "hidden/"],
+  "checks": [],
+  "bonus": []
+}

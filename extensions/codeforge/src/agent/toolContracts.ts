@@ -26,7 +26,6 @@ export function buildToolSystemContract(
 	const active = activeNames ? new Set(activeNames) : undefined;
 	const has = (...names: string[]) => !active || names.some(n => active.has(n));
 	const renameRule = prompt?.renameSearchRule !== false;
-	const shellHints = prompt?.shellCmdExeHints !== false;
 	const strong = prompt?.contractClass === 'strong';
 
 	const lines: string[] = [

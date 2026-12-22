@@ -398,7 +398,7 @@ export class AiSettingsPanel {
 						/^(PASS|FAIL|Merged|Wrote|# Calibration)/.test(line) ||
 						line.startsWith('| ');
 					if (noteworthy) {
-						this.panel.webview.postMessage({
+						void this.panel.webview.postMessage({
 							type: 'stealthSmokeProgress',
 							message: line,
 							model: opts.model,
@@ -1228,7 +1228,7 @@ export class AiSettingsPanel {
 		const state = this.store.getState();
 		this.calibrateBusy = true;
 		this.postState();
-		this.panel.webview.postMessage({
+		void this.panel.webview.postMessage({
 			type: 'calibrateProgress',
 			message: 'Revising harness: proposer, then T2 and T4 × 3…',
 		});
@@ -1253,7 +1253,7 @@ export class AiSettingsPanel {
 								line
 							);
 						if (noteworthy) {
-							this.panel.webview.postMessage({ type: 'calibrateProgress', message: line });
+							void this.panel.webview.postMessage({ type: 'calibrateProgress', message: line });
 						}
 						if (line.startsWith('=== revise') || line.startsWith('KEPT') || line.startsWith('REVERTED')) {
 							progress.report({ message: line.replace(/^===\s*/, '').replace(/\s*===$/, '') });
@@ -1264,7 +1264,7 @@ export class AiSettingsPanel {
 		);
 		this.calibrateBusy = false;
 		this.postState();
-		this.panel.webview.postMessage({
+		void this.panel.webview.postMessage({
 			type: 'calibrateResult',
 			ok: result.ok,
 			summary: result.summary,
@@ -1282,7 +1282,7 @@ export class AiSettingsPanel {
 		}
 		if (!findBenchScript(this.extensionPath)) {
 			void vscode.window.showErrorMessage(calibrateUnavailableMessage());
-			this.panel.webview.postMessage({
+			void this.panel.webview.postMessage({
 				type: 'calibrateResult',
 				ok: false,
 				error: calibrateUnavailableMessage(),
@@ -1292,7 +1292,7 @@ export class AiSettingsPanel {
 		const state = this.store.getState();
 		this.calibrateBusy = true;
 		this.postState();
-		this.panel.webview.postMessage({
+		void this.panel.webview.postMessage({
 			type: 'calibrateProgress',
 			message: 'Starting suite (T2, T4, CS2, CS3)…',
 		});
@@ -1318,7 +1318,7 @@ export class AiSettingsPanel {
 							/^(PASS|FAIL|Merged|Wrote|# Calibration)/.test(line) ||
 							line.startsWith('| ');
 						if (noteworthy) {
-							this.panel.webview.postMessage({ type: 'calibrateProgress', message: line });
+							void this.panel.webview.postMessage({ type: 'calibrateProgress', message: line });
 						}
 						if (line.startsWith('=== calibrate')) {
 							progress.report({
@@ -1332,7 +1332,7 @@ export class AiSettingsPanel {
 
 		this.calibrateBusy = false;
 		this.postState();
-		this.panel.webview.postMessage({
+		void this.panel.webview.postMessage({
 			type: 'calibrateResult',
 			ok: result.ok,
 			summary: result.summary,

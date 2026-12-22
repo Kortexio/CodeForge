@@ -88,8 +88,8 @@ export function shortenLiveStatusLabel(text: string): string {
 		/^(Reading|Listing|Writing|Editing|Deleting|Renaming|Inspecting)\s+(.+)$/i
 	);
 	if (pathVerb) {
-		const verb = pathVerb[1]!;
-		const rest = pathVerb[2]!.trim();
+		const verb = pathVerb[1];
+		const rest = pathVerb[2].trim();
 		const base = rest.split(/[/\\]/).pop() || rest;
 		return `${verb} ${base}`;
 	}

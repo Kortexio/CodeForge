@@ -457,6 +457,16 @@ async function main() {
 	const outPath = flags.out ? path.resolve(String(flags.out)) : path.join(runHome, 'headless-result.json');
 	fs.writeFileSync(outPath, JSON.stringify(result, null, 2));
 	console.log(JSON.stringify(result, null, 2));
+	try {
+		const { resetBrowserSession } = require(path.join(EXT_OUT, 'browser', 'session.js'));
+		await Promise.race([
+			resetBrowserSession(),
+			new Promise(resolve => setTimeout(resolve, 5000)),
+		]);
+	} catch {
+		/* web tools may never have opened Chromium */
+	}
+	process.exit(0);
 }
 
 main().catch(err => {

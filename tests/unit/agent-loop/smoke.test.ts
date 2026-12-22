@@ -126,11 +126,9 @@ describe('runLoop smoke', () => {
 			isolated: true,
 		});
 		const first = result.requests[0]?.body.messages as Array<{ content: unknown }> | undefined;
-		const userTurn = first?.[first.length - 1];
-		expect(Array.isArray(userTurn?.content)).toBe(true);
-		const imageParts = (userTurn?.content as Array<{ type: string; image_url?: { url: string } }>).filter(
-			p => p.type === 'image_url'
-		);
+		const imageParts = (first ?? [])
+			.flatMap(m => (Array.isArray(m.content) ? m.content : []))
+			.filter((p): p is { type: string; image_url?: { url: string } } => (p as { type?: string }).type === 'image_url');
 		expect(imageParts.map(p => p.image_url?.url)).toEqual([dataUrl]);
 	}, 60_000);
 

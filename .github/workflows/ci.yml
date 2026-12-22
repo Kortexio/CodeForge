@@ -30,7 +30,6 @@ jobs:
 
       - name: Lint
         run: npm run lint
-        continue-on-error: true
 
       - name: Build
         run: npm run build
@@ -60,7 +59,6 @@ jobs:
 
       - name: Integration Tests
         run: npm run test:integration
-        continue-on-error: true
 
   e2e-tests:
     needs: build
@@ -87,4 +85,3 @@ jobs:
 
       - name: E2E Tests
         run: npm run test:e2e
-        continue-on-error: true

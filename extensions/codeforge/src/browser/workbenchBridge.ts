@@ -279,6 +279,7 @@ export async function listPages(): Promise<string> {
 }
 
 export async function integratedBrowserReady(): Promise<boolean> {
+	await Promise.resolve();
 	try {
 		if (!vscode.lm?.invokeTool) return false;
 		if (vscode.workspace.getConfiguration('workbench.browser').get<boolean>('enableChatTools') === false) {

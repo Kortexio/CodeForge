@@ -72,7 +72,7 @@ export interface ModelsListEntry {
 	model?: string;
 	capabilities?: unknown;
 	architecture?: { input_modalities?: unknown; modality?: unknown };
-	modalities?: { input?: unknown } | unknown;
+	modalities?: { input?: unknown };
 }
 
 export interface ModelsListResponse {

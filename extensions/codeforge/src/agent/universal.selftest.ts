@@ -16,11 +16,11 @@ import { recoverToolCalls } from './universal/families/registry';
 import { repairToolCallAgainstSchema } from './universal/schemaRepair';
 import { StreamBuffer } from './universal/streamBuffer';
 
-async function testQwenProfileResolvesAndMatchesLegacyThinkingFields(): Promise<void> {
+function testQwenProfileResolvesAndMatchesLegacyThinkingFields(): void {
 	const profile = resolveModelFamilyProfile({ modelId: 'qwen2.5-coder-32b-instruct' });
 	assert.ok(profile, 'qwen model id must resolve to a family profile');
-	assert.equal(profile!.id, 'qwen');
-	assert.ok(profile!.grammars.includes('qwen'), 'qwen profile must try the qwen grammar parser');
+	assert.equal(profile.id, 'qwen');
+	assert.ok(profile.grammars.includes('qwen'), 'qwen profile must try the qwen grammar parser');
 
 	// The whole point of unifying Qwen under `ModelFamilyProfile`: the new, format-aware
 	// `thinkingFields()` must produce the exact same wire shape `llmThinkingRequestFields`
@@ -38,7 +38,7 @@ async function testQwenProfileResolvesAndMatchesLegacyThinkingFields(): Promise<
 		for (const planMode of [true, false]) {
 			const input: ThinkingRoundInput = { ...base, toolRoundThinking, planMode };
 			assert.deepEqual(
-				thinkingFields(profile!.thinkingFormat, input),
+				thinkingFields(profile.thinkingFormat, input),
 				llmThinkingRequestFields(input),
 				`mismatch for toolRoundThinking=${toolRoundThinking} planMode=${planMode}`
 			);
@@ -46,7 +46,7 @@ async function testQwenProfileResolvesAndMatchesLegacyThinkingFields(): Promise<
 	}
 }
 
-async function testUnprofiledModelFallsBackUnchanged(): Promise<void> {
+function testUnprofiledModelFallsBackUnchanged(): void {
 	function resolveFormat(modelId: string): string | undefined {
 		const profile = resolveModelFamilyProfile({ modelId });
 		return profile && profile.thinkingFormat;
@@ -65,7 +65,7 @@ async function testUnprofiledModelFallsBackUnchanged(): Promise<void> {
 	assert.deepEqual(thinkingFields(format, input), llmThinkingRequestFields(input));
 }
 
-async function testKimiGrammarRecoversALeakedToolCall(): Promise<void> {
+function testKimiGrammarRecoversALeakedToolCall(): void {
 	const profile = resolveModelFamilyProfile({ modelId: 'kimi-k2-instruct' });
 	assert.ok(profile, 'kimi model id must resolve to a family profile');
 	const text =
@@ -74,15 +74,15 @@ async function testKimiGrammarRecoversALeakedToolCall(): Promise<void> {
 		text,
 		toolNames: new Set(['search']),
 		hasNativeToolCalls: false,
-		families: profile!.grammars,
-		mode: profile!.mode,
+		families: profile.grammars,
+		mode: profile.mode,
 	});
 	assert.equal(result.calls.length, 1, 'kimi sentinel markup must recover exactly one call');
 	assert.equal(result.calls[0].function.name, 'search');
 	assert.deepEqual(JSON.parse(result.calls[0].function.arguments), { query: 'weather in Paris' });
 }
 
-async function testSchemaRepairFixesStringifiedArray(): Promise<void> {
+function testSchemaRepairFixesStringifiedArray(): void {
 	const result = repairToolCallAgainstSchema({
 		toolName: 'write_many',
 		args: { paths: '["a.ts","b.ts"]' },
@@ -98,7 +98,7 @@ async function testSchemaRepairFixesStringifiedArray(): Promise<void> {
 	assert.deepEqual(result.args, { paths: ['a.ts', 'b.ts'] });
 }
 
-async function testStreamBufferHoldsBackMarkerAcrossChunks(): Promise<void> {
+function testStreamBufferHoldsBackMarkerAcrossChunks(): void {
 	const buf = new StreamBuffer({ prefixSize: 8, maxSize: 64 });
 	const out1 = buf.push('hello <tool_c');
 	// Short combined length (13 chars) <= prefixSize won't trigger emission yet at this size —
@@ -110,7 +110,7 @@ async function testStreamBufferHoldsBackMarkerAcrossChunks(): Promise<void> {
 	assert.equal(buf.pending(), '');
 }
 
-async function testComposerEffortReplacesFamilySwitch(): Promise<void> {
+function testComposerEffortReplacesFamilySwitch(): void {
 	const qwen = resolveModelFamilyProfile({ modelId: 'Qwen4-35B-A3B' });
 	assert.equal(qwen?.thinkingFormat, 'qwen');
 	const toolRound: ThinkingRoundInput = {
@@ -141,19 +141,21 @@ async function testComposerEffortReplacesFamilySwitch(): Promise<void> {
 	});
 }
 
-export async function run(): Promise<void> {
-	await testQwenProfileResolvesAndMatchesLegacyThinkingFields();
-	await testUnprofiledModelFallsBackUnchanged();
-	await testKimiGrammarRecoversALeakedToolCall();
-	await testSchemaRepairFixesStringifiedArray();
-	await testStreamBufferHoldsBackMarkerAcrossChunks();
-	await testComposerEffortReplacesFamilySwitch();
+export function run(): void {
+	testQwenProfileResolvesAndMatchesLegacyThinkingFields();
+	testUnprofiledModelFallsBackUnchanged();
+	testKimiGrammarRecoversALeakedToolCall();
+	testSchemaRepairFixesStringifiedArray();
+	testStreamBufferHoldsBackMarkerAcrossChunks();
+	testComposerEffortReplacesFamilySwitch();
 	console.log('universal.selftest: ok');
 }
 
 if (require.main === module) {
-	run().catch(err => {
+	try {
+		run();
+	} catch (err) {
 		console.error(err);
 		process.exit(1);
-	});
+	}
 }

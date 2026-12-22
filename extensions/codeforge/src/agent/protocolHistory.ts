@@ -233,7 +233,7 @@ export function fitHistoryToPromptBudget(
 	let cap = Math.max(400, Math.floor(opts.toolCap * 0.55));
 	while (over(next) && cap >= 400) {
 		const before = next;
-		next = softCompactToolResults(next, cap, keepRecent) as ProtocolHistoryMessage[];
+		next = softCompactToolResults(next, cap, keepRecent);
 		const unchanged = next.every(
 			(message, index) => plain(message.content) === plain(before[index]?.content)
 		);

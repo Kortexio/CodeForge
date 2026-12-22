@@ -432,7 +432,7 @@
             "unrestricted"
           ],
           "default": "restricted",
-          "markdownDescription": "Shell sandbox for agent commands (the model cannot override this). **restricted** (default): scrub secret env vars, block dangerous patterns, refuse chaining in safe-local. **unrestricted**: full env + no blocked patterns (still runs in the workspace folder). Overridden by **Full agent freedom**."
+          "markdownDescription": "Shell sandbox for agent commands (the model cannot override this). **restricted** (default): scrub secret env vars, block dangerous patterns, refuse chaining in safe-local. **isolated**: OS file jail for unattended local runs (bwrap, sandbox-exec, or a Windows restricted token); missing helper refuses the command. **unrestricted**: full env + no blocked patterns (still runs in the workspace folder). Overridden by **Full agent freedom**."
         },
         "codeforge.ai.fullAgentFreedom": {
           "included": false,

@@ -115,6 +115,18 @@ import { buildContextPacket } from './contextPacket';
 import { buildLeanContextPacket } from './leanBootstrap';
 import { loadAgentsMdForPrompt } from './projectInstructions';
 import {
+	checksNotRunRefusal,
+	checksStillGreenRefusal,
+	envReadRefusal,
+	evaluateGateActivation,
+	isEnvSecretPath,
+	lockedCheckCommand,
+	productionWriteRefusal,
+} from './acceptanceGate';
+import { assistedDecision } from '../policy/assistedApproval';
+import { isBlockedCommand } from '../sandbox/runtime';
+import { runReviewPipeline } from './reviewPipeline';
+import {
 	retrieveSnippets,
 	formatRetrievedBlock,
 	ensureWorkspaceIndex,
@@ -346,6 +358,8 @@ import {
 	coachTaskPrompt,
 	collectLockablePaths,
 	denyExperimentMutation,
+	isLockableCheckPath,
+	pathsTouchedByTool,
 	experimentSystemHint,
 	featureKeyFromLock,
 	lockedScorePaths,
@@ -2383,9 +2397,20 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 		stepBudget = 4;
 		nextCheckpoint = hardCap;
 	}
-	const checksLock: ChecksLock | undefined = await readChecksLock(opts.workspaceRoot);
-	const lockedPaths = checksLock ? lockedScorePaths(checksLock) : [];
-	const experimentOn = !!checksLock && !opts.coachMode;
+	let checksLock: ChecksLock | undefined = await readChecksLock(opts.workspaceRoot);
+	let lockedPaths = checksLock ? lockedScorePaths(checksLock) : [];
+	let experimentOn = !!checksLock && !opts.coachMode;
+	const agentAcceptanceMode =
+		!opts.planMode && !opts.askMode && !opts.exploreOnly && !opts.coachMode && depth === 0;
+	const gateStart = evaluateGateActivation({
+		workspaceRoot: opts.workspaceRoot,
+		task: opts.task,
+		agentMode: agentAcceptanceMode,
+	});
+	let acceptanceGateActive = gateStart.active;
+	const checksWrittenThisTurn = new Set<string>();
+	const checkOriginals = new Map<string, string>();
+	let freshReviewRounds = 0;
 
 	const configToolGroupsEarly =
 		readAiPref<string[]>('toolGroups', []) ?? [];
@@ -2873,10 +2898,43 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 	let lastProgressMarker = '';
 	const progressMarker = () =>
 		`${successfulWriteCount}|${uiChangeCount}|${gates.buildRed ? 'red' : 'ok'}|${gates.lastBuildErrors.length}`;
+	const lockedVerifyCommand = (): string | undefined => {
+		if (!checksLock || !opts.workspaceRoot) return undefined;
+		return lockedCheckCommand(opts.workspaceRoot, checksLock.paths);
+	};
 	const runOracleNow = async (reason: string) => {
 		opts.onStatus?.(`Oracle: ${reason}…`);
+		const extra = lockedVerifyCommand();
+		if (checksLock && !extra) {
+			const blocked: OracleResult = {
+				ok: false,
+				commands: [],
+				errors: [],
+				failedTests: [],
+				output: 'NotRun: locked checks have no derived stack command',
+				durationMs: 0,
+			};
+			lastVerifyError = blocked.output;
+			return blocked;
+		}
+		const commands = [
+			...(oracleCfg?.commands ?? []),
+			...(extra && !(oracleCfg?.commands ?? []).includes(extra) ? [extra] : []),
+		];
+		if (!commands.length) {
+			const empty: OracleResult = {
+				ok: false,
+				commands: [],
+				errors: [],
+				failedTests: [],
+				output: 'NotRun: no verification command',
+				durationMs: 0,
+			};
+			lastVerifyError = empty.output;
+			return empty;
+		}
 		const result = await withWorkspaceBuildLock(opts.workspaceRoot, () =>
-			runOracle(oracleCfg!, async command => {
+			runOracle({ commands }, async command => {
 				const r = await opts.bridge.execute({
 					id: `oracle-${Date.now()}`,
 					name: 'shell',
@@ -2918,7 +2976,7 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 		});
 		return result;
 	};
-	const hasVerifyCommands = () => !!oracleCfg?.commands.length;
+	const hasVerifyCommands = () => !!oracleCfg?.commands.length || !!lockedVerifyCommand();
 	const recordVerification = async (args: Record<string, unknown>): Promise<string> => {
 		if (!opts.workspaceRoot) {
 			return 'Error: no workspace folder is open, so there is nowhere to record the verification.';
@@ -4611,6 +4669,7 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 				}
 
 				// Auto-lock per feature: plan turn that wrote checks creates checks.lock.
+				// Agent turns lock earlier, after the new checks exist and fail.
 				if (opts.planMode && !opts.coachMode && !blocked) {
 					const lockable = collectLockablePaths([...writtenPaths]);
 					if (lockable.length) {
@@ -4678,6 +4737,39 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 					});
 					opts.onStatus?.('Continue: verify and call submit_and_exit…');
 					continue;
+				}
+
+				if (
+					!blocked &&
+					experimentOn &&
+					checksLock &&
+					changedFiles &&
+					gates.hasVerifiedGreen() &&
+					freshReviewRounds < 2 &&
+					!opts.planMode &&
+					!opts.coachMode
+				) {
+					freshReviewRounds += 1;
+					const reviewed = await runReviewPipeline(opts, {
+						forced: true,
+						maxFindings: 5,
+						writeReport: false,
+					});
+					const findings = (reviewed ?? '')
+						.split('\n')
+						.filter(line => /^-\s+\S+:\d+\s+—/.test(line));
+					if (findings.length) {
+						messages.push({ role: 'assistant', content: summary });
+						messages.push({
+							role: 'user',
+							content: [
+								'Fresh review found issues. Fix them. The reviewer does not approve its own work.',
+								...findings.slice(0, 5),
+							].join('\n'),
+						});
+						opts.onStatus?.('Fresh review — fix findings…');
+						continue;
+					}
 				}
 
 				const stillRed = /Oracle: build\/test is still red/i.test(doneNote);
@@ -5130,6 +5222,64 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 						writtenPaths.add(wp);
 						const pk = canonicalizePathKey(wp);
 						if (pk) readThisTurn.add(pk);
+					}
+					for (const touched of pathsTouchedByTool(name, args)) {
+						writtenPaths.add(touched);
+						if (isLockableCheckPath(touched)) {
+							const key = canonicalizePathKey(touched) || touched;
+							checksWrittenThisTurn.add(key);
+							if (!checkOriginals.has(key)) {
+								const body = await opts.bridge.readRaw(touched);
+								if (typeof body === 'string') checkOriginals.set(key, body);
+							}
+							if (acceptanceGateActive && opts.workspaceRoot) {
+								const cmd = lockedCheckCommand(opts.workspaceRoot, [...checksWrittenThisTurn]);
+								if (!cmd) {
+									output = `${output}\n\n${checksNotRunRefusal()}`;
+								} else {
+									const ran = await opts.bridge.execute({
+										id: `accept-${Date.now()}`,
+										name: 'shell',
+										arguments: { command: cmd },
+										abortSignal: opts.abortSignal,
+									});
+									const ranOut = ran.success ? ran.output : `exit 1\n${ran.error ?? ''}`;
+									const red = exitCodeOf(ranOut) !== 0;
+									if (!red) {
+										output = `${output}\n\n${checksStillGreenRefusal(cmd)}`;
+									} else if (opts.humanInLoop) {
+										const choice = await vscode.window.showInformationMessage(
+											`Lock these acceptance checks?\n${[...checksWrittenThisTurn].join('\n')}`,
+											'Lock checks',
+											'Keep editing'
+										);
+										if (choice === 'Lock checks') {
+											const lock = await writeChecksLock(opts.workspaceRoot, [...checksWrittenThisTurn], {
+												feature: opts.task.slice(0, 200),
+											});
+											if (lock) {
+												checksLock = lock;
+												lockedPaths = lockedScorePaths(lock);
+												experimentOn = !opts.coachMode;
+												acceptanceGateActive = false;
+												output = `${output}\n\nHarness locked ${lock.paths.length} check path(s).`;
+											}
+										}
+									} else {
+										const lock = await writeChecksLock(opts.workspaceRoot, [...checksWrittenThisTurn], {
+											feature: opts.task.slice(0, 200),
+										});
+										if (lock) {
+											checksLock = lock;
+											lockedPaths = lockedScorePaths(lock);
+											experimentOn = !opts.coachMode;
+											acceptanceGateActive = false;
+											output = `${output}\n\nHarness locked ${lock.paths.length} check path(s) after the new checks failed.`;
+										}
+									}
+								}
+							}
+						}
 					}
 					if (activeInternalPlan && typeof args.path === 'string' && planListsPath(activeInternalPlan, args.path)) {
 						planWorkThisTurn = true;
@@ -5692,6 +5842,25 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 					}
 				}
 
+				if (
+					acceptanceGateActive &&
+					(name === 'write' ||
+						name === 'edit' ||
+						name === 'delete' ||
+						name === 'rename' ||
+						name === 'apply_patch')
+				) {
+					const blockedProd = pathsTouchedByTool(name, args).find(
+						p =>
+							p &&
+							!isLockableCheckPath(p) &&
+							!String(p).replace(/\\/g, '/').toLowerCase().startsWith('.codeforge/loop/')
+					);
+					if (blockedProd) {
+						await refuse(productionWriteRefusal(blockedProd), 'acceptance gate');
+						continue;
+					}
+				}
 				const mutatePath = String(args.path ?? args.oldPath ?? '').replace(/\\/g, '/');
 				if (
 					mutatePath &&
@@ -5738,12 +5907,25 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 						await refuse(testRefusal, 'existing test');
 						continue;
 					}
+					if (acceptanceGateActive) {
+						const touched = pathsTouchedByTool(name, args);
+						const blockedProd = (touched.length ? touched : [mutatePath]).find(
+							p =>
+								p &&
+								!isLockableCheckPath(p) &&
+								!String(p).replace(/\\/g, '/').toLowerCase().startsWith('.codeforge/loop/')
+						);
+						if (blockedProd) {
+							await refuse(productionWriteRefusal(blockedProd), 'acceptance gate');
+							continue;
+						}
+					}
 					if (
 						protectExistingTests &&
 						(name === 'edit' || name === 'write') &&
 						isTestFilePath(mutatePath) &&
 						typeof existingBody === 'string' &&
-						!createdThisRun.has(mutateKey)
+						(!createdThisRun.has(mutateKey) || checksWrittenThisTurn.has(mutateKey))
 					) {
 						const after =
 							name === 'write'
@@ -5755,12 +5937,13 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 										Boolean(args.replace_all)
 									);
 						if (after !== undefined) {
-							let missing = missingAssertions(existingBody, after);
+							const baseline = checkOriginals.get(mutateKey) ?? existingBody;
+							let missing = missingAssertions(baseline, after);
 							if (missing.length) {
 								const renamed = removedIdentifiers(await changedFilesThisTurn(), p =>
 									isTestFilePath(`/${p}`)
 								);
-								missing = missingAssertions(existingBody, after, renamed);
+								missing = missingAssertions(baseline, after, renamed);
 							}
 							const assertionRefusal = assertionEditRefusal(mutatePath, missing);
 							if (assertionRefusal) {
@@ -6101,6 +6284,30 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 					continue;
 				}
 
+				if ((name === 'read' || name === 'open') && isEnvSecretPath(String(args.path ?? ''))) {
+					await flushLane();
+					messages.push({
+						role: 'tool',
+						tool_call_id: call.id,
+						name,
+						content: envReadRefusal(String(args.path ?? '')),
+					});
+					actions.push(`${name} blocked (env)`);
+					continue;
+				}
+
+				if ((name === 'shell' || name === 'dotnet') && isBlockedCommand(String(args.command ?? ''))) {
+					await flushLane();
+					messages.push({
+						role: 'tool',
+						tool_call_id: call.id,
+						name,
+						content: isBlockedCommand(String(args.command ?? '')) ?? 'Blocked by sandbox policy',
+					});
+					actions.push(`${name} blocked (deny)`);
+					continue;
+				}
+
 				if (opts.planMode && !PLAN_MODE_TOOLS.has(name)) {
 					const planBlock = opts.isolated
 						? `Not run: "${name}" is not available in this run (exploration tools only).`
@@ -6309,8 +6516,11 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 					!(name === 'wiki_write' && String(args.id) === 'task-plan' && !opts.isolated)
 				) {
 					const policy = getApprovalPolicy();
-					if (policy.isAutoApproved(name)) {
-						/* Allow all / auto-approve — no HITL checkpoint */
+					const assistedAllow =
+						policy.getPermissionLevel() === 'assisted' &&
+						assistedDecision(name, args, opts.workspaceRoot) === 'allow';
+					if (policy.isAutoApproved(name) || assistedAllow) {
+						/* Allow all / auto-approve / assisted safe call — no HITL checkpoint */
 					} else {
 						if (opts.sessionId && opts.sessionStore) {
 							await opts.sessionStore.createCheckpoint(

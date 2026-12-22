@@ -6,6 +6,7 @@
 
 import * as vscode from 'vscode';
 import { EDIT_TOOLS, getApprovalPolicy } from '../policy/approvalPolicy';
+import { assistedDecision } from '../policy/assistedApproval';
 
 export interface ApprovalRequest {
 	tool: string;
@@ -14,6 +15,7 @@ export interface ApprovalRequest {
 	reason: string;
 	/** Title of the chat session asking. Shown first, so a person with two runs knows which tab asks. */
 	sessionTitle?: string;
+	workspaceRoot?: string;
 }
 
 export interface ApprovalResult {
@@ -43,6 +45,12 @@ export class ApprovalDialog {
 	static async show(request: ApprovalRequest): Promise<ApprovalResult> {
 		const policy = getApprovalPolicy();
 		if (policy.isAutoApproved(request.tool)) {
+			return { approved: true, scope: 'once' };
+		}
+		if (
+			policy.getPermissionLevel() === 'assisted' &&
+			assistedDecision(request.tool, request.arguments, request.workspaceRoot) === 'allow'
+		) {
 			return { approved: true, scope: 'once' };
 		}
 

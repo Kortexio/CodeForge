@@ -601,6 +601,10 @@ export function getChatViewHtml(assets: ChatViewAssets): string {
     display: grid; place-items: center; padding: 0; margin-left: 2px;
     background: var(--vscode-button-background); color: var(--vscode-button-foreground);
   }
+  .stop {
+    background: var(--vscode-button-secondaryBackground);
+    color: var(--vscode-button-secondaryForeground, var(--vscode-foreground));
+  }
   .send:disabled { opacity: 0.5; cursor: default; }
   .queue-panel {
     display: none; flex-direction: column; gap: 6px;
@@ -700,6 +704,8 @@ export function getChatViewHtml(assets: ChatViewAssets): string {
           <button type="button" class="mode-chip" id="modeChip" title="Switch mode (Shift+Tab)">Agent ▾</button>
           <button type="button" class="model-chip" id="modelChip" title="Model, effort, and context">model</button>
           <button type="button" class="perm-chip" id="permChip" title="Permissions">Default</button>
+          <button type="button" class="icon-btn" id="attachBtn" title="Attach files · or drag & drop / paste images and files anywhere here" aria-label="Attach files"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M6.1 8.4 10.2 4.3a2.15 2.15 0 0 1 3.05 3.05L7.4 13.2a3.15 3.15 0 0 1-4.45-4.45l5.7-5.7" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+          <button type="button" class="icon-btn" id="settingsBtn" title="Settings" aria-label="Settings">⚙</button>
         </div>
         <div class="composer-actions-end">
           <span class="index-badge" id="indexBadge" title="Workspace index"></span>
@@ -714,7 +720,6 @@ export function getChatViewHtml(assets: ChatViewAssets): string {
             </svg>
             <span id="ctxPct">0%</span>
           </span>
-          <button type="button" class="icon-btn" id="attachBtn" title="Attach files · or drag & drop / paste images and files anywhere here" aria-label="Attach files"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M6.1 8.4 10.2 4.3a2.15 2.15 0 0 1 3.05 3.05L7.4 13.2a3.15 3.15 0 0 1-4.45-4.45l5.7-5.7" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
           <button type="button" class="icon-btn" id="micBtn" title="Voice input (local)" aria-label="Voice input"><svg viewBox="0 0 16 16" aria-hidden="true"><rect x="6" y="1.6" width="4" height="7.2" rx="2" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M4.2 7.2a3.8 3.8 0 0 0 7.6 0M8 11v2.4M6 13.4h4" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg></button>
           <button class="send" id="sendButton" type="button" title="Send" aria-label="Send"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 12.5V3.5M8 3.5 4 7.5M8 3.5l4 4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
         </div>
@@ -1430,6 +1435,9 @@ export function getChatViewHtml(assets: ChatViewAssets): string {
       });
     });
   }
+  document.getElementById('settingsBtn').addEventListener('click', function () {
+    vscode.postMessage({ type: 'openSettings' });
+  });
   document.getElementById('attachBtn').addEventListener('click', function () {
     vscode.postMessage({ type: 'attachFiles' });
   });
