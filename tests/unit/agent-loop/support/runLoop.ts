@@ -55,6 +55,7 @@ export type RunLoopOptions = {
 	forceJson?: boolean;
 	sessionId?: string | null;
 	sessionStore?: import('../../../../extensions/codeforge/src/sessions/sessionStore').SessionStore;
+	goalJudge?: (input: { goal: string; oracleGreen: boolean }) => Promise<string>;
 	history?: Array<{ role: 'user' | 'assistant'; content: string }>;
 	config?: Record<string, unknown>;
 	/** Optional LSP diagnostics map (path → diags) for __setDiagnostics. */
@@ -288,6 +289,7 @@ export async function runLoop(opts: RunLoopOptions): Promise<RunLoopResult> {
 			humanInLoop: opts.humanInLoop,
 			sessionId: opts.sessionId ?? null,
 			sessionStore: opts.sessionStore,
+			goalJudge: opts.goalJudge,
 			turnIndex: opts.turnIndex,
 		};
 		const orchestrated = opts.orchestrated

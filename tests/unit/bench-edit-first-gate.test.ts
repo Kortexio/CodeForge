@@ -321,8 +321,8 @@ describe('edit-first wiring stays additive', () => {
 		const end = src.indexOf("case 'mcp_call':", start);
 		const block = src.slice(start, end);
 		expect(block).toContain('createSubRunJournal(');
-		expect(block).toContain('bridge: opts.bridge.withJournal(childJournal)');
-		expect(block).toContain('opts.subRuns?.push({ journal: childJournal, ok: childOk })');
+		expect(block).toContain('bridge: opts.bridge.withJournal(childJournal, childLeaseOwner)');
+		expect(block).toContain('opts.subRuns?.push({ journal: childJournal, ok: childOk, leaseOwner: childLeaseOwner })');
 		expect(block).toContain('return formatSubagentReport(childReply, childTools)');
 	});
 });

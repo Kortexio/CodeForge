@@ -81,7 +81,9 @@ function usage() {
 	console.log(`CodeForge CLI
   codeforge statusline [--workspace dir]
   codeforge config
-  codeforge agent run --workspace <dir> --task <text>`);
+  codeforge agent run --workspace <dir> --task <text>
+  codeforge worker run --workspace <dir> --task <text> [--session id]
+  codeforge worker status --session <id>`);
 }
 
 function runAgent(flags) {
@@ -136,6 +138,36 @@ if (argv[0] === 'config') {
 if (argv[0] === 'agent' && argv[1] === 'run') {
 	const { flags } = parseFlags(argv.slice(2));
 	runAgent(flags);
+}
+
+if (argv[0] === 'worker' && argv[1] === 'run') {
+	const worker = path.join(REPO, 'scripts', 'codeforge-worker.mjs');
+	if (!fs.existsSync(worker)) {
+		console.error(`NotRun: worker missing: ${worker}`);
+		process.exit(2);
+	}
+	const result = spawnSync(process.execPath, [worker, 'run', ...argv.slice(2)], {
+		stdio: 'inherit',
+		cwd: process.cwd(),
+		env: { ...process.env, CODEFORGE_WORKER: '1' },
+	});
+	process.exit(result.status ?? 1);
+}
+
+if (argv[0] === 'worker' && argv[1] === 'status') {
+	const { flags } = parseFlags(argv.slice(2));
+	const sessionId = flags.session ? String(flags.session) : '';
+	if (!sessionId) {
+		console.error('NotRun: --session is required');
+		process.exit(2);
+	}
+	const file = path.join(HOME, 'ai', 'workers', `${sessionId}.json`);
+	if (!fs.existsSync(file)) {
+		console.error(`NotRun: no worker record for ${sessionId}`);
+		process.exit(2);
+	}
+	console.log(fs.readFileSync(file, 'utf8'));
+	process.exit(0);
 }
 
 usage();

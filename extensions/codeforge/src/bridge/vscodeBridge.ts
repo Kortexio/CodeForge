@@ -931,9 +931,10 @@ export class VSCodeAIBridge {
             this.output.appendLine(`[shell] ${prepared.message}`);
             return prepared.message;
         }
+        const workerRun = process.env.CODEFORGE_WORKER === '1';
         const level = resolveSandboxLevel(prepared.command, {
-            configured: readAiPref<string>('shellSandbox', 'restricted'),
-            fullFreedom: readAiPref<boolean>('fullAgentFreedom', false) === true,
+            configured: workerRun ? 'isolated' : readAiPref<string>('shellSandbox', 'restricted'),
+            fullFreedom: workerRun ? false : readAiPref<boolean>('fullAgentFreedom', false) === true,
         });
         this.output.appendLine(`[shell:${level}] $ ${prepared.display}`);
         if (prepared.note) {

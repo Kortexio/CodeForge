@@ -31,6 +31,12 @@ export interface ApprovalResult {
 }
 
 let approvalDialogDepth = 0;
+/** Worker runs have no window. Anything the stored policy does not already allow is denied. */
+let unattendedApprovals = false;
+
+export function setUnattendedApprovals(on: boolean): void {
+	unattendedApprovals = on;
+}
 
 export function isApprovalDialogOpen(): boolean {
 	return approvalDialogDepth > 0;
@@ -52,6 +58,9 @@ export class ApprovalDialog {
 			assistedDecision(request.tool, request.arguments, request.workspaceRoot) === 'allow'
 		) {
 			return { approved: true, scope: 'once' };
+		}
+		if (unattendedApprovals) {
+			return { approved: false, scope: 'once' };
 		}
 
 		approvalDialogDepth += 1;

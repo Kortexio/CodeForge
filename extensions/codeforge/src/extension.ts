@@ -87,6 +87,28 @@ export async function activate(context: vscode.ExtensionContext): Promise<CodeFo
         settingsStore.getState().servers.map(s => ({ id: s.id, models: s.models }))
     );
     sessionStore = new SessionStore(context);
+    void sessionStore.whenReady().then(async () => {
+        const { resumeWorkerState } = await import('./worker/localWorker');
+        const { workersDir, readWorkerRecord } = await import('./worker/workerRecord');
+        const fs = await import('fs');
+        if (!fs.existsSync(workersDir())) return;
+        for (const name of fs.readdirSync(workersDir())) {
+            if (!name.endsWith('.json')) continue;
+            const sessionId = name.slice(0, -5);
+            const state = resumeWorkerState(sessionId);
+            const record = readWorkerRecord(sessionId);
+            if (!record) continue;
+            if (state === 'running') {
+                await sessionStore.updateState(sessionId, 'running');
+            } else if (state === 'completed' || state === 'failed') {
+                await sessionStore.updateState(sessionId, state);
+            }
+            const goal = sessionStore.get(sessionId)?.goal;
+            if (goal?.status === 'blocked') {
+                outputChannel.appendLine(`Worker session ${sessionId}: goal blocked`);
+            }
+        }
+    });
     initApprovalPolicy(context);
     const editJournal = initEditJournal();
     const originalProvider = new OriginalContentProvider(editJournal);

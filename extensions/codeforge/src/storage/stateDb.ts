@@ -485,7 +485,12 @@ function hydrate(database: SqlDatabase, header: Record<string, unknown>): ChatSe
 		goal: opt(header, 'goal_text')
 			? {
 					text: String(opt(header, 'goal_text')),
-					status: opt(header, 'goal_status') === 'done' ? 'done' : 'open',
+					status:
+						opt(header, 'goal_status') === 'done'
+							? 'done'
+							: opt(header, 'goal_status') === 'blocked'
+								? 'blocked'
+								: 'open',
 				}
 			: undefined,
 	};

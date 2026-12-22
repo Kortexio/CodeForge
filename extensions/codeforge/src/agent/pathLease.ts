@@ -24,11 +24,23 @@ export function setLeaseOwnerTitle(owner: string, title: string): void {
     titles.set(owner, title);
 }
 
+/** A child owner is `${parent}/sub-${n}`. The child may write a path the parent already holds. */
+export function leaseParentOwner(owner: string): string | undefined {
+    const cut = owner.lastIndexOf('/sub-');
+    if (cut <= 0) return undefined;
+    return owner.slice(0, cut);
+}
+
+function leaseAllows(held: string, requester: string): boolean {
+    if (held === requester) return true;
+    return leaseParentOwner(requester) === held;
+}
+
 /** Takes the path for `owner`. Throws when another owner holds it; the owner keeps it otherwise. */
 export function claimPath(absPath: string, owner: string): void {
     const key = keyFor(absPath);
     const held = leases.get(key);
-    if (held && held.owner !== owner) {
+    if (held && !leaseAllows(held.owner, owner)) {
         throw new Error(`path is being edited by session ${titles.get(held.owner) ?? held.owner}`);
     }
     leases.set(key, { owner });

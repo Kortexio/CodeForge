@@ -45,6 +45,18 @@ import {
 	type SessionMessage,
 } from '../sessions/sessionStore';
 import { searchSessions, stateDbEnabled } from '../storage/stateDb';
+import { handoffSessionToWorker, runThreadWorker } from '../worker/handoff';
+import { workerOwnsSession } from '../worker/workerRecord';
+import {
+	confirmPlan,
+	createThreadWorktree,
+	finishConfirmedPlan,
+	proposeThreads,
+	readProjectPlan,
+	startConfirmedThreads,
+	writeProjectPlan,
+	type ProjectPlan,
+} from '../projects/coordinator';
 import { splitStructuredSummary, stripCheckpointForChat } from '../agent/structuredCompaction';
 import { getApprovalPolicy, PermissionLevel } from '../policy/approvalPolicy';
 import { ensureWorkspaceIndex, getIndexedCount } from '../intelligence/workspaceIndex';
@@ -2383,6 +2395,10 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
 			].join('\n');
 		}
 
+		if (this._currentSessionId && workerOwnsSession(this._currentSessionId)) {
+			return 'A local worker already owns this session. Reopen the chat after it finishes.';
+		}
+
 		if (!server) {
 			return [
 				`No AI server configured.`,
@@ -3027,7 +3043,11 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
 					const goal = this._sessions.get(sessionId)?.goal;
 					this.addMessage(
 						'assistant',
-						goal?.status === 'open' ? `Active goal: ${goal.text}` : 'No active goal.'
+						goal?.status === 'open'
+							? `Active goal: ${goal.text}`
+							: goal?.status === 'blocked'
+								? `Goal blocked: ${goal.text}`
+								: 'No active goal.'
 					);
 					return true;
 				}
@@ -3038,6 +3058,117 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
 				}
 				await this._sessions.setGoal(sessionId, args);
 				this.addMessage('assistant', `Goal set: ${args}`);
+				return true;
+			}
+			case 'worker': {
+				this.addMessage('user', `/worker${args ? ` ${args}` : ''}`);
+				const sessionId = this._currentSessionId ?? this._sessions.getActiveId();
+				const root = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
+				if (!sessionId || !root) {
+					this.addMessage('assistant', 'Open a chat and a workspace folder before /worker.');
+					return true;
+				}
+				const session = this._sessions.get(sessionId);
+				const task = (args || session?.task || '').trim();
+				if (!task) {
+					this.addMessage('assistant', 'Usage: /worker <task>');
+					return true;
+				}
+				const { server, model } = this._store.getActiveSelection();
+				if (!server) {
+					this.addMessage('assistant', 'Add a server before handing the session to the worker.');
+					return true;
+				}
+				if (!this._context) {
+					this.addMessage('assistant', 'NotRun: extension context is not ready.');
+					return true;
+				}
+				const handed = handoffSessionToWorker({
+					extensionPath: this._context.extensionPath,
+					workspace: root,
+					sessionId,
+					task,
+					serverId: server.id,
+					apiKey: server.apiKey,
+					model,
+				});
+				this.addMessage(
+					'assistant',
+					handed.ok
+						? `Worker started (pid ${handed.pid}). Closing the IDE window does not stop it.`
+						: handed.detail
+				);
+				return true;
+			}
+			case 'projects': {
+				this.addMessage('user', `/projects${args ? ` ${args}` : ''}`);
+				const root = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
+				if (!root) {
+					this.addMessage('assistant', 'Open a workspace folder before /projects.');
+					return true;
+				}
+				const confirm = /^confirm\s+(\S+)$/i.exec(args);
+				if (confirm) {
+					const plan = readProjectPlan(root, confirm[1]);
+					if (!plan) {
+						this.addMessage('assistant', `No project plan ${confirm[1]}.`);
+						return true;
+					}
+					const { server, model } = this._store.getActiveSelection();
+					if (!server || !this._context) {
+						this.addMessage('assistant', 'NotRun: add a server before starting coordinator threads.');
+						return true;
+					}
+					const next = confirmPlan(plan);
+					for (const thread of next.threads) {
+						thread.folder = createThreadWorktree(root, `${next.id}-${thread.id}`);
+					}
+					writeProjectPlan(next);
+					const started = await startConfirmedThreads(next, this.parallelLimit(), (thread, current) =>
+						runThreadWorker({
+							extensionPath: this._context!.extensionPath,
+							workspace: thread.folder,
+							task: `${current.objective}\n\nThread: ${thread.title}`,
+							serverId: server.id,
+							apiKey: server.apiKey,
+							model,
+						})
+					);
+					const finished = finishConfirmedPlan(started);
+					const reports = finished.plan.threads
+						.map(thread => `${thread.id} ${thread.status}: ${thread.report ?? ''}`.trim())
+						.join('\n');
+					const conflictText = finished.conflicts.length
+						? `Unmerged: ${finished.conflicts.map(c => `${c.path} (${c.threads.join(', ')})`).join('; ')}`
+						: `Merged ${finished.merged.length} path(s).`;
+					this.addMessage(
+						'assistant',
+						[
+							`Confirmed ${finished.plan.threads.length} thread(s).`,
+							reports,
+							conflictText,
+							finished.oracle.ok ? 'Integrated oracle green.' : finished.oracle.log.trim(),
+						].join('\n')
+					);
+					return true;
+				}
+				if (!args) {
+					this.addMessage('assistant', 'Usage: /projects <thread title> | <thread title>');
+					return true;
+				}
+				const titles = args.split('|').map(part => part.trim()).filter(Boolean);
+				const plan: ProjectPlan = {
+					id: `p${Date.now().toString(36)}`,
+					objective: args,
+					workspace: root,
+					confirmed: false,
+					threads: proposeThreads(args, titles),
+				};
+				writeProjectPlan(plan);
+				this.addMessage(
+					'assistant',
+					`Proposed ${plan.threads.length} thread(s) as ${plan.id}. Confirm with /projects confirm ${plan.id}.`
+				);
 				return true;
 			}
 			case 'rename-chat': {

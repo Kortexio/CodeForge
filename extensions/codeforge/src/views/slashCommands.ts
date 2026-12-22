@@ -27,6 +27,8 @@ const BUILTIN: SlashCommand[] = [
 	{ name: 'plan-run', description: 'Plan the request in steps and run each step with a clean context' },
 	{ name: 'review', description: 'Find bugs: build/test signals, per-file review, BUGS.md' },
 	{ name: 'goal', description: 'Set or show the session goal until it is done' },
+	{ name: 'worker', description: 'Hand this session to the local worker so it continues with the IDE closed' },
+	{ name: 'projects', description: 'Propose coordinator threads; confirm with /projects confirm <id>' },
 	{ name: 'loop', description: 'Repeat a prompt on an interval (e.g. /loop 5m run tests). /loop stop ends it' },
 	{ name: 'rename-chat', description: 'Rename this chat session' },
 	{ name: 'shell', description: 'Run the rest of the line as a literal shell command' },

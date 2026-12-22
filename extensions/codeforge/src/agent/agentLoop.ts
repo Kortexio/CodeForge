@@ -376,6 +376,8 @@ import {
 	lessonsForCommand,
 } from '../memory/extendedMemory';
 import { EditJournal, createSubRunJournal, getEditJournal } from './editJournal';
+import { decideGoalClose, judgeRequestsReopen } from './goalEvidence';
+import { releasePathLeases } from './pathLease';
 import { beginAgentTurn, endAgentTurn } from '../intelligence/embeddingGate';
 import { webFetch, webSearch } from './webTools';
 import { formatTodos, getTodos, writeTodos } from './todoStore';
@@ -2194,6 +2196,13 @@ export interface AgentLoopOptions {
 	}) => void;
 	sessionStore?: SessionStore;
 	sessionId?: string | null;
+	/** Optional transcript judge. It may reopen a goal turn. It cannot mark the goal done. */
+	goalJudge?: (input: { goal: string; oracleGreen: boolean }) => Promise<string>;
+	/** Filled by the parent turn so update_goal can ask the harness to close on evidence. */
+	goalRun?: {
+		closeRequested: boolean;
+		applyClose: (reason: string) => Promise<'done' | 'blocked' | string>;
+	};
 	/** Title of the chat session, shown in approval prompts so two runs can be told apart. */
 	sessionTitle?: string;
 	/** Transcript file id when this run is a sub-agent (`<parent>.sub-<n>`). */
@@ -2269,7 +2278,7 @@ function contractClassOf(opts: AgentLoopOptions): ContractClass {
 }
 
 export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string> {
-	if (opts.sessionId && opts.sessionStore) {
+	if ((opts.depth ?? 0) === 0 && opts.sessionId && opts.sessionStore) {
 		opts.task = applyGoalToTask(opts.task, opts.sessionStore.get(opts.sessionId)?.goal);
 	}
 	const checkpointSize = opts.maxSteps ?? 30;
@@ -2411,6 +2420,13 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 	const checksWrittenThisTurn = new Set<string>();
 	const checkOriginals = new Map<string, string>();
 	let freshReviewRounds = 0;
+	let goalReopenCount = 0;
+	const goalRun = {
+		closeRequested: false,
+		applyClose: async (_reason: string): Promise<'done' | 'blocked' | string> =>
+			'Goal close is not ready.',
+	};
+	opts.goalRun = goalRun;
 
 	const configToolGroupsEarly =
 		readAiPref<string[]>('toolGroups', []) ?? [];
@@ -2977,6 +2993,49 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 		return result;
 	};
 	const hasVerifyCommands = () => !!oracleCfg?.commands.length || !!lockedVerifyCommand();
+	const applyGoalClose = async (reason: string): Promise<'done' | 'blocked' | string> => {
+		if (!opts.sessionId || !opts.sessionStore) return 'Goal close needs an open chat session.';
+		const goal = opts.sessionStore.get(opts.sessionId)?.goal;
+		if (!goal || goal.status !== 'open') return goal?.status === 'done' ? 'done' : 'No open goal.';
+		if (successfulWriteCount > 0 && hasVerifyCommands() && !gates.hasVerifiedGreen()) {
+			await runOracleNow(`goal ${reason}`);
+		}
+		let judgeSaysComplete = false;
+		if (opts.goalJudge) {
+			const judgeText = await opts.goalJudge({
+				goal: goal.text,
+				oracleGreen: gates.hasVerifiedGreen(),
+			});
+			judgeSaysComplete = !judgeRequestsReopen(judgeText) && /\bcomplete\b/i.test(judgeText);
+			if (judgeRequestsReopen(judgeText) && gates.hasVerifiedGreen()) {
+				goalReopenCount += 1;
+				if (goalReopenCount >= 3) {
+					await opts.sessionStore.blockGoal(opts.sessionId);
+					return 'blocked';
+				}
+				return `Goal stays open: ${judgeText.trim().slice(0, 400)}`;
+			}
+		}
+		const decision = decideGoalClose({
+			wroteFiles: successfulWriteCount > 0,
+			oracleGreen: gates.hasVerifiedGreen(),
+			hasVerifyCommands: hasVerifyCommands(),
+			oracleNone: !!oracleCfg?.none,
+			reopenCount: goalReopenCount,
+			judgeSaysComplete,
+		});
+		if (decision.status === 'done') {
+			await opts.sessionStore.completeGoal(opts.sessionId);
+			return 'done';
+		}
+		goalReopenCount += 1;
+		if (decision.status === 'blocked' || goalReopenCount >= 3) {
+			await opts.sessionStore.blockGoal(opts.sessionId);
+			return 'blocked';
+		}
+		return `Goal stays open: ${decision.reason}`;
+	};
+	goalRun.applyClose = applyGoalClose;
 	const recordVerification = async (args: Record<string, unknown>): Promise<string> => {
 		if (!opts.workspaceRoot) {
 			return 'Error: no workspace folder is open, so there is nowhere to record the verification.';
@@ -4435,12 +4494,17 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 					opts.onStatus?.('Continue: find and record how this project is verified…');
 					continue;
 				}
+				const openGoal =
+					depth === 0 &&
+					!!opts.sessionId &&
+					!!opts.sessionStore &&
+					opts.sessionStore.get(opts.sessionId)?.goal?.status === 'open';
 				if (
 					!blocked &&
 					changedFiles &&
 					!opts.planMode &&
 					!opts.coachMode &&
-					gates.cfg.requireBuildAfterWrites &&
+					(gates.cfg.requireBuildAfterWrites || openGoal) &&
 					hasVerifyCommands() &&
 					(writesSinceOracle > 0 || !gates.hasVerifiedGreen())
 				) {
@@ -4776,6 +4840,13 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 				if (blocked) turnOutcome = 'blocked';
 				else if (stillRed) turnOutcome = 'blocked';
 				else if (turnOutcome !== 'blocked') turnOutcome = 'done';
+				if (turnOutcome === 'done' && openGoal && goalRun.closeRequested) {
+					const closed = await applyGoalClose('finish');
+					if (closed !== 'done') {
+						turnOutcome = 'blocked';
+						turnBlockedReason = closed;
+					}
+				}
 				turnBlockedReason =
 					blocked ?? (stillRed ? 'oracle still red' : turnBlockedReason);
 				opts.onTaskUpdate?.({
@@ -5758,12 +5829,17 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 						changedFiles &&
 						!!opts.workspaceRoot &&
 						(await workspaceHasBuildMarkers(opts.workspaceRoot));
+					const submitOpenGoal =
+						depth === 0 &&
+						!!opts.sessionId &&
+						!!opts.sessionStore &&
+						opts.sessionStore.get(opts.sessionId)?.goal?.status === 'open';
 					if (
 						verified &&
 						changedFiles &&
 						hasVerifyCommands() &&
 						!gates.hasVerifiedGreen() &&
-						gates.cfg.requireBuildAfterWrites
+						(gates.cfg.requireBuildAfterWrites || submitOpenGoal)
 					) {
 						await runOracleNow('submit_and_exit');
 					}
@@ -5774,7 +5850,7 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 						oracleGreen: gates.hasVerifiedGreen(),
 						oracleNone: !!oracleCfg?.none && !submitNoneStale,
 						hasVerifyCommands: hasVerifyCommands(),
-						requireVerification: gates.cfg.requireBuildAfterWrites,
+						requireVerification: gates.cfg.requireBuildAfterWrites || submitOpenGoal,
 						blockingRuntimeIssues: lastBlockingRuntimeIssues,
 					});
 					submitExitThisStep = decision;
@@ -7089,6 +7165,7 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 export interface SubRunRecord {
 	journal: EditJournal;
 	ok: boolean;
+	leaseOwner?: string;
 }
 
 let subRunSeq = 0;
@@ -7136,8 +7213,40 @@ async function settleSubRuns(opts: AgentLoopOptions): Promise<void> {
 			}
 		);
 	}
+	const waveWrote = wave.some(r => r.journal.recordedPaths().length > 0);
+	if (keep.length && waveWrote && opts.workspaceRoot) {
+		const lock = await readChecksLock(opts.workspaceRoot);
+		const oracle = detectOracle(opts.workspaceRoot, nodeOracleFs);
+		const commands = [...(oracle?.commands ?? [])];
+		const locked = lock ? lockedCheckCommand(opts.workspaceRoot, lock.paths) : undefined;
+		if (locked && !commands.includes(locked)) commands.push(locked);
+		if (commands.length) {
+			const result = await runOracle({ commands }, async command => {
+				const ran = await opts.bridge.execute({
+					id: `wave-oracle-${Date.now()}`,
+					name: 'shell',
+					arguments: { command },
+					abortSignal: opts.abortSignal,
+				});
+				return ran.success ? ran.output : `exit 1\n${ran.error ?? 'oracle command failed'}`;
+			});
+			if (!result.ok) {
+				await EditJournal.revertSubRuns(
+					keep.map(r => r.journal),
+					{
+						write: (p, c) => opts.bridge.writeRaw(p, c),
+						delete: p => opts.bridge.deleteRaw(p),
+					}
+				);
+				keep.length = 0;
+			}
+		}
+	}
 	const turnJournal = getEditJournal();
 	for (const r of keep) turnJournal.absorb(r.journal, opts.sessionId);
+	for (const r of wave) {
+		if (r.leaseOwner) releasePathLeases(r.leaseOwner);
+	}
 }
 
 /** Browser calls take the browser lock for their run (see browser/owner); everything else runs as is. */
@@ -7645,12 +7754,17 @@ async function executeToolCall(
 						`sub-run-${++subRunSeq}`,
 						opts.turnIndex ?? getEditJournal().getTurn()
 					);
+					const parentOwner = opts.sessionId || opts.transcriptKey || 'session';
+					const childLeaseOwner = `${parentOwner}/sub-${subRunSeq}`;
 					const subKey = `${opts.transcriptKey || opts.sessionId || 'session'}.sub-${subRunSeq}`;
 					let childTools = 0;
 					const childOpts: AgentLoopOptions = {
 						...opts,
 						transcriptKey: subKey,
-						bridge: opts.bridge.withJournal(childJournal),
+						bridge: opts.bridge.withJournal(childJournal, childLeaseOwner),
+						sessionStore: undefined,
+						sessionId: null,
+						goalRun: undefined,
 						subRuns: undefined,
 						task: reviewLead
 							? `${reviewLead}\n\n${String(args.task)}`
@@ -7689,15 +7803,22 @@ async function executeToolCall(
 							opts.onActivity?.({ ...ev, label: `[sub] ${ev.label}` });
 						},
 					};
-					let childOk = true;
+					let childOk = false;
+					const childExit = { value: 'error' as 'budget' | 'stuck' | 'length' | 'done' | 'cancelled' | 'error' };
 					let childReply: string;
 					try {
-						childReply = await runAgentWithTools(childOpts);
+						childReply = await runAgentWithTools({
+							...childOpts,
+							onLoopExit: exit => {
+								childExit.value = exit;
+							},
+						});
+						childOk = childExit.value === 'done';
 					} catch (err) {
 						childOk = false;
 						childReply = `Error: sub-run failed: ${err instanceof Error ? err.message : String(err)}`;
 					}
-					opts.subRuns?.push({ journal: childJournal, ok: childOk });
+					opts.subRuns?.push({ journal: childJournal, ok: childOk, leaseOwner: childLeaseOwner });
 					return formatSubagentReport(childReply, childTools);
 				}
 			case 'mcp_call': {
@@ -7724,8 +7845,17 @@ async function executeToolCall(
 					return 'Error: update_goal needs an open chat session.';
 				}
 				if (action === 'done') {
-					await opts.sessionStore.completeGoal(opts.sessionId);
-					return 'Goal marked done.';
+					if ((opts.depth ?? 0) > 0) {
+						return 'Error: a sub-run cannot close the parent goal.';
+					}
+					if (!opts.goalRun) {
+						return 'Error: goal close is not available on this run.';
+					}
+					opts.goalRun.closeRequested = true;
+					const closed = await opts.goalRun.applyClose('update_goal');
+					if (closed === 'done') return 'Goal marked done.';
+					if (closed === 'blocked') return 'Goal blocked: oracle evidence did not close it.';
+					return closed;
 				}
 				if (action === 'replace') {
 					const text = String(args.text ?? '').trim();

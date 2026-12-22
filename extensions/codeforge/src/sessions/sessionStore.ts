@@ -235,6 +235,45 @@ export class SessionStore {
 		return session;
 	}
 
+	/** Opens `id` when it already exists; otherwise creates that id so a worker can resume the IDE session. */
+	async ensureSession(
+		id: string,
+		partial: {
+			task: string;
+			model?: string;
+			serverName?: string;
+			mode?: SessionChatMode;
+		}
+	): Promise<ChatSession> {
+		await this.ensureReady();
+		const existing = this.get(id);
+		if (existing) return existing;
+		const now = new Date().toISOString();
+		const session: ChatSession = {
+			id,
+			title: truncate(partial.task, 80),
+			task: partial.task,
+			state: 'running',
+			messages: [],
+			toolTraces: [],
+			toolProtocol: [],
+			checkpoints: [],
+			workspaceFolder: vscode.workspace.workspaceFolders?.[0]?.uri.fsPath,
+			createdAt: now,
+			updatedAt: now,
+			model: partial.model,
+			serverName: partial.serverName,
+			mode: parseSessionChatMode(partial.mode),
+		};
+		const all = this.list();
+		all.unshift(session);
+		this.cache = all.slice(0, MAX_SESSIONS);
+		await this.persistChanged(session.id, { rewriteIndex: true });
+		await this.setActiveId(session.id);
+		await getSessionWikiStore().ensure(session.id, partial.task);
+		return session;
+	}
+
 	async appendMessage(
 		id: string,
 		role: 'user' | 'assistant',
@@ -335,11 +374,22 @@ export class SessionStore {
 	}
 
 	async completeGoal(id: string): Promise<ChatSession | undefined> {
+		return this.setGoalStatus(id, 'done');
+	}
+
+	async blockGoal(id: string): Promise<ChatSession | undefined> {
+		return this.setGoalStatus(id, 'blocked');
+	}
+
+	private async setGoalStatus(
+		id: string,
+		status: 'done' | 'blocked'
+	): Promise<ChatSession | undefined> {
 		await this.ensureReady();
 		const all = this.list();
 		const session = all.find(s => s.id === id);
 		if (!session?.goal) return session;
-		session.goal = { ...session.goal, status: 'done' };
+		session.goal = { ...session.goal, status };
 		session.updatedAt = new Date().toISOString();
 		this.cache = all;
 		await this.persistChanged(session.id, { rewriteIndex: true });
