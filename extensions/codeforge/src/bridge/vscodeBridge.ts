@@ -953,7 +953,8 @@ export class VSCodeAIBridge {
 
         // Long-running servers keep the live spawn + terminal mirror path.
         // Other commands go through the sandbox runtime (env scrub / policy).
-        if (!longRunning) {
+        // isolated always uses the file jail: the live spawn path is not a jail.
+        if (!longRunning || level === 'isolated') {
             const result = await runSandboxed({
                 cwd: prepared.cwd,
                 command: prepared.command,

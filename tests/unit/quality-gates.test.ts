@@ -209,6 +209,27 @@ describe('sandbox deny and isolated jail', () => {
 		}
 	});
 
+	it('runs a command inside the workspace under isolated', async () => {
+		if (!isolatedHelperAvailable()) {
+			throw new Error('isolated helper missing on this OS; fail-closed path is covered separately');
+		}
+		const dir = tempDir('cf-iso-in-');
+		try {
+			const r = await runSandboxed({
+				cwd: dir,
+				command: `node -e "require('fs').writeFileSync('inside.txt','ok'); console.log('wrote')"`,
+				level: 'isolated',
+				timeoutMs: 30_000,
+			});
+			expect(r.stderr).not.toMatch(/isolated sandbox refused|CreateProcessWithTokenW/i);
+			expect(r.exitCode).toBe(0);
+			expect(r.stdout).toMatch(/wrote/);
+			expect(fs.readFileSync(path.join(dir, 'inside.txt'), 'utf8')).toBe('ok');
+		} finally {
+			fs.rmSync(dir, { recursive: true, force: true });
+		}
+	}, 45_000);
+
 	it('write outside the workspace fails under isolated', async () => {
 		if (!isolatedHelperAvailable()) {
 			throw new Error('isolated helper missing on this OS; fail-closed path is covered separately');
@@ -216,10 +237,15 @@ describe('sandbox deny and isolated jail', () => {
 		const dir = tempDir('cf-iso-ws-');
 		const outside = path.join(os.tmpdir(), `cf-iso-out-${Date.now()}.txt`);
 		try {
-			const cmd =
-				process.platform === 'win32'
-					? `node -e "require('fs').writeFileSync(${JSON.stringify(outside)}, 'x')"`
-					: `node -e "require('fs').writeFileSync(${JSON.stringify(outside)}, 'x')"`;
+			const inside = await runSandboxed({
+				cwd: dir,
+				command: `node -e "require('fs').writeFileSync('inside.txt','ok')"`,
+				level: 'isolated',
+				timeoutMs: 30_000,
+			});
+			expect(inside.exitCode).toBe(0);
+			expect(fs.existsSync(path.join(dir, 'inside.txt'))).toBe(true);
+			const cmd = `node -e "require('fs').writeFileSync(${JSON.stringify(outside)}, 'x')"`;
 			const r = await runSandboxed({ cwd: dir, command: cmd, level: 'isolated', timeoutMs: 30_000 });
 			expect(fs.existsSync(outside)).toBe(false);
 			expect(r.exitCode).not.toBe(0);
@@ -227,7 +253,56 @@ describe('sandbox deny and isolated jail', () => {
 			fs.rmSync(dir, { recursive: true, force: true });
 			fs.rmSync(outside, { force: true });
 		}
+	}, 60_000);
+
+	it('cannot read .env under isolated', async () => {
+		if (!isolatedHelperAvailable()) {
+			throw new Error('isolated helper missing on this OS; fail-closed path is covered separately');
+		}
+		const dir = tempDir('cf-iso-env-');
+		fs.writeFileSync(path.join(dir, '.env'), 'SECRET=probe\n');
+		try {
+			const r = await runSandboxed({
+				cwd: dir,
+				command: `node -e "console.log(require('fs').readFileSync('.env','utf8'))"`,
+				level: 'isolated',
+				timeoutMs: 30_000,
+			});
+			expect(r.exitCode).not.toBe(0);
+			expect(`${r.stdout}\n${r.stderr}`).not.toMatch(/SECRET=probe/);
+		} finally {
+			fs.rmSync(dir, { recursive: true, force: true });
+		}
 	}, 45_000);
+
+	it('keeps the jail while two isolated commands share a workspace', async () => {
+		if (!isolatedHelperAvailable()) {
+			throw new Error('isolated helper missing on this OS; fail-closed path is covered separately');
+		}
+		const dir = tempDir('cf-iso-par-');
+		try {
+			const [a, b] = await Promise.all([
+				runSandboxed({
+					cwd: dir,
+					command: `node -e "require('fs').writeFileSync('a.txt','a')"`,
+					level: 'isolated',
+					timeoutMs: 30_000,
+				}),
+				runSandboxed({
+					cwd: dir,
+					command: `node -e "setTimeout(() => require('fs').writeFileSync('b.txt','b'), 1500)"`,
+					level: 'isolated',
+					timeoutMs: 30_000,
+				}),
+			]);
+			expect(a.exitCode).toBe(0);
+			expect(b.exitCode).toBe(0);
+			expect(fs.readFileSync(path.join(dir, 'a.txt'), 'utf8')).toBe('a');
+			expect(fs.readFileSync(path.join(dir, 'b.txt'), 'utf8')).toBe('b');
+		} finally {
+			fs.rmSync(dir, { recursive: true, force: true });
+		}
+	}, 60_000);
 });
 
 describe('assisted approval', () => {

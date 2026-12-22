@@ -4,6 +4,7 @@
  */
 
 import { spawnSync } from 'child_process';
+import { createHash } from 'crypto';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
@@ -105,115 +106,315 @@ function macosProfile(cwd: string): string {
 	].join('\n');
 }
 
+/**
+ * Windows cannot start a child with CreateProcessWithTokenW unless the caller
+ * holds SeImpersonatePrivilege, which a normal desktop user does not.
+ * The helper starts as the current user, lowers its own integrity to Low, then
+ * runs the command. A Low process can write only Low-labeled paths, so the
+ * workspace and a private temp dir are labeled Low for the duration of the run.
+ */
 function windowsJailScript(): string {
 	return `
 $ErrorActionPreference = 'Stop'
 $cwd = $env:CF_JAIL_CWD
 $command = $env:CF_JAIL_CMD
-if (-not $cwd -or -not $command) { throw 'missing jail env' }
-$user = [System.Security.Principal.WindowsIdentity]::GetCurrent().Name
-$denied = @()
-Get-ChildItem -LiteralPath $cwd -Force -Recurse -File -ErrorAction SilentlyContinue |
-  Where-Object { $_.Name -eq '.env' -or $_.Name -like '.env.*' } |
-  ForEach-Object {
-    icacls $_.FullName /deny ($user + ':(R)') | Out-Null
-    $denied += $_.FullName
-  }
-$label = icacls $cwd /setintegritylevel '(OI)(CI)L'
-if ($LASTEXITCODE -ne 0) { throw "integrity label failed: $label" }
+$jailTemp = $env:CF_JAIL_TMP
+if (-not $cwd -or -not $command -or -not $jailTemp) {
+  [Console]::Error.WriteLine('isolated sandbox refused: missing jail env')
+  exit 126
+}
 Add-Type -TypeDefinition @"
 using System;
 using System.Runtime.InteropServices;
-using System.Text;
-public static class CfJail {
-  const uint TOKEN_DUPLICATE = 0x0002;
-  const uint TOKEN_QUERY = 0x0008;
-  const uint TOKEN_ASSIGN_PRIMARY = 0x0001;
+public static class CfLowJail {
   const uint TOKEN_ADJUST_DEFAULT = 0x0080;
-  const uint TOKEN_ADJUST_SESSIONID = 0x0100;
+  const uint TOKEN_QUERY = 0x0008;
   const int TokenIntegrityLevel = 25;
-  const int SecurityImpersonation = 2;
-  const int TokenPrimary = 1;
   const int SE_GROUP_INTEGRITY = 0x20;
   [StructLayout(LayoutKind.Sequential)]
   public struct SID_AND_ATTRIBUTES { public IntPtr Sid; public int Attributes; }
   [StructLayout(LayoutKind.Sequential)]
   public struct TOKEN_MANDATORY_LABEL { public SID_AND_ATTRIBUTES Label; }
-  [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
-  public struct STARTUPINFO {
-    public int cb; public string lpReserved; public string lpDesktop; public string lpTitle;
-    public int dwX; public int dwY; public int dwXSize; public int dwYSize;
-    public int dwXCountChars; public int dwYCountChars; public int dwFillAttribute;
-    public int dwFlags; public short wShowWindow; public short cbReserved2;
-    public IntPtr lpReserved2; public IntPtr hStdInput; public IntPtr hStdOutput; public IntPtr hStdError;
-  }
-  [StructLayout(LayoutKind.Sequential)]
-  public struct PROCESS_INFORMATION {
-    public IntPtr hProcess; public IntPtr hThread; public int dwProcessId; public int dwThreadId;
-  }
   [DllImport("advapi32.dll", SetLastError=true)]
   static extern bool OpenProcessToken(IntPtr h, uint access, out IntPtr token);
-  [DllImport("advapi32.dll", SetLastError=true)]
-  static extern bool DuplicateTokenEx(IntPtr existing, uint access, IntPtr attr, int imp, int type, out IntPtr neu);
-  [DllImport("advapi32.dll", SetLastError=true)]
-  static extern bool CreateRestrictedToken(IntPtr existing, uint flags, uint disableSidCount, IntPtr disableSids, uint deletePrivCount, IntPtr deletePrivs, uint restrictSidCount, IntPtr restrictSids, out IntPtr restricted);
   [DllImport("advapi32.dll", SetLastError=true)]
   static extern bool SetTokenInformation(IntPtr token, int cls, ref TOKEN_MANDATORY_LABEL info, int len);
   [DllImport("advapi32.dll", SetLastError=true, CharSet=CharSet.Unicode)]
   static extern bool ConvertStringSidToSid(string sid, out IntPtr pSid);
-  [DllImport("advapi32.dll", SetLastError=true, CharSet=CharSet.Unicode)]
-  static extern bool CreateProcessWithTokenW(IntPtr token, uint logonFlags, string app, StringBuilder cmd, uint flags, IntPtr env, string cwd, ref STARTUPINFO si, out PROCESS_INFORMATION pi);
   [DllImport("kernel32.dll")] static extern IntPtr GetCurrentProcess();
-  [DllImport("kernel32.dll", SetLastError=true)] static extern uint WaitForSingleObject(IntPtr h, uint ms);
-  [DllImport("kernel32.dll", SetLastError=true)] static extern bool GetExitCodeProcess(IntPtr h, out uint code);
-  [DllImport("kernel32.dll", SetLastError=true)] static extern bool CloseHandle(IntPtr h);
-  public static int Run(string command, string cwd, string stdoutPath, string stderrPath) {
-    IntPtr procToken, dup, restricted, sid;
-    if (!OpenProcessToken(GetCurrentProcess(), TOKEN_DUPLICATE | TOKEN_QUERY | TOKEN_ASSIGN_PRIMARY | TOKEN_ADJUST_DEFAULT | TOKEN_ADJUST_SESSIONID, out procToken))
+  [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr h);
+  public static void DropToLow() {
+    IntPtr token, sid;
+    if (!OpenProcessToken(GetCurrentProcess(), TOKEN_ADJUST_DEFAULT | TOKEN_QUERY, out token))
       throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error(), "OpenProcessToken");
-    if (!DuplicateTokenEx(procToken, 0x02000000, IntPtr.Zero, SecurityImpersonation, TokenPrimary, out dup))
-      throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error(), "DuplicateTokenEx");
-    if (!CreateRestrictedToken(dup, 0x1, 0, IntPtr.Zero, 0, IntPtr.Zero, 0, IntPtr.Zero, out restricted))
-      throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error(), "CreateRestrictedToken");
     if (!ConvertStringSidToSid("S-1-16-4096", out sid))
       throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error(), "ConvertStringSidToSid");
     var label = new TOKEN_MANDATORY_LABEL();
     label.Label.Sid = sid;
     label.Label.Attributes = SE_GROUP_INTEGRITY;
-    if (!SetTokenInformation(restricted, TokenIntegrityLevel, ref label, Marshal.SizeOf(typeof(TOKEN_MANDATORY_LABEL))))
+    if (!SetTokenInformation(token, TokenIntegrityLevel, ref label, Marshal.SizeOf(typeof(TOKEN_MANDATORY_LABEL))))
       throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error(), "SetTokenInformation");
-    var si = new STARTUPINFO();
-    si.cb = Marshal.SizeOf(typeof(STARTUPINFO));
-    var cmd = new StringBuilder("cmd.exe /d /s /c \\"" + command.Replace("\\"", "\\\\\\"") + "\\" > \\"" + stdoutPath + "\\" 2> \\"" + stderrPath + "\\"");
-    PROCESS_INFORMATION pi;
-    if (!CreateProcessWithTokenW(restricted, 0, null, cmd, 0x08000000, IntPtr.Zero, cwd, ref si, out pi))
-      throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error(), "CreateProcessWithTokenW");
-    WaitForSingleObject(pi.hProcess, 0xFFFFFFFF);
-    uint code;
-    GetExitCodeProcess(pi.hProcess, out code);
-    CloseHandle(pi.hThread);
-    CloseHandle(pi.hProcess);
-    CloseHandle(restricted);
-    CloseHandle(dup);
-    CloseHandle(procToken);
-    return (int)code;
+    CloseHandle(token);
   }
 }
 "@
-$outFile = Join-Path $cwd ('.cf-jail-out-' + $PID + '.txt')
-$errFile = Join-Path $cwd ('.cf-jail-err-' + $PID + '.txt')
-$code = 1
 try {
-  $code = [CfJail]::Run($command, $cwd, $outFile, $errFile)
-  if (Test-Path $outFile) { [Console]::Out.Write([IO.File]::ReadAllText($outFile)) }
-  if (Test-Path $errFile) { [Console]::Error.Write([IO.File]::ReadAllText($errFile)) }
-} finally {
-  Remove-Item -LiteralPath $outFile,$errFile -Force -ErrorAction SilentlyContinue
-  foreach ($f in $denied) { icacls $f /remove:d $user | Out-Null }
-  icacls $cwd /setintegritylevel '(OI)(CI)M' | Out-Null
+  [CfLowJail]::DropToLow()
+} catch {
+  $err = $_.Exception
+  while ($err.InnerException) { $err = $err.InnerException }
+  [Console]::Error.WriteLine('isolated sandbox refused: cannot lower integrity: ' + $err.Message)
+  exit 126
 }
-exit $code
+$groups = & whoami.exe /groups | Out-String
+if ($groups -notmatch 'S-1-16-4096') {
+  [Console]::Error.WriteLine('isolated sandbox refused: process is not Low integrity')
+  exit 126
+}
+$env:TEMP = $jailTemp
+$env:TMP = $jailTemp
+Set-Location -LiteralPath $cwd
+$ErrorActionPreference = 'Continue'
+cmd.exe /d /s /c $command
+exit $LASTEXITCODE
 `;
+}
+
+type WindowsJailHold = {
+	refs: number;
+	denied: string[];
+	tmpDir: string;
+	lockDir: string;
+	queue: Promise<void>;
+};
+
+const windowsHolds = new Map<string, WindowsJailHold>();
+
+function windowsKey(cwd: string): string {
+	return path.resolve(cwd).toLowerCase();
+}
+
+function windowsLockDir(cwd: string): string {
+	const hash = createHash('sha256').update(windowsKey(cwd)).digest('hex').slice(0, 16);
+	return path.join(os.tmpdir(), `cf-isolated-lock-${hash}`);
+}
+
+function pidAlive(pid: number): boolean {
+	if (!Number.isInteger(pid) || pid <= 0) return false;
+	try {
+		process.kill(pid, 0);
+		return true;
+	} catch {
+		return false;
+	}
+}
+
+function sleep(ms: number): Promise<void> {
+	return new Promise(resolve => setTimeout(resolve, ms));
+}
+
+function runIcacls(args: string[]): void {
+	const r = spawnSync('icacls', args, { encoding: 'utf8', windowsHide: true });
+	if (r.status !== 0) {
+		const detail = `${r.stdout || ''}${r.stderr || ''}`.trim().slice(0, 240);
+		throw new Error(detail || `icacls ${args.join(' ')} failed`);
+	}
+}
+
+function labelTree(root: string, level: 'L' | 'M'): void {
+	runIcacls([root, '/setintegritylevel', `(OI)(CI)${level}`, '/T', '/C', '/Q']);
+}
+
+async function takeCrossProcessLock(lockDir: string): Promise<void> {
+	const deadline = Date.now() + 120_000;
+	for (;;) {
+		try {
+			fs.mkdirSync(lockDir);
+			fs.writeFileSync(path.join(lockDir, 'pid'), String(process.pid), 'utf8');
+			return;
+		} catch {
+			let owner = 0;
+			try {
+				owner = Number(fs.readFileSync(path.join(lockDir, 'pid'), 'utf8'));
+			} catch {
+				owner = 0;
+			}
+			if (!owner) {
+				await sleep(50);
+				try {
+					owner = Number(fs.readFileSync(path.join(lockDir, 'pid'), 'utf8'));
+				} catch {
+					owner = 0;
+				}
+			}
+			if (!owner || !pidAlive(owner)) {
+				try {
+					fs.rmSync(lockDir, { recursive: true, force: true });
+				} catch {
+					/* retry */
+				}
+				continue;
+			}
+			if (Date.now() > deadline) {
+				throw new Error('another isolated command still holds this workspace');
+			}
+			await sleep(50);
+		}
+	}
+}
+
+function releaseCrossProcessLock(lockDir: string): void {
+	try {
+		const owner = Number(fs.readFileSync(path.join(lockDir, 'pid'), 'utf8'));
+		if (owner === process.pid) fs.rmSync(lockDir, { recursive: true, force: true });
+	} catch {
+		/* already released */
+	}
+}
+
+function enqueueWindows(cwd: string, work: () => Promise<void>): Promise<void> {
+	const key = windowsKey(cwd);
+	const hold = windowsHolds.get(key);
+	const prev = hold?.queue ?? Promise.resolve();
+	const next = prev.then(work, work);
+	if (hold) hold.queue = next.then(() => undefined, () => undefined);
+	return next;
+}
+
+async function acquireWindowsJail(cwd: string): Promise<WindowsJailHold> {
+	const key = windowsKey(cwd);
+	let hold = windowsHolds.get(key);
+	if (!hold) {
+		hold = {
+			refs: 0,
+			denied: [],
+			tmpDir: '',
+			lockDir: windowsLockDir(cwd),
+			queue: Promise.resolve(),
+		};
+		windowsHolds.set(key, hold);
+	}
+	await enqueueWindows(cwd, async () => {
+		const current = windowsHolds.get(key);
+		if (!current) throw new Error('isolated jail hold disappeared');
+		if (current.refs === 0) {
+			await takeCrossProcessLock(current.lockDir);
+			try {
+				const user = process.env.USERNAME
+					? `${process.env.USERDOMAIN || '.'}\\${process.env.USERNAME}`
+					: '';
+				const denied: string[] = [];
+				if (user) {
+					for (const envFile of listEnvFiles(cwd)) {
+						runIcacls([envFile, '/deny', `${user}:(R)`]);
+						denied.push(envFile);
+					}
+				}
+				labelTree(cwd, 'L');
+				const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'cf-isolated-tmp-'));
+				labelTree(tmpDir, 'L');
+				current.denied = denied;
+				current.tmpDir = tmpDir;
+			} catch (err) {
+				try {
+					labelTree(cwd, 'M');
+				} catch {
+					/* best-effort restore */
+				}
+				releaseCrossProcessLock(current.lockDir);
+				throw err;
+			}
+		}
+		current.refs += 1;
+	});
+	const acquired = windowsHolds.get(key);
+	if (!acquired || acquired.refs < 1) throw new Error('isolated jail was not acquired');
+	return acquired;
+}
+
+async function releaseWindowsJail(cwd: string): Promise<void> {
+	const key = windowsKey(cwd);
+	await enqueueWindows(cwd, async () => {
+		const current = windowsHolds.get(key);
+		if (!current) return;
+		current.refs = Math.max(0, current.refs - 1);
+		if (current.refs > 0) return;
+		const user = process.env.USERNAME
+			? `${process.env.USERDOMAIN || '.'}\\${process.env.USERNAME}`
+			: '';
+		for (const envFile of current.denied) {
+			if (!user) continue;
+			spawnSync('icacls', [envFile, '/remove:d', user], { windowsHide: true });
+		}
+		try {
+			labelTree(cwd, 'M');
+		} catch {
+			/* best-effort restore */
+		}
+		if (current.tmpDir) {
+			try {
+				fs.rmSync(current.tmpDir, { recursive: true, force: true });
+			} catch {
+				/* ignore */
+			}
+		}
+		releaseCrossProcessLock(current.lockDir);
+		windowsHolds.delete(key);
+	});
+}
+
+async function runWindowsJail(
+	opts: SandboxOptions,
+	env: NodeJS.ProcessEnv,
+	spawnOnce: (
+		shell: string,
+		args: string[],
+		spawnOpts: { cwd: string; env: NodeJS.ProcessEnv; windowsHide: boolean; windowsVerbatimArguments?: boolean },
+		level: 'isolated',
+		opts: SandboxOptions
+	) => Promise<SandboxResult>
+): Promise<SandboxResult> {
+	const cwd = path.resolve(opts.cwd);
+	let hold: WindowsJailHold;
+	try {
+		hold = await acquireWindowsJail(cwd);
+	} catch (err) {
+		return refused(err instanceof Error ? err.message : String(err));
+	}
+	const script = path.join(os.tmpdir(), `cf-jail-${process.pid}-${Date.now()}-${Math.random().toString(16).slice(2)}.ps1`);
+	fs.writeFileSync(script, windowsJailScript(), 'utf8');
+	try {
+		const result = await spawnOnce(
+			'powershell.exe',
+			['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', script],
+			{
+				cwd,
+				env: {
+					...env,
+					CF_JAIL_CWD: cwd,
+					CF_JAIL_CMD: opts.command,
+					CF_JAIL_TMP: hold.tmpDir,
+					TEMP: hold.tmpDir,
+					TMP: hold.tmpDir,
+				},
+				windowsHide: true,
+			},
+			'isolated',
+			opts
+		);
+		if (result.exitCode === 126 && /isolated sandbox refused/i.test(result.stderr)) return result;
+		if (/cannot be loaded|is not recognized|AuthorizationManager/i.test(result.stderr) && result.exitCode !== 0) {
+			return refused(`Windows jail helper failed: ${result.stderr.slice(0, 240)}`);
+		}
+		return result;
+	} finally {
+		try {
+			fs.unlinkSync(script);
+		} catch {
+			/* ignore */
+		}
+		await releaseWindowsJail(cwd);
+	}
 }
 
 export async function runIsolatedJail(
@@ -262,34 +463,7 @@ export async function runIsolatedJail(
 		}
 	}
 	if (process.platform === 'win32') {
-		const script = path.join(os.tmpdir(), `cf-jail-${process.pid}-${Date.now()}.ps1`);
-		fs.writeFileSync(script, windowsJailScript(), 'utf8');
-		try {
-			const result = await spawnOnce(
-				'powershell.exe',
-				['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', script],
-				{
-					cwd,
-					env: { ...env, CF_JAIL_CWD: cwd, CF_JAIL_CMD: opts.command },
-					windowsHide: true,
-				},
-				'isolated',
-				opts
-			);
-			if (result.exitCode === 126 && /isolated sandbox refused/i.test(result.stderr)) return result;
-			if (/cannot be loaded|is not recognized|AuthorizationManager/i.test(result.stderr) && result.exitCode !== 0) {
-				return refused(`Windows jail helper failed: ${result.stderr.slice(0, 240)}`);
-			}
-			return result;
-		} finally {
-			try {
-				fs.unlinkSync(script);
-			} catch {
-				/* ignore */
-			}
-			// Best-effort restore if the script died before cleanup.
-			spawnSync('icacls', [cwd, '/setintegritylevel', '(OI)(CI)M'], { windowsHide: true });
-		}
+		return runWindowsJail(opts, env, spawnOnce);
 	}
 	return refused(`no file jail for ${process.platform}`);
 }
