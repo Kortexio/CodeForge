@@ -61,6 +61,7 @@
     "installer:win": "node scripts/build-installer-windows.mjs",
     "vscode:package:mac": "node scripts/package-macos.mjs",
     "vscode:package:linux": "node scripts/package-linux.mjs",
+    "vscode:package:linux:portable": "node scripts/package-linux.mjs --skip-setup",
     "package": "npm run vscode:package:win",
     "package:win": "npm run vscode:package:win",
     "package:mac": "npm run vscode:package:mac",

@@ -194,3 +194,39 @@ if (titlebarSvgSrc) {
 	}
 	console.log(`  titlebar code-icon.svg: copied from ${path.relative(root, titlebarSvgSrc)}`);
 }
+
+// Linux desktop icon, .desktop entries, AppStream metadata, and deb/rpm templates.
+// Overlay from build/linux so vscode/ stays upstream-derived.
+const linuxDir = path.join(root, 'vscode', 'resources', 'linux');
+if (fs.existsSync(linuxDir)) {
+	const linuxIcon = path.join(root, 'resources', 'icons', 'linux', 'code.png');
+	if (!fs.existsSync(linuxIcon)) {
+		throw new Error('resources/icons/linux/code.png is missing');
+	}
+	fs.copyFileSync(linuxIcon, path.join(linuxDir, 'code.png'));
+	console.log('  linux code.png: copied from resources/icons/linux/code.png');
+
+	const linuxOverlays = [
+		['build/linux/code.desktop', 'code.desktop'],
+		['build/linux/code-url-handler.desktop', 'code-url-handler.desktop'],
+		['build/linux/code.appdata.xml', 'code.appdata.xml'],
+		['build/linux/debian/control.template', path.join('debian', 'control.template')],
+		['build/linux/debian/postinst.template', path.join('debian', 'postinst.template')],
+		['build/linux/debian/prerm.template', path.join('debian', 'prerm.template')],
+		['build/linux/debian/postrm.template', path.join('debian', 'postrm.template')],
+		['build/linux/debian/templates.template', path.join('debian', 'templates.template')],
+		['build/linux/rpm/code.spec.template', path.join('rpm', 'code.spec.template')],
+	];
+	for (const [srcRel, destRel] of linuxOverlays) {
+		const from = path.join(root, srcRel);
+		const to = path.join(linuxDir, destRel);
+		if (!fs.existsSync(from)) {
+			throw new Error(`Linux branding overlay missing: ${srcRel}`);
+		}
+		if (!fs.existsSync(path.dirname(to))) {
+			throw new Error(`Linux branding destination missing: ${path.relative(root, path.dirname(to))}`);
+		}
+		fs.copyFileSync(from, to);
+	}
+	console.log('  linux desktop / deb / rpm metadata: branded from build/linux');
+}

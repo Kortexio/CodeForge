@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop">
+	<id>@@NAME@@.desktop</id>
+	<metadata_license>@@LICENSE@@</metadata_license>
+	<project_license>@@LICENSE@@</project_license>
+	<name>@@NAME_LONG@@</name>
+	<url type="homepage">https://github.com/Kortexio/CodeForge</url>
+	<summary>CodeForge. AI-native code editor.</summary>
+	<description>
+		<p>CodeForge is an open-source, model-independent coding IDE with a built-in agent. See https://github.com/Kortexio/CodeForge for installation instructions.</p>
+	</description>
+</component>

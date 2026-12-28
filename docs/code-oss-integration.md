@@ -13,7 +13,7 @@ CodeForge/
 ├── extensions/codeforge/        # AI sidebar + full AI platform (source of truth)
 └── scripts/
     ├── setup-vscode.mjs         # clone + brand + patches + npm install
-    ├── apply-branding.mjs       # product.json branding
+    ├── apply-branding.mjs       # product.json branding + Windows/Linux icons
     ├── apply-vscode-patches.mjs # VS 2026 toolchain recognition, etc.
     ├── sync-builtin-extension.mjs
     ├── bundle-bench-runtime.mjs # Playwright + Chromium into the packaged extension
@@ -106,7 +106,8 @@ What you should see:
 | `npm run vscode:package:win:portable` | Portable folder + zip only |
 | `npm run installer:win` | Inno Setup installer from an existing portable folder |
 | `npm run vscode:package:mac` | macOS package |
-| `npm run vscode:package:linux` | Linux package |
+| `npm run vscode:package:linux` | Linux portable folder + tar.gz + zip + `.deb` |
+| `npm run vscode:package:linux:portable` | Linux portable folder + tar.gz + zip only |
 
 ## Installable product (Windows)
 
@@ -137,6 +138,30 @@ The Windows zip and installer include Playwright and Chromium. The AI sidebar sh
 On Windows, Inno Setup can fail with “The system cannot find the path specified” when a Playwright Chromium path exceeds 260 characters. Build the installer from a shorter source path if that happens.
 
 Script reference: [`build/windows/codeforge.iss`](../build/windows/codeforge.iss), [`scripts/build-installer-windows.mjs`](../scripts/build-installer-windows.mjs), [`scripts/package-windows.mjs`](../scripts/package-windows.mjs).
+
+## Installable product (Linux)
+
+Build on Linux or WSL. A Windows `vscode/node_modules` tree cannot be reused.
+
+```bash
+# Full pipeline (portable + tar.gz + zip + .deb)
+npm run vscode:package:linux
+```
+
+Requires `fakeroot`, `dpkg-deb`, `tar`, `zip`, and `unzip`.
+
+Outputs:
+
+| Artifact | Location |
+|----------|----------|
+| **Installer (primary)** | `dist/codeforge-linux-x64/CodeForge-<ver>-linux-amd64.deb` |
+| Portable app | `VSCode-linux-x64/codeforge` |
+| tar.gz | `dist/codeforge-linux-x64/CodeForge-<ver>-linux-x64.tar.gz` |
+| ZIP | `dist/codeforge-linux-x64/CodeForge-<ver>-linux-x64.zip` |
+
+The `.deb` installs `codeforge` under `/usr/share/codeforge` and does not register a third-party apt repository. Branding overlays live in [`build/linux/`](../build/linux/).
+
+Script reference: [`scripts/package-linux.mjs`](../scripts/package-linux.mjs), [`scripts/build-deb-linux.mjs`](../scripts/build-deb-linux.mjs), [`scripts/smoke-linux-package.mjs`](../scripts/smoke-linux-package.mjs).
 
 ## Notes
 

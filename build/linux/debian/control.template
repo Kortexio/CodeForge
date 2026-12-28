@@ -1,0 +1,14 @@
+Package: @@NAME@@
+Version: @@VERSION@@
+Section: devel
+Depends: @@DEPENDS@@
+Recommends: @@RECOMMENDS@@
+Priority: optional
+Architecture: @@ARCHITECTURE@@
+Maintainer: Kortexio <contact@kortexio.com>
+Homepage: https://github.com/Kortexio/CodeForge
+Installed-Size: @@INSTALLEDSIZE@@
+Description: CodeForge - AI-Native Code Editor
+ CodeForge is an open-source, model-independent coding IDE with a built-in
+ agent. See https://github.com/Kortexio/CodeForge for installation
+ instructions.
