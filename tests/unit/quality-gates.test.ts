@@ -10,6 +10,7 @@ import * as path from 'path';
 import {
 	evaluateGateActivation,
 	hasNonCardDocsSpec,
+	invalidateStartTestsCache,
 	lockedCheckCommand,
 	startTestsAreGreen,
 } from '../../extensions/codeforge/src/agent/acceptanceGate';
@@ -40,12 +41,16 @@ const PASSING_NODE = {
 };
 
 describe('acceptance gate disk signal', () => {
-	it('activates on a vague fixture with green tests and no spec', () => {
+	afterEach(() => {
+		invalidateStartTestsCache();
+	});
+
+	it('activates on a vague fixture with green tests and no spec', async () => {
 		const root = tempDir('cf-gate-vague-');
 		try {
 			writeTree(root, PASSING_NODE);
-			expect(startTestsAreGreen(root)).toBe(true);
-			const ev = evaluateGateActivation({
+			expect(await startTestsAreGreen(root)).toBe(true);
+			const ev = await evaluateGateActivation({
 				workspaceRoot: root,
 				task: 'Migrate the expenses file to the new format.',
 				agentMode: true,
@@ -56,7 +61,7 @@ describe('acceptance gate disk signal', () => {
 		}
 	});
 
-	it('does not activate when tests are red at turn start (T1)', () => {
+	it('does not activate when tests are red at turn start (T1)', async () => {
 		const root = tempDir('cf-gate-t1-');
 		try {
 			const shop = path.resolve(__dirname, '..', '..', 'benchmarks', 'fixtures', 'shop');
@@ -80,29 +85,33 @@ describe('acceptance gate disk signal', () => {
 			};
 			copyDir(shop, root);
 			copyDir(overlay, root);
-			expect(startTestsAreGreen(root)).toBe(false);
+			expect(await startTestsAreGreen(root)).toBe(false);
 			expect(
-				evaluateGateActivation({
-					workspaceRoot: root,
-					task: 'The project tests fail (run `npm test`). Find the cause and fix the code in `src/`.',
-					agentMode: true,
-				}).active
+				(
+					await evaluateGateActivation({
+						workspaceRoot: root,
+						task: 'The project tests fail (run `npm test`). Find the cause and fix the code in `src/`.',
+						agentMode: true,
+					})
+				).active
 			).toBe(false);
 		} finally {
 			fs.rmSync(root, { recursive: true, force: true });
 		}
 	});
 
-	it('does not activate when docs/pricing.md is a non-card spec (T2)', () => {
+	it('does not activate when docs/pricing.md is a non-card spec (T2)', async () => {
 		const root = path.resolve(__dirname, '..', '..', 'benchmarks', 'fixtures', 'shop');
 		expect(hasNonCardDocsSpec(root)).toBe(true);
-		expect(startTestsAreGreen(root)).toBe(true);
+		expect(await startTestsAreGreen(root)).toBe(true);
 		expect(
-			evaluateGateActivation({
-				workspaceRoot: root,
-				task: 'Implement the `applyCoupon` function described in `docs/pricing.md`.',
-				agentMode: true,
-			}).active
+			(
+				await evaluateGateActivation({
+					workspaceRoot: root,
+					task: 'Implement the `applyCoupon` function described in `docs/pricing.md`.',
+					agentMode: true,
+				})
+			).active
 		).toBe(false);
 	});
 
@@ -141,6 +150,63 @@ describe('acceptance gate in the Agent loop', () => {
 		expect(result.files.get('test/migrate.test.js')).toMatch(/wants 2/);
 		expect(fs.existsSync(path.join(result.workspaceRoot, '.CodeForge', 'loop', 'checks.lock'))).toBe(true);
 	}, 60_000);
+
+	it('sends the first Agent request before start tests finish', async () => {
+		const startedRel = 'oracle-started-at';
+		let firstCallAt = 0;
+		const result = await runLoop({
+			files: {
+				...PASSING_NODE,
+				'gate-start.js':
+					"require('fs').writeFileSync('oracle-started-at', String(Date.now()));\nconst end = Date.now() + 2000;\nwhile (Date.now() < end);\n",
+				'.CodeForge/oracle.json': JSON.stringify({
+					commands: ['node gate-start.js'],
+				}),
+			},
+			task: 'Change src/a.js to export 2.',
+			isolated: false,
+			onModelCall: () => {
+				if (!firstCallAt) firstCallAt = Date.now();
+			},
+			script: [
+				callTool('write', { path: 'src/a.js', content: 'module.exports = 2;\n' }),
+				reply({ content: 'blocked: checks first' }),
+			],
+			maxSteps: 8,
+		});
+		const startedPath = path.join(result.workspaceRoot, startedRel);
+		const deadline = Date.now() + 8_000;
+		while (!fs.existsSync(startedPath) && Date.now() < deadline) {
+			await new Promise(resolve => setTimeout(resolve, 50));
+		}
+		expect(fs.existsSync(startedPath)).toBe(true);
+		const oracleStartedAt = Number(fs.readFileSync(startedPath, 'utf8'));
+		expect(firstCallAt).toBeGreaterThan(0);
+		// A blocking start-test run would push the first request past the 2s command.
+		expect(firstCallAt).toBeLessThan(oracleStartedAt + 2000);
+		expect(result.files.get('src/a.js')).toBe('module.exports = 1;\n');
+		const blob = result.requests.map(r => JSON.stringify(r.body.messages ?? [])).join('\n');
+		expect(blob).toMatch(/production path/);
+	}, 60_000);
+
+	it('does not run start-test commands with spawnSync on the Agent turn path', () => {
+		const gate = fs.readFileSync(
+			path.resolve(__dirname, '..', '..', 'extensions/codeforge/src/agent/acceptanceGate.ts'),
+			'utf8'
+		);
+		const loop = fs.readFileSync(
+			path.resolve(__dirname, '..', '..', 'extensions/codeforge/src/agent/agentLoop.ts'),
+			'utf8'
+		);
+		expect(gate).not.toMatch(/spawnSync/);
+		expect(gate).toMatch(/from 'child_process'/);
+		expect(gate).toMatch(/\bspawn\(/);
+		const beforePlanning = loop.slice(0, loop.indexOf("sm.transition('planning')"));
+		expect(beforePlanning).toMatch(/evaluateGateActivation\(/);
+		expect(beforePlanning).not.toMatch(/await evaluateGateActivation\(/);
+		expect(beforePlanning).not.toMatch(/startTestsAreGreen\(/);
+		expect(loop).toMatch(/ensureAcceptanceGate/);
+	});
 
 	it('after lock, refuses editing the locked test', async () => {
 		const lockedTest =

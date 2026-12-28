@@ -125,4 +125,10 @@ module.exports = {
 		registerCommand: () => ({ dispose() {} }),
 		executeCommand: async () => undefined,
 	},
+	env: {
+		clipboard: {
+			writeText: async () => undefined,
+			readText: async () => '',
+		},
+	},
 };

@@ -27,6 +27,7 @@ import {
     type PackageExec,
 } from './actions';
 import { psQuote, runPowerShellScript, runPowerShellText, windowsOnlyReason, cleanPowerShellError } from './powershell';
+import { formatAskUserResult, promptAskUser } from './askUserPrompt';
 
 export interface SystemToolContext {
     workspaceRoot?: string | null;
@@ -308,49 +309,21 @@ async function notifyUser(args: Record<string, unknown>, ctx: SystemToolContext)
         : 'Notification shown in CodeForge and in the Windows tray.';
 }
 
-const OTHER_OPTION = 'Other…';
-
 async function askUser(args: Record<string, unknown>, ctx: SystemToolContext): Promise<string> {
     const blocked = interactiveUnavailableReason();
     if (blocked) return blocked;
     const question = String(args.question ?? '').trim();
     if (!question) return 'Error: question is required';
     const options = Array.isArray(args.options) ? args.options.map(o => String(o).trim()).filter(Boolean) : [];
-    const multi = args.multiple === true;
-    const freeText = args.allow_free_text !== false;
-    const cts = new vscode.CancellationTokenSource();
-    const onAbort = () => cts.cancel();
-    ctx.signal?.addEventListener('abort', onAbort);
-    try {
-        if (options.length) {
-            const items = freeText && !multi ? [...options, OTHER_OPTION] : options;
-            const picked = multi
-                ? await vscode.window.showQuickPick(
-                      items,
-                      { title: 'CodeForge agent asks', placeHolder: question, ignoreFocusOut: true, canPickMany: true },
-                      cts.token
-                  )
-                : await vscode.window.showQuickPick(
-                      items,
-                      { title: 'CodeForge agent asks', placeHolder: question, ignoreFocusOut: true },
-                      cts.token
-                  );
-            if (picked === undefined || (Array.isArray(picked) && !picked.length)) {
-                return 'The user dismissed the question without answering.';
-            }
-            if (Array.isArray(picked)) return `User selected: ${picked.join('; ')}`;
-            if (picked !== OTHER_OPTION) return `User selected: ${picked}`;
-        }
-        const typed = await vscode.window.showInputBox(
-            { title: 'CodeForge agent asks', prompt: question, ignoreFocusOut: true },
-            cts.token
-        );
-        if (typed === undefined) return 'The user dismissed the question without answering.';
-        return `User answered: ${typed}`;
-    } finally {
-        ctx.signal?.removeEventListener('abort', onAbort);
-        cts.dispose();
-    }
+    const request = {
+        question,
+        options,
+        multiple: args.multiple === true,
+        allowFreeText: args.allow_free_text !== false,
+    };
+    const result = await promptAskUser(request, ctx.signal);
+    if (result.kind === 'unavailable') return result.reason;
+    return formatAskUserResult({ id: 'ask', ...request }, result.answer);
 }
 
 /** Host process ids that `process kill` must never stop. */

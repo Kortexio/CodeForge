@@ -40,6 +40,7 @@ export const AI_PREF_KEYS = [
 	'devServerUrl',
 	'knowledgePrefetch',
 	'maxParallelRuns',
+	'busySend',
 	'computerInteractive',
 	'provider',
 	'baseUrl',

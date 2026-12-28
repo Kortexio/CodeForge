@@ -20,6 +20,10 @@ public static partial class PostFormatter
     {
         hook ??= Hooks[Math.Abs(tagName.GetHashCode(StringComparison.Ordinal)) % Hooks.Length];
         var baseUrl = repoUrl.TrimEnd('/');
+        var draft = ExtractLinkedInDraft(releaseBody);
+        if (!string.IsNullOrWhiteSpace(draft))
+            return CapLength(draft.Trim(), baseUrl);
+
         var improvements = SummarizeImprovements(releaseBody);
         var hashtags = "#AI #OpenSource #LocalLLM #CodingAgent #DeveloperTools #llama.cpp";
 
@@ -69,6 +73,33 @@ public static partial class PostFormatter
         }
 
         return (head + bullets.ToString().TrimEnd() + footer).TrimEnd();
+    }
+
+    private static string ExtractLinkedInDraft(string releaseBody)
+    {
+        if (string.IsNullOrWhiteSpace(releaseBody))
+            return "";
+
+        var body = releaseBody.Replace("\r\n", "\n");
+        var match = LinkedInDraftRegex().Match(body);
+        if (!match.Success)
+            return "";
+
+        var draft = match.Groups[1].Value.Trim();
+        draft = Regex.Replace(draft, @"^---\s*$", "", RegexOptions.Multiline).Trim();
+        return draft;
+    }
+
+    private static string CapLength(string text, string baseUrl)
+    {
+        if (text.Length <= MaxLength)
+            return text;
+
+        var footer = $"\n\n{baseUrl}";
+        var budget = MaxLength - footer.Length;
+        if (budget < 1)
+            return text[..MaxLength];
+        return text[..budget].TrimEnd() + footer;
     }
 
     private static List<string> SummarizeImprovements(string releaseBody)
@@ -161,6 +192,9 @@ public static partial class PostFormatter
     [GeneratedRegex(@"`([^`]+)`")]
     private static partial Regex InlineCodeRegex();
 
-    [GeneratedRegex(@"##\s*What's new\s*\n([\s\S]*?)(?=\n##\s|\z)", RegexOptions.IgnoreCase)]
+    [GeneratedRegex(@"##\s*What's new[^\n]*\n([\s\S]*?)(?=\n##\s|\z)", RegexOptions.IgnoreCase)]
     private static partial Regex WhatsNewSectionRegex();
+
+    [GeneratedRegex(@"##\s*LinkedIn draft[^\n]*\n([\s\S]*?)(?=\n##\s|\z)", RegexOptions.IgnoreCase)]
+    private static partial Regex LinkedInDraftRegex();
 }

@@ -3,8 +3,9 @@
  * never from a new request-text matcher.
  */
 
-import { spawnSync } from 'child_process';
+import { spawn } from 'child_process';
 import * as fs from 'fs';
+import * as fsp from 'fs/promises';
 import * as path from 'path';
 import { isLockableCheckPath, normalizeRelPath } from './experimentLoop';
 import { detectOracle, nodeOracleFs } from './oracle';
@@ -30,6 +31,14 @@ export interface AcceptanceGateInput {
 	hasNonCardSpec: boolean;
 }
 
+interface StartTestsCacheEntry {
+	commandsKey: string;
+	green: boolean;
+}
+
+const startTestsCache = new Map<string, StartTestsCacheEntry>();
+const startTestsInflight = new Map<string, Promise<boolean>>();
+
 export function isEnvSecretPath(relOrAbs: string): boolean {
 	const base = path.basename(String(relOrAbs ?? '').replace(/\\/g, '/'));
 	return base === '.env' || base.startsWith('.env.');
@@ -37,6 +46,22 @@ export function isEnvSecretPath(relOrAbs: string): boolean {
 
 export function envReadRefusal(relPath: string): string {
 	return `Not read: ${relPath} is an env file. Agent file tools do not read .env or .env.*.`;
+}
+
+function cacheRootKey(root: string): string {
+	return path.resolve(root);
+}
+
+/** Drop the cached start-test result after the workspace changes. */
+export function invalidateStartTestsCache(root?: string): void {
+	if (!root) {
+		startTestsCache.clear();
+		startTestsInflight.clear();
+		return;
+	}
+	const key = cacheRootKey(root);
+	startTestsCache.delete(key);
+	startTestsInflight.delete(key);
 }
 
 function walkFiles(root: string, rel: string, out: string[], depth: number): void {
@@ -52,6 +77,25 @@ function walkFiles(root: string, rel: string, out: string[], depth: number): voi
 		if (entry.isDirectory()) {
 			if (SKIP_DIRS.has(entry.name.toLowerCase()) || entry.name.startsWith('.')) continue;
 			walkFiles(root, child, out, depth + 1);
+			continue;
+		}
+		if (entry.isFile()) out.push(child.replace(/\\/g, '/'));
+	}
+}
+
+async function walkFilesAsync(root: string, rel: string, out: string[], depth: number): Promise<void> {
+	if (depth > 8) return;
+	let entries: fs.Dirent[];
+	try {
+		entries = await fsp.readdir(path.join(root, rel), { withFileTypes: true });
+	} catch {
+		return;
+	}
+	for (const entry of entries) {
+		const child = rel ? `${rel}/${entry.name}` : entry.name;
+		if (entry.isDirectory()) {
+			if (SKIP_DIRS.has(entry.name.toLowerCase()) || entry.name.startsWith('.')) continue;
+			await walkFilesAsync(root, child, out, depth + 1);
 			continue;
 		}
 		if (entry.isFile()) out.push(child.replace(/\\/g, '/'));
@@ -95,6 +139,13 @@ export function listWorkspaceTestFiles(root: string | undefined): string[] {
 	return files.filter(rel => isLockableCheckPath(rel) && !rel.toLowerCase().startsWith('.codeforge/'));
 }
 
+export async function listWorkspaceTestFilesAsync(root: string | undefined): Promise<string[]> {
+	if (!root) return [];
+	const files: string[] = [];
+	await walkFilesAsync(root, '', files, 0);
+	return files.filter(rel => isLockableCheckPath(rel) && !rel.toLowerCase().startsWith('.codeforge/'));
+}
+
 const nodeOrchestratorFs: OrchestratorFs = {
 	list: p => {
 		try {
@@ -119,13 +170,13 @@ const nodeOrchestratorFs: OrchestratorFs = {
 	},
 };
 
-export function inspectAcceptanceDisk(root: string | undefined): AcceptanceDisk {
+export async function inspectAcceptanceDisk(root: string | undefined): Promise<AcceptanceDisk> {
 	const lockPath = root ? path.join(root, '.CodeForge', 'loop', 'checks.lock') : '';
 	return {
 		hasLock: !!(lockPath && fs.existsSync(lockPath)),
 		hasNonCardSpec: hasNonCardDocsSpec(root),
 		cardCount: root ? findCards(root, nodeOrchestratorFs).length : 0,
-		testFiles: listWorkspaceTestFiles(root),
+		testFiles: await listWorkspaceTestFilesAsync(root),
 	};
 }
 
@@ -147,20 +198,38 @@ export function runWorkspaceCommand(
 	root: string,
 	command: string,
 	timeoutMs = 60_000
-): { exitCode: number; output: string } {
+): Promise<{ exitCode: number; output: string }> {
 	const isWin = process.platform === 'win32';
-	const r = spawnSync(isWin ? 'cmd.exe' : '/bin/bash', isWin ? ['/d', '/s', '/c', command] : ['-lc', command], {
-		cwd: root,
-		encoding: 'utf8',
-		timeout: timeoutMs,
-		windowsHide: true,
-		env: process.env,
+	return new Promise(resolve => {
+		const child = spawn(isWin ? 'cmd.exe' : '/bin/bash', isWin ? ['/d', '/s', '/c', command] : ['-lc', command], {
+			cwd: root,
+			windowsHide: true,
+			env: process.env,
+		});
+		let output = '';
+		const take = (chunk: Buffer | string) => {
+			output += String(chunk);
+		};
+		child.stdout?.on('data', take);
+		child.stderr?.on('data', take);
+		let timedOut = false;
+		const timer = setTimeout(() => {
+			timedOut = true;
+			child.kill();
+		}, timeoutMs);
+		child.on('error', err => {
+			clearTimeout(timer);
+			resolve({ exitCode: 1, output: `${output}\n${err.message}` });
+		});
+		child.on('close', code => {
+			clearTimeout(timer);
+			if (timedOut) {
+				resolve({ exitCode: 124, output: `${output}\n(timed out)` });
+				return;
+			}
+			resolve({ exitCode: code ?? 1, output });
+		});
 	});
-	const output = `${r.stdout ?? ''}${r.stderr ?? ''}`;
-	if (r.error && (r.error as NodeJS.ErrnoException).code === 'ETIMEDOUT') {
-		return { exitCode: 124, output: `${output}\n(timed out)` };
-	}
-	return { exitCode: r.status ?? 1, output };
 }
 
 function quoteArg(p: string): string {
@@ -235,6 +304,35 @@ export function stackDefaultTestCommand(root: string | undefined): string | unde
 	return undefined;
 }
 
+async function stackDefaultTestCommandAsync(root: string | undefined): Promise<string | undefined> {
+	if (!root) return undefined;
+	const tests = await listWorkspaceTestFilesAsync(root);
+	if (fs.existsSync(path.join(root, 'package.json'))) {
+		try {
+			const pkg = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8')) as {
+				scripts?: { test?: string };
+			};
+			if (pkg.scripts?.test) return 'npm test';
+		} catch {
+			/* fall through */
+		}
+		if (tests.length) return `node --test ${tests.map(quoteArg).join(' ')}`;
+		return undefined;
+	}
+	if (fs.existsSync(path.join(root, 'Cargo.toml'))) return 'cargo test';
+	if (fs.existsSync(path.join(root, 'go.mod'))) return 'go test ./...';
+	if (
+		fs.readdirSync(root).some(n => /\.(sln|csproj)$/i.test(n)) ||
+		tests.some(t => /\.cs$/i.test(t))
+	) {
+		return 'dotnet test';
+	}
+	if (fs.existsSync(path.join(root, 'pyproject.toml')) || fs.existsSync(path.join(root, 'requirements.txt'))) {
+		return tests.length ? 'python -m pytest' : undefined;
+	}
+	return undefined;
+}
+
 export function startVerificationCommands(root: string | undefined): string[] {
 	if (!root) return [];
 	const oracle = detectOracle(root, nodeOracleFs);
@@ -244,18 +342,50 @@ export function startVerificationCommands(root: string | undefined): string[] {
 	return fallback ? [fallback] : [];
 }
 
-/** True only when a recorded oracle or stack test command exists, test files exist, and every command exits 0. */
-export function startTestsAreGreen(root: string | undefined): boolean {
-	if (!root) return false;
-	if (!listWorkspaceTestFiles(root).length && !detectOracle(root, nodeOracleFs)?.commands.length) return false;
-	const commands = startVerificationCommands(root);
+async function startVerificationCommandsAsync(root: string | undefined): Promise<string[]> {
+	if (!root) return [];
+	const oracle = detectOracle(root, nodeOracleFs);
+	if (oracle?.commands.length) return oracle.commands;
+	if (oracle?.none) return [];
+	const fallback = await stackDefaultTestCommandAsync(root);
+	return fallback ? [fallback] : [];
+}
+
+async function computeStartTestsAreGreen(root: string): Promise<boolean> {
+	const tests = await listWorkspaceTestFilesAsync(root);
+	if (!tests.length && !detectOracle(root, nodeOracleFs)?.commands.length) return false;
+	const commands = await startVerificationCommandsAsync(root);
 	if (!commands.length) return false;
-	if (!listWorkspaceTestFiles(root).length) return false;
+	if (!tests.length) return false;
 	for (const command of commands) {
-		const r = runWorkspaceCommand(root, command);
+		const r = await runWorkspaceCommand(root, command);
 		if (r.exitCode !== 0) return false;
 	}
 	return true;
+}
+
+/** True only when a recorded oracle or stack test command exists, test files exist, and every command exits 0. */
+export async function startTestsAreGreen(root: string | undefined): Promise<boolean> {
+	if (!root) return false;
+	const commands = await startVerificationCommandsAsync(root);
+	const commandsKey = commands.join('\n');
+	const key = cacheRootKey(root);
+	const hit = startTestsCache.get(key);
+	if (hit && hit.commandsKey === commandsKey) return hit.green;
+	const pending = startTestsInflight.get(key);
+	if (pending) return pending;
+	const run = computeStartTestsAreGreen(root)
+		.then(green => {
+			if (startTestsInflight.get(key) === run) {
+				startTestsCache.set(key, { commandsKey, green });
+			}
+			return green;
+		})
+		.finally(() => {
+			if (startTestsInflight.get(key) === run) startTestsInflight.delete(key);
+		});
+	startTestsInflight.set(key, run);
+	return run;
 }
 
 export function productionWriteRefusal(relPath: string): string {
@@ -277,13 +407,22 @@ export function checksNotRunRefusal(): string {
 	return 'Not locked: no stack command could run the new checks. Finish stays blocked until a check command can be derived.';
 }
 
-export function evaluateGateActivation(opts: {
+export async function evaluateGateActivation(opts: {
 	workspaceRoot: string | undefined;
 	task: string;
 	agentMode: boolean;
-}): { active: boolean; disk: AcceptanceDisk; startTestsGreen: boolean } {
-	const disk = inspectAcceptanceDisk(opts.workspaceRoot);
-	const startTestsGreen = opts.agentMode ? startTestsAreGreen(opts.workspaceRoot) : false;
+}): Promise<{ active: boolean; disk: AcceptanceDisk; startTestsGreen: boolean }> {
+	const disk = await inspectAcceptanceDisk(opts.workspaceRoot);
+	let startTestsGreen = false;
+	if (opts.agentMode) {
+		const diskBlocksGate =
+			disk.hasLock ||
+			disk.hasNonCardSpec ||
+			orchestrateCardsForTask(opts.task, disk.cardCount);
+		if (!diskBlocksGate) {
+			startTestsGreen = await startTestsAreGreen(opts.workspaceRoot);
+		}
+	}
 	const active = shouldActivateAcceptanceGate({
 		agentMode: opts.agentMode,
 		hasLock: disk.hasLock,

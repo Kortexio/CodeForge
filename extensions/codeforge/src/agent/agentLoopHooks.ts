@@ -34,6 +34,23 @@ export function prepareAgentRound<T>(input: {
 	return { messages: input.messages, outbound: input.sanitize(input.messages, input.keepReasoning) };
 }
 
+/** Abort the in-flight model request for a steer without cancelling the turn. */
+export function combineAbortSignals(...signals: Array<AbortSignal | undefined>): AbortSignal | undefined {
+	const live = signals.filter((s): s is AbortSignal => !!s);
+	if (!live.length) return undefined;
+	if (live.length === 1) return live[0];
+	return AbortSignal.any(live);
+}
+
+/** A steer abort restarts the round. A user cancel still ends the turn. */
+export function steerInterruptedRound(input: {
+	steerAborted: boolean;
+	userCancelled: boolean;
+	userAborted: boolean;
+}): boolean {
+	return input.steerAborted && !input.userCancelled && !input.userAborted;
+}
+
 /** `continue` means the finish gate refused; `end` means the prose reply may close the turn. */
 export function finishAgentTurn(input: { refuseDiag: boolean }): 'continue' | 'end' {
 	return input.refuseDiag ? 'continue' : 'end';

@@ -68,6 +68,7 @@ import {
 	tracesForPriorContext,
 	type ProtocolHistoryMessage,
 } from './protocolHistory';
+import { foldLegacySteerMessages, remapLegacyTurns } from '../sessions/legacySteer';
 import {
 	applySoftThinkSwitch,
 	llmSamplingOptions,
@@ -87,8 +88,10 @@ import {
 import {
 	batchRunsInParallel,
 	finishAgentTurn,
+	combineAbortSignals,
 	prepareAgentRound,
 	shouldRetryTransientLlm,
+	steerInterruptedRound,
 } from './agentLoopHooks';
 import { recoverToolCalls as universalRecoverToolCalls } from './universal/families/registry';
 import { repairToolCallAgainstSchema } from './universal/schemaRepair';
@@ -119,6 +122,7 @@ import {
 	checksStillGreenRefusal,
 	envReadRefusal,
 	evaluateGateActivation,
+	invalidateStartTestsCache,
 	isEnvSecretPath,
 	lockedCheckCommand,
 	productionWriteRefusal,
@@ -2179,6 +2183,10 @@ export interface AgentLoopOptions {
 	}) => void;
 	/** Plano B: steering notes typed during this turn. Drained once per model round. */
 	drainSteering?: () => string[];
+	/** True while a steer is waiting to be drained into the next model request. */
+	steeringPending?: () => boolean;
+	/** New signal for this model request. Aborting it drops the in-flight reply so the steer can enter. */
+	beginSteerRound?: () => AbortSignal;
 	/** User-turn index for tool traces (0-based). */
 	turnIndex?: number;
 	onTaskUpdate?: (update: {
@@ -2411,12 +2419,20 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 	let experimentOn = !!checksLock && !opts.coachMode;
 	const agentAcceptanceMode =
 		!opts.planMode && !opts.askMode && !opts.exploreOnly && !opts.coachMode && depth === 0;
-	const gateStart = evaluateGateActivation({
+	// Start-test commands run off the host thread. The first model request must not wait.
+	const gateStartPromise = evaluateGateActivation({
 		workspaceRoot: opts.workspaceRoot,
 		task: opts.task,
 		agentMode: agentAcceptanceMode,
 	});
-	let acceptanceGateActive = gateStart.active;
+	let acceptanceGateActive = false;
+	let acceptanceGateReady = !agentAcceptanceMode;
+	const ensureAcceptanceGate = async (): Promise<void> => {
+		if (acceptanceGateReady) return;
+		const gateStart = await gateStartPromise;
+		acceptanceGateActive = gateStart.active;
+		acceptanceGateReady = true;
+	};
 	const checksWrittenThisTurn = new Set<string>();
 	const checkOriginals = new Map<string, string>();
 	let freshReviewRounds = 0;
@@ -2600,10 +2616,15 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 				content: sanitizeHistoryContent(m.role as 'user' | 'assistant', raw),
 			};
 		});
-	const storedProtocol =
+	const storedSession =
 		!opts.isolated && opts.sessionId && opts.sessionStore
-			? opts.sessionStore.get(opts.sessionId)?.toolProtocol ?? []
-			: [];
+			? opts.sessionStore.get(opts.sessionId)
+			: undefined;
+	const storedTurnMap = foldLegacySteerMessages(
+		storedSession?.messages ?? [],
+		storedSession?.toolTraces ?? []
+	).oldToNew;
+	const storedProtocol = remapLegacyTurns(storedSession?.toolProtocol ?? [], storedTurnMap);
 	const history: ProtocolHistoryMessage[] = assembleProtocolHistory(visibleHistory, storedProtocol);
 
 	let facts: StableFacts = emptyStableFacts();
@@ -3156,8 +3177,12 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 	// Cursor-style: light continuity — path index + few recent tool bodies (not the whole tour).
 	const priorSession =
 		opts.sessionId && opts.sessionStore && !opts.isolated ? opts.sessionStore.get(opts.sessionId) : undefined;
-	const priorTraces = priorSession?.toolTraces ?? [];
-	const priorProtocol = priorSession?.toolProtocol ?? [];
+	const priorTurnMap = foldLegacySteerMessages(
+		priorSession?.messages ?? [],
+		priorSession?.toolTraces ?? []
+	).oldToNew;
+	const priorTraces = remapLegacyTurns(priorSession?.toolTraces ?? [], priorTurnMap);
+	const priorProtocol = remapLegacyTurns(priorSession?.toolProtocol ?? [], priorTurnMap);
 	const tracesForPrior = tracesForPriorContext(priorTraces, priorProtocol);
 	const contextTokens = getContextBudget(opts.numCtx);
 	const memoryCap = memoryBlocksCharBudget(contextTokens);
@@ -3697,16 +3722,51 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 				drainSteering: opts.drainSteering,
 				sanitize: sanitizeMessages,
 			});
-			const round = await postAgentRound(
-				opts,
-				url,
-				preparedRound.outbound,
-				roundMaxTokens,
-				roundTools,
-				'auto',
-				escalatedThisRound,
-				''
-			);
+			const steerSignal = opts.beginSteerRound?.();
+			const roundOpts: AgentLoopOptions = steerSignal
+				? { ...opts, abortSignal: combineAbortSignals(opts.abortSignal, steerSignal) }
+				: opts;
+			let round: Awaited<ReturnType<typeof postAgentRound>>;
+			try {
+				round = await postAgentRound(
+					roundOpts,
+					url,
+					preparedRound.outbound,
+					roundMaxTokens,
+					roundTools,
+					'auto',
+					escalatedThisRound,
+					''
+				);
+			} catch (err) {
+				if (
+					!steerInterruptedRound({
+						steerAborted: !!steerSignal?.aborted,
+						userCancelled: opts.cancelled(),
+						userAborted: !!opts.abortSignal?.aborted,
+					})
+				) {
+					throw err;
+				}
+				round = { ok: false, status: 499, errorText: 'steer', data: {} };
+			}
+			if (
+				steerInterruptedRound({
+					steerAborted: !!steerSignal?.aborted,
+					userCancelled: opts.cancelled(),
+					userAborted: !!opts.abortSignal?.aborted,
+				})
+			) {
+				opts.onStreamingText?.('');
+				opts.onStatus?.('Steering this turn…', 'chat');
+				opts.onActivity?.({
+					kind: 'checkpoint',
+					label: 'Steering this turn',
+					detail: 'Dropped the in-flight reply so the new note enters this round.',
+				});
+				if (tryRefundContinue()) continue;
+				continue;
+			}
 			if (!round.ok) {
 				const errText = round.errorText;
 				trace?.error('LLM error', `${round.status}: ${errText.slice(0, 300)}`);
@@ -4166,6 +4226,18 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 			}
 
 			if (!toolCalls.length) {
+				if (opts.steeringPending?.() && step + 1 < stepBudget) {
+					if (content.trim()) {
+						messages.push({ role: 'assistant', content });
+					}
+					opts.onStatus?.('Steering this turn…', 'chat');
+					opts.onActivity?.({
+						kind: 'checkpoint',
+						label: 'Steering this turn',
+						detail: 'A note arrived before this reply closed the turn.',
+					});
+					continue;
+				}
 				const lastHarnessNote = messages[messages.length - 1];
 				// A reply that only repeats the harness note just sent carries no answer.
 				const echoesHarnessNote =
@@ -5287,6 +5359,7 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 						gates.onSuccessfulWrite(args.path);
 						successfulWriteCount += 1;
 						writesSinceOracle += 1;
+						invalidateStartTestsCache(opts.workspaceRoot);
 					}
 					if (typeof args.path === 'string' && args.path.trim()) {
 						const wp = args.path.replace(/\\/g, '/');
@@ -5303,6 +5376,7 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 								const body = await opts.bridge.readRaw(touched);
 								if (typeof body === 'string') checkOriginals.set(key, body);
 							}
+							await ensureAcceptanceGate();
 							if (acceptanceGateActive && opts.workspaceRoot) {
 								const cmd = lockedCheckCommand(opts.workspaceRoot, [...checksWrittenThisTurn]);
 								if (!cmd) {
@@ -5386,6 +5460,7 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 					successfulWriteCount += 1;
 					writesSinceOracle += 1;
 					failedFingerprints.clear();
+					invalidateStartTestsCache(opts.workspaceRoot);
 				}
 				if (
 					name === 'dotnet' &&
@@ -5919,12 +5994,11 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 				}
 
 				if (
-					acceptanceGateActive &&
-					(name === 'write' ||
-						name === 'edit' ||
-						name === 'delete' ||
-						name === 'rename' ||
-						name === 'apply_patch')
+					name === 'write' ||
+					name === 'edit' ||
+					name === 'delete' ||
+					name === 'rename' ||
+					name === 'apply_patch'
 				) {
 					const blockedProd = pathsTouchedByTool(name, args).find(
 						p =>
@@ -5933,8 +6007,11 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 							!String(p).replace(/\\/g, '/').toLowerCase().startsWith('.codeforge/loop/')
 					);
 					if (blockedProd) {
-						await refuse(productionWriteRefusal(blockedProd), 'acceptance gate');
-						continue;
+						await ensureAcceptanceGate();
+						if (acceptanceGateActive) {
+							await refuse(productionWriteRefusal(blockedProd), 'acceptance gate');
+							continue;
+						}
 					}
 				}
 				const mutatePath = String(args.path ?? args.oldPath ?? '').replace(/\\/g, '/');
@@ -5983,7 +6060,7 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 						await refuse(testRefusal, 'existing test');
 						continue;
 					}
-					if (acceptanceGateActive) {
+					{
 						const touched = pathsTouchedByTool(name, args);
 						const blockedProd = (touched.length ? touched : [mutatePath]).find(
 							p =>
@@ -5992,8 +6069,11 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 								!String(p).replace(/\\/g, '/').toLowerCase().startsWith('.codeforge/loop/')
 						);
 						if (blockedProd) {
-							await refuse(productionWriteRefusal(blockedProd), 'acceptance gate');
-							continue;
+							await ensureAcceptanceGate();
+							if (acceptanceGateActive) {
+								await refuse(productionWriteRefusal(blockedProd), 'acceptance gate');
+								continue;
+							}
 						}
 					}
 					if (

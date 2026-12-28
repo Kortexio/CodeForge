@@ -337,7 +337,7 @@ export const TOOL_DESCRIPTIONS = {
 	notify_user:
 		'Notify the user without waiting for a reply: a CodeForge notification, plus a Windows tray balloon when the IDE is not focused (tray true/false overrides). message required; optional title, level (info | warning | error).',
 	ask_user:
-		'Ask the user a question and wait for the answer (quick pick / input box). question required; optional options (string list), multiple (pick several), allow_free_text (default true). Returns the answer, or that the user dismissed it.',
+		'Ask the user a question and wait for the answer in the chat window. question required; optional options (string list), multiple (pick several), allow_free_text (default true). Returns the answer, or that the user dismissed it.',
 	registry: [
 		'Windows registry. action: read | list | write | create_key | delete_value | delete_key.',
 		'path like HKCU\\Software\\MyApp (HKLM, HKCU, HKCR, HKU, HKCC). name is the value name ("(default)" for the default value).',

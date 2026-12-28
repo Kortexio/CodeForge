@@ -12,7 +12,9 @@ import * as path from 'path';
 import { VSCodeAIBridge } from '../bridge/vscodeBridge';
 import { AiSettingsStore } from '../settings/aiSettingsStore';
 import { readAiPref } from '../settings/agentPrefs';
+import { readBusySend } from '../agent/busySend';
 import { cancelledMessageForSession } from '../sessions/cancelTrace';
+import { foldLegacySteerMessages, remapLegacyTurns, storedIndexForVisibleMessage } from '../sessions/legacySteer';
 import { runAgentWithTools, AgentActivityEvent, type AgentLoopOptions } from '../agent/agentLoop';
 import {
 	compactionActivityLabel,
@@ -120,6 +122,12 @@ import {
 import { randomBytes } from 'crypto';
 import { AsyncLocalStorage } from 'async_hooks';
 import { getChatViewHtml } from './chatViewHtml';
+import {
+	setAskUserHost,
+	type AskUserAnswer,
+	type AskUserPromptResult,
+	type AskUserRequest,
+} from '../system/askUserPrompt';
 import { admitChatRun, parallelRunLimit, tabSwitchAllowed } from '../agent/chatRuns';
 import { releasePathLeases, setLeaseOwnerTitle } from '../agent/pathLease';
 import type { ExternalChatHandle, ExternalChatSession } from '../api';
@@ -140,7 +148,7 @@ export type { ExternalChatHandle, ExternalChatSession };
 
 interface TimelineItem {
 	id: string;
-	kind: AgentActivityEvent['kind'];
+	kind: AgentActivityEvent['kind'] | 'steer';
 	label: string;
 	detail?: string;
 	tool?: string;
@@ -201,6 +209,12 @@ interface WebviewMessage {
 	messageIndex?: unknown;
 	code?: unknown;
 	fromRunButton?: unknown;
+	question?: unknown;
+	options?: unknown;
+	multiple?: unknown;
+	allowFreeText?: unknown;
+	selected?: unknown;
+	dismissed?: unknown;
 	effort?: unknown;
 	tokens?: unknown;
 	serverId?: unknown;
@@ -217,6 +231,9 @@ interface ChatRun {
 	abort?: AbortController;
 	running: boolean;
 	queue: SteeringQueue;
+	interruptAfterCancel?: { text: string; mode?: AgentMode };
+	/** Aborts only the in-flight model request so a steer can enter this turn. */
+	steerAbort?: AbortController;
 	currentTurn: number;
 	lastLoopExit: LoopExit | undefined;
 	turnObserver: TurnObserver | undefined;
@@ -282,6 +299,10 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
 	private _openSessionIds: string[] = [];
 	private _pythonProc: ChildProcessWithoutNullStreams | undefined;
 	private _context?: vscode.ExtensionContext;
+	private _pendingAsk?: {
+		request: AskUserRequest;
+		resolve: (result: AskUserPromptResult) => void;
+	};
 
 	private runKey(id: string | null): string {
 		return id ?? '';
@@ -609,6 +630,9 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
 				void this.rebindChatToWorkspace();
 			})
 		);
+		setAskUserHost({
+			ask: (request, signal) => this.promptAskUser(request, signal),
+		});
 		vscode.workspace.onDidChangeConfiguration(e => {
 			if (e.affectsConfiguration('codeforge.ai.mode')) {
 				this.applyNewChatDefaultFromSettings();
@@ -633,6 +657,71 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
 
 	refreshConfig() {
 		void this.refreshNotepadNotes().then(() => this.pushConfig());
+	}
+
+	private async promptAskUser(request: AskUserRequest, signal?: AbortSignal): Promise<AskUserPromptResult> {
+		if (signal?.aborted) return { kind: 'answer', answer: { dismissed: true } };
+		this.finishAskUser({ kind: 'answer', answer: { dismissed: true } });
+		await this.focus();
+		const view = await this.waitForChatView(5000);
+		if (!view) {
+			return { kind: 'unavailable', reason: 'Not run: chat view is not available.' };
+		}
+		return await new Promise<AskUserPromptResult>(resolve => {
+			const onAbort = () => this.finishAskUser({ kind: 'answer', answer: { dismissed: true } });
+			this._pendingAsk = {
+				request,
+				resolve: result => {
+					signal?.removeEventListener('abort', onAbort);
+					resolve(result);
+				},
+			};
+			signal?.addEventListener('abort', onAbort);
+			this.repostAskUser();
+		});
+	}
+
+	private async waitForChatView(timeoutMs: number): Promise<vscode.WebviewView | undefined> {
+		const start = Date.now();
+		while (!this._view && Date.now() - start < timeoutMs) {
+			await new Promise(r => setTimeout(r, 50));
+		}
+		return this._view;
+	}
+
+	private repostAskUser(): void {
+		const pending = this._pendingAsk;
+		if (!pending || !this._view) return;
+		void this._view.webview.postMessage({
+			type: 'askUser',
+			id: pending.request.id,
+			question: pending.request.question,
+			options: pending.request.options,
+			multiple: pending.request.multiple,
+			allowFreeText: pending.request.allowFreeText,
+		});
+	}
+
+	private onAskUserAnswer(message: WebviewMessage): void {
+		const pending = this._pendingAsk;
+		if (!pending || String(message.id ?? '') !== pending.request.id) return;
+		const selected = Array.isArray(message.selected)
+			? message.selected.map(v => String(v))
+			: [];
+		const answer: AskUserAnswer = message.dismissed
+			? { dismissed: true }
+			: message.text !== undefined && message.text !== null && !selected.length
+				? { text: String(message.text) }
+				: { selected };
+		this.finishAskUser({ kind: 'answer', answer });
+	}
+
+	private finishAskUser(result: AskUserPromptResult): void {
+		const pending = this._pendingAsk;
+		if (!pending) return;
+		this._pendingAsk = undefined;
+		void this._view?.webview.postMessage({ type: 'askUserClear' });
+		pending.resolve(result);
 	}
 
 	getCurrentSessionId(): string | null {
@@ -679,10 +768,9 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
 			/* ignore */
 		}
 		this._cancelled = false;
-		const userTurns = session.messages.filter(m => m.role === 'user').length;
-		const lastTurn = Math.max(0, userTurns - 1);
-		this._timeline = timelineFromSession(session, lastTurn);
-		this._messages = session.messages.map(m => ({
+		const restored = restoreSessionChat(session);
+		this._timeline = restored.timeline;
+		this._messages = restored.messages.map(m => ({
 			role: m.role,
 			content: m.content,
 			timestamp: new Date(m.timestamp),
@@ -693,7 +781,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
 			attachments: m.attachments,
 			llmContent: m.llmContent,
 		}));
-		this._currentTurn = lastTurn;
+		this._currentTurn = restored.lastTurn;
 		this._queue.clear();
 		this.pushQueue();
 		if (options.reveal !== false) {
@@ -773,6 +861,10 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
 		};
 
 		webviewView.webview.html = this._getHtmlContent();
+		webviewView.onDidDispose(() => {
+			if (this._view === webviewView) this._view = undefined;
+			this.finishAskUser({ kind: 'answer', answer: { dismissed: true } });
+		});
 
 		webviewView.webview.onDidReceiveMessage(async (message: WebviewMessage) => {
 			switch (message.type) {
@@ -784,6 +876,13 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
 					await this.restoreActiveSessionIfNeeded();
 					this.updateView();
 					this.pushTabs();
+					this.repostAskUser();
+					break;
+				case 'copyText':
+					await vscode.env.clipboard.writeText(String(message.text ?? ''));
+					break;
+				case 'askUserAnswer':
+					this.onAskUserAnswer(message);
 					break;
 				case 'sendMessage':
 					await this.handleUserMessage(
@@ -931,10 +1030,24 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
 					this.pushQueue();
 					break;
 				case 'steer':
+					if (!this._running) {
+						await this.handleUserMessage(String(message.text ?? ''), message.mode as AgentMode | undefined);
+						break;
+					}
 					await this.enqueueSteering(String(message.text ?? ''), message.mode as AgentMode | undefined);
 					break;
 				case 'followUp':
+					if (!this._running) {
+						await this.handleUserMessage(String(message.text ?? ''), message.mode as AgentMode | undefined);
+						break;
+					}
 					this.enqueueMessage(String(message.text ?? ''), message.mode as AgentMode | undefined);
+					break;
+				case 'busyMessage':
+					await this.handleBusyMessage(String(message.text ?? ''), message.mode as AgentMode | undefined);
+					break;
+				case 'interrupt':
+					await this.interruptWith(String(message.text ?? ''), message.mode as AgentMode | undefined);
 					break;
 				case 'undoAll':
 					await this.undoAllEdits();
@@ -1459,7 +1572,13 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
 			const finishedSessionId = this._currentSessionId;
 			if (finishedSessionId) releasePathLeases(finishedSessionId);
 			this.activeRun().toolBridge = undefined;
-			await this.drainQueue();
+			const interrupt = this.activeRun().interruptAfterCancel;
+			this.activeRun().interruptAfterCancel = undefined;
+			if (interrupt) {
+				await this.handleUserMessage(interrupt.text, interrupt.mode);
+			} else {
+				await this.drainQueue();
+			}
 			await this.pumpSlotQueue();
 		}
 	}
@@ -1501,15 +1620,79 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
 		this.pushQueue();
 	}
 
-	/** Mid-turn note: visible in the transcript and injected before the next model request. */
+	/** Enter while the agent is working follows Settings → Agent → While the agent is working. */
+	private async handleBusyMessage(text: string, mode?: AgentMode): Promise<void> {
+		if (!this._running) {
+			await this.handleUserMessage(text, mode);
+			return;
+		}
+		const action = readBusySend();
+		if (action === 'steer') {
+			await this.enqueueSteering(text, mode);
+			return;
+		}
+		if (action === 'interrupt') {
+			await this.interruptWith(text, mode);
+			return;
+		}
+		this.enqueueMessage(text, mode);
+	}
+
+	/** Stop the current turn, then send this message. Queued follow-ups stay behind it. */
+	private async interruptWith(text: string, mode?: AgentMode): Promise<void> {
+		const trimmed = text.trim();
+		if (!trimmed) return;
+		if (!this._running) {
+			await this.handleUserMessage(trimmed, mode);
+			return;
+		}
+		this.activeRun().interruptAfterCancel = { text: trimmed, mode };
+		await this.cancelTask();
+	}
+
+	/** Mid-turn note: painted inside the current turn and injected before the next model request. */
 	private async enqueueSteering(text: string, mode?: AgentMode): Promise<void> {
 		const item = this._queue.push('steer', text, `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`, mode);
 		if (!item) return;
-		this.addMessage('user', item.text);
+		const steerId = `steer:${item.id}`;
+		this.upsertTimelineItem({
+			id: steerId,
+			kind: 'steer',
+			label: 'Steer',
+			detail: item.text,
+			toolCallId: steerId,
+			toolStatus: 'ok',
+		});
 		if (this._currentSessionId) {
-			await this._sessions.appendMessage(this._currentSessionId, 'user', item.text);
+			await this._sessions.appendToolTrace(this._currentSessionId, {
+				id: steerId,
+				name: 'steer',
+				arguments: { text: item.text },
+				output: item.text,
+				success: true,
+				durationMs: 0,
+				turn: this._currentTurn,
+			});
 		}
 		this.pushQueue();
+		this.nudgeSteering();
+	}
+
+	/** Drop the in-flight model reply so the queued steer is in the next request of this turn. */
+	private beginSteerRound(): AbortSignal {
+		const run = this.activeRun();
+		const controller = new AbortController();
+		run.steerAbort = controller;
+		const turn = run.abort?.signal;
+		if (turn) {
+			if (turn.aborted) controller.abort();
+			else turn.addEventListener('abort', () => controller.abort(), { once: true });
+		}
+		return controller.signal;
+	}
+
+	private nudgeSteering(): void {
+		this.activeRun().steerAbort?.abort();
 	}
 
 	private removeQueued(id: string): void {
@@ -1535,7 +1718,9 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
 		void this._view?.webview.postMessage({
 			type: 'queue',
 			items: [
-				...this._queue.items.map(item => ({ id: item.id, text: item.text, kind: item.kind })),
+				...this._queue.items
+					.filter(item => item.kind !== 'steer')
+					.map(item => ({ id: item.id, text: item.text, kind: item.kind })),
 				...waiting,
 			],
 			running: this._running,
@@ -1558,6 +1743,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
 	async cancelTask() {
 		this._cancelled = true;
 		this._abort?.abort();
+		this.finishAskUser({ kind: 'answer', answer: { dismissed: true } });
 		try {
 			this.activeRun().toolBridge?.abortRunningShells();
 		} catch {
@@ -1821,6 +2007,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
 					}
 				: null,
 			running: this._running,
+			busySend: readBusySend(),
 			hasAgentsMd: this._hasAgentsMd,
 			weakHarness: this._weakHarness,
 			slashCommands: SLASH_COMMANDS,
@@ -2347,7 +2534,11 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
 		}
 
 		if (this._currentSessionId) {
-			await this._sessions.truncateFrom(this._currentSessionId, messageIndex);
+			const stored = this._sessions.get(this._currentSessionId);
+			const storedIndex = stored
+				? storedIndexForVisibleMessage(stored.messages, messageIndex, stored.toolTraces ?? [])
+				: messageIndex;
+			await this._sessions.truncateFrom(this._currentSessionId, storedIndex);
 		}
 
 		this._messages = this._messages.slice(0, messageIndex);
@@ -2496,6 +2687,8 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
 				},
 				onTurnMetrics: metrics => this.applyTurnMetrics(metrics),
 				drainSteering: () => this.takeSteering(),
+				steeringPending: () => this._queue.hasSteering(),
+				beginSteerRound: () => this.beginSteerRound(),
 				sessionStore: this._sessions,
 				sessionId: this._currentSessionId,
 				sessionTitle: this._sessions.get(this._currentSessionId ?? '')?.title,
@@ -2548,6 +2741,8 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
 				},
 				onTurnMetrics: metrics => this.applyTurnMetrics(metrics),
 				drainSteering: () => this.takeSteering(),
+				steeringPending: () => this._queue.hasSteering(),
+				beginSteerRound: () => this.beginSteerRound(),
 				sessionStore: this._sessions,
 				sessionId: this._currentSessionId,
 				sessionTitle: this._sessions.get(this._currentSessionId ?? '')?.title,
@@ -2597,6 +2792,8 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
 				},
 				onTurnMetrics: metrics => this.applyTurnMetrics(metrics),
 				drainSteering: () => this.takeSteering(),
+				steeringPending: () => this._queue.hasSteering(),
+				beginSteerRound: () => this.beginSteerRound(),
 				onTaskUpdate: this._onTaskUpdate,
 				sessionStore: this._sessions,
 				sessionId: this._currentSessionId,
@@ -2663,6 +2860,8 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
 			},
 			onTurnMetrics: metrics => this.applyTurnMetrics(metrics),
 			drainSteering: () => this.takeSteering(),
+			steeringPending: () => this._queue.hasSteering(),
+			beginSteerRound: () => this.beginSteerRound(),
 			onTaskUpdate: this._onTaskUpdate,
 			sessionStore: this._sessions,
 			sessionId: this._currentSessionId,
@@ -2737,7 +2936,13 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
 	}
 
 	private getHistoryForLlm(): Array<{ role: 'user' | 'assistant'; content: string }> {
-		return llmVisibleHistory(this._messages);
+		const steers = this._timeline
+			.filter(item => item.kind === 'steer')
+			.map(item => ({
+				turn: item.turn ?? 0,
+				text: String(item.detail || item.label || ''),
+			}));
+		return llmVisibleHistory(this._messages, steers);
 	}
 
 	private async callLlm(
@@ -3602,7 +3807,11 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
 			this._messages.slice(0, userIndex + 1).filter(m => m.role === 'user').length - 1;
 
 		if (this._currentSessionId) {
-			await this._sessions.truncateFrom(this._currentSessionId, userIndex);
+			const stored = this._sessions.get(this._currentSessionId);
+			const storedIndex = stored
+				? storedIndexForVisibleMessage(stored.messages, userIndex, stored.toolTraces ?? [])
+				: userIndex;
+			await this._sessions.truncateFrom(this._currentSessionId, storedIndex);
 		}
 		this._messages = this._messages.slice(0, userIndex);
 		this._timeline = this._timeline.filter(
@@ -3754,6 +3963,20 @@ export function timelineFromSession(session: ChatSession, lastTurn: number): Tim
 	const items: TimelineItem[] = [];
 
 	const toolItem = (trace: (typeof traces)[number]): TimelineItem => {
+		if (trace.name === 'steer') {
+			const text = String(trace.arguments?.text ?? trace.output ?? '').trim();
+			return {
+				id: trace.id,
+				kind: 'steer',
+				label: 'Steer',
+				detail: text,
+				tool: 'steer',
+				toolCallId: trace.id,
+				toolStatus: 'ok',
+				turn: trace.turn ?? lastTurn,
+				ts: Date.parse(trace.timestamp) || Date.now(),
+			};
+		}
 		const args = trace.arguments || {};
 		const command = String(args.command ?? '')
 			.replace(/\s+/g, ' ')
@@ -3835,6 +4058,43 @@ export function timelineFromSession(session: ChatSession, lastTurn: number): Tim
 	return items.slice(-80);
 }
 
+/**
+ * Sessions saved while a steer was appended as a user bubble have two user
+ * messages in a row. Fold those extras into the previous turn.
+ */
+export function restoreSessionChat(session: ChatSession): {
+	messages: ChatSession['messages'];
+	timeline: TimelineItem[];
+	lastTurn: number;
+} {
+	const folded = foldLegacySteerMessages(session.messages, session.toolTraces ?? []);
+	const messages = folded.messages;
+	const lastTurn = folded.lastTurn;
+	const timeline = timelineFromSession(
+		{
+			...session,
+			messages,
+			toolTraces: remapLegacyTurns(session.toolTraces ?? [], folded.oldToNew),
+			toolProtocol: remapLegacyTurns(session.toolProtocol ?? [], folded.oldToNew),
+		},
+		lastTurn
+	);
+	for (const steer of folded.steers) {
+		const id = `steer:legacy:${steer.turn}:${timeline.length}`;
+		timeline.push({
+			id,
+			kind: 'steer',
+			label: 'Steer',
+			detail: steer.text,
+			toolCallId: id,
+			toolStatus: 'ok',
+			turn: steer.turn,
+			ts: Date.parse(steer.timestamp) || Date.now(),
+		});
+	}
+	return { messages, timeline, lastTurn };
+}
+
 /** Visible chat text for the next model turn. Tool protocol is joined later from the session. */
 export function llmVisibleHistory(
 	messages: Array<{
@@ -3842,14 +4102,29 @@ export function llmVisibleHistory(
 		status?: string;
 		content: string;
 		llmContent?: string;
-	}>
+	}>,
+	steers: Array<{ turn: number; text: string }> = []
 ): Array<{ role: 'user' | 'assistant'; content: string }> {
 	const completed = messages.filter(m => m.status !== 'pending');
 	const prior = completed.slice(0, -1);
-	return prior.map(m => ({
-		role: m.role,
-		content: truncateForLlmHistory(m.llmContent ?? m.content),
-	}));
+	const byTurn = new Map<number, string[]>();
+	for (const steer of steers) {
+		const text = steer.text.trim();
+		if (!text) continue;
+		const list = byTurn.get(steer.turn) ?? [];
+		list.push(text);
+		byTurn.set(steer.turn, list);
+	}
+	let turn = -1;
+	return prior.map(m => {
+		if (m.role === 'user') turn += 1;
+		let content = truncateForLlmHistory(m.llmContent ?? m.content);
+		if (m.role === 'user') {
+			const notes = byTurn.get(turn) ?? [];
+			if (notes.length) content = `${content}\n\n${notes.join('\n\n')}`;
+		}
+		return { role: m.role, content };
+	});
 }
 
 /** Strip operational footers / checkpoint dumps before sending chat history to the LLM. */

@@ -464,6 +464,12 @@ export async function activate(context: vscode.ExtensionContext): Promise<CodeFo
     );
 
     context.subscriptions.push(
+        vscode.commands.registerCommand('codeforge.refreshChatConfig', () => {
+            chatViewProvider.refreshConfig();
+        })
+    );
+
+    context.subscriptions.push(
         vscode.commands.registerCommand('codeforge.switchModel', async () => {
             await showModelQuickPick(settingsStore);
             chatViewProvider.refreshConfig();

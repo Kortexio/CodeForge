@@ -33,6 +33,10 @@ export class SteeringQueue {
 		this.items = [];
 	}
 
+	hasSteering(): boolean {
+		return this.items.some(item => item.kind === 'steer');
+	}
+
 	/** Take every steering note, leaving follow-ups in place. */
 	drainSteering(): string[] {
 		const notes = this.items.filter(item => item.kind === 'steer').map(item => item.text);

@@ -120,6 +120,7 @@ type AgentPrefs = {
 	devServerUrl: string;
 	knowledgePrefetch: boolean;
 	maxParallelRuns: number;
+	busySend: string;
 	computerInteractive: boolean;
 	exploreSubagent: boolean;
 	semanticIndex: string;
@@ -185,6 +186,7 @@ function readAgentPrefs(): AgentPrefs {
 		devServerUrl: readAiPref<string>('devServerUrl', ''),
 		knowledgePrefetch: readAiPref<boolean>('knowledgePrefetch', true),
 		maxParallelRuns: readAiPref<number>('maxParallelRuns', 1),
+		busySend: readAiPref<string>('busySend', 'queue'),
 		computerInteractive: readAiPref<boolean>('computerInteractive', true),
 		exploreSubagent: readAiPref<boolean>('exploreSubagent', false),
 		semanticIndex: readAiPref<string>('semanticIndex', 'auto') === 'off' ? 'off' : 'auto',
@@ -420,6 +422,10 @@ export class AiSettingsPanel {
 		this.stealthCancel?.cancel();
 	}
 
+	private postActionDone(action: string, ok = true, error?: string): void {
+		void this.panel.webview.postMessage({ type: 'actionDone', action, ok, error });
+	}
+
 	private postState() {
 		const state = this.store.getState();
 		void this.panel.webview.postMessage({
@@ -497,12 +503,14 @@ export class AiSettingsPanel {
 			case 'revokePermissions':
 				await getApprovalPolicy().revokeAllPermissions();
 				this.postState();
+				this.postActionDone('revokePermissions');
 				return;
 
 			case 'revokeAutoApproveTool': {
 				const tool = String(msg.tool ?? '').trim();
 				if (tool) await getApprovalPolicy().revokeAlways(tool);
 				this.postState();
+				this.postActionDone('revokeAutoApproveTool');
 				return;
 			}
 
@@ -595,6 +603,14 @@ export class AiSettingsPanel {
 						['devServerUrl', next.devServerUrl],
 						['knowledgePrefetch', next.knowledgePrefetch],
 						['maxParallelRuns', next.maxParallelRuns],
+						[
+							'busySend',
+							next.busySend === undefined
+								? undefined
+								: next.busySend === 'steer' || next.busySend === 'interrupt'
+									? next.busySend
+									: 'queue',
+						],
 						['computerInteractive', next.computerInteractive],
 						['exploreSubagent', next.exploreSubagent],
 						['semanticIndex', next.semanticIndex],
@@ -626,11 +642,14 @@ export class AiSettingsPanel {
 					if (next.downloadUrl !== undefined) updatePatch.downloadUrl = next.downloadUrl;
 					if (next.currentVersion !== undefined) updatePatch.currentVersion = next.currentVersion;
 					await writeUpdatePrefs(updatePatch);
+					void vscode.commands.executeCommand('codeforge.refreshChatConfig');
 					void this.panel.webview.postMessage({ type: 'prefsSaved', ok: true });
+					this.postActionDone('updateAgentPrefs');
 					this.postState();
 				} catch (err) {
 					const message = err instanceof Error ? err.message : String(err);
 					void this.panel.webview.postMessage({ type: 'prefsSaved', ok: false, error: message });
+					this.postActionDone('updateAgentPrefs', false, message);
 				}
 				return;
 			}
@@ -642,6 +661,7 @@ export class AiSettingsPanel {
 					void vscode.window.showInformationMessage(
 						'Every server in ~/.CodeForge/mcp.json is already in this list.'
 					);
+					this.postActionDone('importUserMcp');
 					return;
 				}
 				state.mcpServers = [...state.mcpServers, ...missing];
@@ -649,36 +669,44 @@ export class AiSettingsPanel {
 				void vscode.window.showInformationMessage(
 					`Added ${missing.length} MCP server(s) from ~/.CodeForge/mcp.json. CodeForge connects to this list only.`
 				);
+				this.postActionDone('importUserMcp');
 				return;
 			}
 
 			case 'refreshMcp':
 				await vscode.commands.executeCommand('codeforge.refreshMcp');
+				this.postActionDone('refreshMcp');
 				return;
 
 			case 'reloadSkills':
 				await vscode.commands.executeCommand('codeforge.reloadSkills');
 				this.postState();
+				this.postActionDone('reloadSkills');
 				return;
 
 			case 'indexEmbeddings':
 				await vscode.commands.executeCommand('codeforge.indexEmbeddings');
+				this.postActionDone('indexEmbeddings');
 				return;
 
 			case 'checkForUpdates':
 				await vscode.commands.executeCommand('codeforge.checkForUpdates');
+				this.postActionDone('checkForUpdates');
 				return;
 
 			case 'showTrace':
 				await vscode.commands.executeCommand('codeforge.showTrace');
+				this.postActionDone('showTrace');
 				return;
 
 			case 'generateInstructions':
 				await vscode.commands.executeCommand('codeforge.generateInstructions');
+				this.postActionDone('generateInstructions');
 				return;
 
 			case 'inspectWorkspace':
 				await vscode.commands.executeCommand('codeforge.inspectWorkspace');
+				this.postActionDone('inspectWorkspace');
 				return;
 
 			case 'addServer': {
@@ -690,6 +718,7 @@ export class AiSettingsPanel {
 					state.activeModel = server.models[0] ?? null;
 				}
 				await this.store.save(state);
+				this.postActionDone('addServer');
 				return;
 			}
 
@@ -712,6 +741,7 @@ export class AiSettingsPanel {
 				for (const m of addedModels) {
 					this.maybeStartStealthSmoke(server.id, m);
 				}
+				this.postActionDone('updateServer');
 				return;
 			}
 
@@ -723,13 +753,17 @@ export class AiSettingsPanel {
 					{ modal: true },
 					'Remove'
 				);
-				if (ok !== 'Remove') return;
+				if (ok !== 'Remove') {
+					this.postActionDone('deleteServer', false);
+					return;
+				}
 				state.servers = state.servers.filter(s => s.id !== id);
 				if (state.activeServerId === id) {
 					state.activeServerId = state.servers[0]?.id ?? null;
 					state.activeModel = state.servers[0]?.models[0] ?? null;
 				}
 				await this.store.save(state);
+				this.postActionDone('deleteServer');
 				return;
 			}
 
@@ -774,7 +808,10 @@ export class AiSettingsPanel {
 			case 'fetchModels': {
 				const serverId = String(msg.serverId);
 				const server = state.servers.find(s => s.id === serverId);
-				if (!server) return;
+				if (!server) {
+					this.postActionDone('fetchModels', false);
+					return;
+				}
 				try {
 					const prevModels = new Set(server.models || []);
 					const { models, contextWindow, visionModels } = await fetchRemoteModels(server);
@@ -807,13 +844,17 @@ export class AiSettingsPanel {
 				} catch (err) {
 					const message = err instanceof Error ? err.message : String(err);
 					void vscode.window.showErrorMessage(`Fetch models failed: ${message}`);
+					this.postActionDone('fetchModels', false, message);
+					return;
 				}
+				this.postActionDone('fetchModels');
 				return;
 			}
 
 			case 'addMcp': {
 				state.mcpServers.push(this.store.createMcpDraft());
 				await this.store.save(state);
+				this.postActionDone('addMcp');
 				return;
 			}
 
@@ -879,21 +920,28 @@ export class AiSettingsPanel {
 			case 'installPlugin': {
 				const pluginId = String(msg.pluginId ?? '');
 				const plugin = PLUGIN_CATALOG.find(p => p.id === pluginId);
-				if (!plugin) return;
+				if (!plugin) {
+					this.postActionDone('installPlugin', false);
+					return;
+				}
 				if (plugin.installAction === 'atlassian') {
 					await this.onMessage({ type: 'addAtlassianMcp' });
+					this.postActionDone('installPlugin');
 					return;
 				}
 				if (plugin.installAction === 'azure') {
 					await this.onMessage({ type: 'addAzureMcp' });
+					this.postActionDone('installPlugin');
 					return;
 				}
 				if (plugin.installAction === 'github') {
 					await this.onMessage({ type: 'addGithubMcp' });
+					this.postActionDone('installPlugin');
 					return;
 				}
 				if (plugin.installAction === 'azure-devops') {
 					await this.onMessage({ type: 'addAzureDevOpsMcp' });
+					this.postActionDone('installPlugin');
 					return;
 				}
 				if (plugin.installAction === 'mcp-preset' && plugin.mcpPreset) {
@@ -902,6 +950,7 @@ export class AiSettingsPanel {
 					if (already) {
 						void vscode.window.showInformationMessage(`${plugin.name} is already installed.`);
 						this.selectTab('mcp');
+						this.postActionDone('installPlugin');
 						return;
 					}
 					const transport = preset.transport ?? (preset.url ? 'http' : 'stdio');
@@ -924,6 +973,7 @@ export class AiSettingsPanel {
 							: `Added ${plugin.name}. Configure in MCP if needed, then Refresh MCP.`
 					);
 					this.selectTab('mcp');
+					this.postActionDone('installPlugin');
 					return;
 				}
 				if (plugin.kind === 'skill' || plugin.installAction === 'none') {
@@ -931,8 +981,10 @@ export class AiSettingsPanel {
 						`${plugin.name} ships with CodeForge — open Guardrails → Skills to review.`
 					);
 					this.selectTab('guardrails');
+					this.postActionDone('installPlugin');
 					return;
 				}
+				this.postActionDone('installPlugin');
 				return;
 			}
 
@@ -951,6 +1003,7 @@ export class AiSettingsPanel {
 				if (msg.notify) {
 					void vscode.window.showInformationMessage(`Saved "${mcp.name}"`);
 				}
+				this.postActionDone('updateMcp');
 				return;
 			}
 
@@ -962,19 +1015,25 @@ export class AiSettingsPanel {
 					{ modal: true },
 					'Remove'
 				);
-				if (ok !== 'Remove') return;
+				if (ok !== 'Remove') {
+					this.postActionDone('deleteMcp', false);
+					return;
+				}
 				state.mcpServers = state.mcpServers.filter(s => s.id !== id);
 				await this.store.save(state);
+				this.postActionDone('deleteMcp');
 				return;
 			}
 
 			case 'govAdd': {
 				const draft = this.governance.createDraft(msg.kind as GovernanceKind);
 				await this.governance.upsert(draft);
+				this.postActionDone('govAdd');
 				return;
 			}
 			case 'govUpsert': {
 				await this.governance.upsert(msg.item as GovernanceItem);
+				this.postActionDone('govUpsert');
 				return;
 			}
 			case 'govToggle': {
@@ -983,6 +1042,7 @@ export class AiSettingsPanel {
 					String(msg.id),
 					Boolean(msg.enabled)
 				);
+				this.postActionDone('govToggle');
 				return;
 			}
 			case 'govDelete': {
@@ -1003,19 +1063,24 @@ export class AiSettingsPanel {
 					{ modal: true },
 					'Delete'
 				);
-				if (ok !== 'Delete') return;
+				if (ok !== 'Delete') {
+					this.postActionDone('govDelete', false);
+					return;
+				}
 				try {
 					await this.governance.remove(kind, id);
+					this.postActionDone('govDelete');
 				} catch (err) {
-					void vscode.window.showWarningMessage(
-						err instanceof Error ? err.message : String(err)
-					);
+					const message = err instanceof Error ? err.message : String(err);
+					void vscode.window.showWarningMessage(message);
+					this.postActionDone('govDelete', false, message);
 				}
 				return;
 			}
 			case 'govReset': {
 				await this.governance.resetBuiltin(msg.kind as GovernanceKind, String(msg.id));
 				void vscode.window.showInformationMessage('Reset to built-in defaults');
+				this.postActionDone('govReset');
 				return;
 			}
 			case 'diskSave': {
@@ -1024,12 +1089,15 @@ export class AiSettingsPanel {
 					await getSkillsRules().reload(this.extensionPath);
 					this.postState();
 					void this.panel.webview.postMessage({ type: 'diskSaved', ok: true, id: savedId });
+					this.postActionDone('diskSave');
 				} catch (err) {
+					const message = err instanceof Error ? err.message : String(err);
 					void this.panel.webview.postMessage({
 						type: 'diskSaved',
 						ok: false,
-						error: err instanceof Error ? err.message : String(err),
+						error: message,
 					});
+					this.postActionDone('diskSave', false, message);
 				}
 				return;
 			}
@@ -1058,6 +1126,7 @@ export class AiSettingsPanel {
 						);
 					}
 				}
+				this.postActionDone('openCalibrateReport');
 				return;
 			}
 			case 'listModelProfiles': {
@@ -1072,6 +1141,7 @@ export class AiSettingsPanel {
 						type: 'modelProfile',
 						error: 'Pick a server and model.',
 					});
+					this.postActionDone('loadModelProfile', false);
 					return;
 				}
 				const profile = loadModelProfile(serverId, model, {
@@ -1085,6 +1155,7 @@ export class AiSettingsPanel {
 					path: fp,
 					exists: fs.existsSync(fp),
 				});
+				this.postActionDone('loadModelProfile');
 				return;
 			}
 			case 'saveModelProfile': {
@@ -1093,6 +1164,7 @@ export class AiSettingsPanel {
 				const model = String(raw?.model || msg.model || '').trim();
 				if (!serverId || !model) {
 					void vscode.window.showWarningMessage('Pick a server and model before saving.');
+					this.postActionDone('saveModelProfile', false);
 					return;
 				}
 				const base = loadModelProfile(serverId, model, {
@@ -1121,6 +1193,7 @@ export class AiSettingsPanel {
 					saved: true,
 				});
 				this.postProfileList();
+				this.postActionDone('saveModelProfile');
 				return;
 			}
 			case 'resetModelProfileForm': {
@@ -1135,6 +1208,7 @@ export class AiSettingsPanel {
 					exists: fs.existsSync(profileFilePath(serverId, model)),
 					reset: true,
 				});
+				this.postActionDone('resetModelProfileForm');
 				return;
 			}
 			case 'importHfSampling': {
@@ -1142,6 +1216,7 @@ export class AiSettingsPanel {
 				const model = String(msg.model || '').trim();
 				if (!serverId || !model) {
 					void vscode.window.showWarningMessage('Pick a server and model first.');
+					this.postActionDone('importHfSampling', false);
 					return;
 				}
 				const suggested = guessHfRepoId(model) ?? '';
@@ -1152,7 +1227,10 @@ export class AiSettingsPanel {
 					placeHolder: 'unsloth/Qwen4-35B-A3B',
 					ignoreFocusOut: true,
 				});
-				if (!repoId?.trim()) return;
+				if (!repoId?.trim()) {
+					this.postActionDone('importHfSampling', false);
+					return;
+				}
 				try {
 					const cfg = await fetchHfGenerationConfig(repoId.trim());
 					const thinking = generationConfigToSlice(cfg);
@@ -1180,13 +1258,19 @@ export class AiSettingsPanel {
 					void vscode.window.showErrorMessage(
 						err instanceof Error ? err.message : String(err)
 					);
+					this.postActionDone('importHfSampling', false);
+					return;
 				}
+				this.postActionDone('importHfSampling');
 				return;
 			}
 			case 'openModelProfileFile': {
 				const serverId = String(msg.serverId || '').trim();
 				const model = String(msg.model || '').trim();
-				if (!serverId || !model) return;
+				if (!serverId || !model) {
+					this.postActionDone('openModelProfileFile', false);
+					return;
+				}
 				const fp = profileFilePath(serverId, model);
 				try {
 					if (!fs.existsSync(fp)) {
@@ -1197,7 +1281,10 @@ export class AiSettingsPanel {
 					void vscode.window.showWarningMessage(
 						err instanceof Error ? err.message : String(err)
 					);
+					this.postActionDone('openModelProfileFile', false);
+					return;
 				}
+				this.postActionDone('openModelProfileFile');
 				return;
 			}
 		}
@@ -1477,12 +1564,36 @@ export class AiSettingsPanel {
     line-height: 1.4;
   }
   .actions { display: flex; gap: 8px; flex-wrap: wrap; }
-  button.primary, button.secondary, button.danger {
-    border: 0; border-radius: 6px; padding: 7px 12px; font: inherit; cursor: pointer;
+  button.primary, button.secondary, button.danger,
+  .plugins-manage, .plugin-row .p-add, .plugin-row .p-installed {
+    border: 1px solid transparent; border-radius: 6px; padding: 7px 12px; font: inherit; cursor: pointer;
+    transition: background 0.12s ease, color 0.12s ease, border-color 0.12s ease, transform 0.08s ease, filter 0.08s ease;
   }
   button.primary { background: var(--btn); color: var(--btn-fg); }
-  button.secondary { background: var(--btn2); color: var(--btn2-fg); }
-  button.danger { background: transparent; color: var(--vscode-errorForeground); border: 1px solid var(--border); }
+  button.secondary, .plugins-manage, .plugin-row .p-add, .plugin-row .p-installed {
+    background: var(--btn2); color: var(--btn2-fg); border-color: var(--border);
+  }
+  button.danger { background: transparent; color: var(--vscode-errorForeground); border-color: var(--border); }
+  button.primary:hover:not(:disabled) { background: var(--vscode-button-hoverBackground, var(--btn)); filter: brightness(1.08); }
+  button.secondary:hover:not(:disabled), .plugins-manage:hover:not(:disabled), .plugin-row .p-add:hover:not(:disabled) {
+    background: var(--vscode-button-secondaryHoverBackground, var(--btn2)); filter: brightness(1.08);
+  }
+  button.danger:hover:not(:disabled) { background: color-mix(in srgb, var(--vscode-errorForeground) 12%, transparent); }
+  button.primary:active:not(:disabled), button.secondary:active:not(:disabled), button.danger:active:not(:disabled),
+  .plugins-manage:active:not(:disabled), .plugin-row .p-add:active:not(:disabled),
+  .nav button:active, .subtabs button:active, .plugins-filters button:active, .chip:active {
+    transform: scale(0.97); filter: brightness(0.88);
+  }
+  button:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+  button:disabled { opacity: 0.55; cursor: default; transform: none; filter: none; }
+  button.busy { cursor: progress; }
+  button.busy::after {
+    content: ''; display: inline-block; width: 0.7em; height: 0.7em; margin-left: 8px;
+    border: 2px solid currentColor; border-right-color: transparent; border-radius: 50%;
+    animation: btnspin 0.6s linear infinite; vertical-align: -0.1em;
+  }
+  button.done::before { content: '✓ '; }
+  @keyframes btnspin { to { transform: rotate(360deg); } }
   .models {
     display: flex; flex-wrap: wrap; gap: 6px;
   }
@@ -1530,10 +1641,7 @@ export class AiSettingsPanel {
     border: 0; background: transparent; outline: none; padding: 0;
     flex: 1; font: inherit; color: var(--input-fg);
   }
-  .plugins-manage {
-    border: 0; border-radius: 999px; padding: 8px 16px; font: inherit; cursor: pointer;
-    background: var(--fg); color: var(--bg); white-space: nowrap; font-weight: 500;
-  }
+  .plugins-manage { white-space: nowrap; font-weight: 500; }
   .plugins-filters {
     display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 22px; align-items: center;
   }
@@ -1594,15 +1702,8 @@ export class AiSettingsPanel {
     color: var(--muted); font-size: 0.82em; line-height: 1.35;
     white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
   }
-  .plugin-row .p-add, .plugin-row .p-installed {
-    border: 0; border-radius: 8px; padding: 6px 14px; font: inherit; cursor: pointer;
-    background: color-mix(in srgb, var(--fg) 8%, transparent); color: var(--fg);
-    white-space: nowrap;
-  }
-  .plugin-row .p-installed {
-    opacity: 0.7; cursor: default;
-  }
-  .plugin-row .p-add:hover { background: color-mix(in srgb, var(--fg) 14%, transparent); }
+  .plugin-row .p-add, .plugin-row .p-installed { white-space: nowrap; }
+  .plugin-row .p-installed { cursor: default; }
   .show-more {
     margin-top: 8px; background: none; border: 0; color: var(--muted);
     cursor: pointer; font: inherit; padding: 4px 0;
@@ -1683,6 +1784,16 @@ export class AiSettingsPanel {
       <p class="subtitle">Loop, approvals, and shell sandbox. Allow all skips every approval, including the desktop grant and machine administration. Tool groups are on <strong>Tools</strong>. Servers stay on <strong>Models</strong>.</p>
       <div class="card" id="agentForm"><div class="card-body">
         <div class="row"><label><input type="checkbox" id="agentEnabled" /> Enable AI Agent</label></div>
+        <div class="row"><label>While the agent is working</label>
+          <div>
+            <select id="agentBusySend">
+              <option value="queue">Queue — send after the agent finishes</option>
+              <option value="steer">Steer — send into the current turn</option>
+              <option value="interrupt">Interrupt — stop the agent and send</option>
+            </select>
+            <div class="hint">Enter follows this choice. Ctrl+Enter always steers the current turn.</div>
+          </div>
+        </div>
         <div class="row"><label>Mode</label>
           <select id="agentMode">
             <option value="ask">ask</option>
@@ -1898,8 +2009,8 @@ export class AiSettingsPanel {
         <p id="calibrateHint" class="subtitle" style="margin-top:0"></p>
         <div class="actions">
           <button class="primary" id="calibrateRun">Run benchmark &amp; calibrate</button>
-          <button type="button" id="reviseHarness">Revise harness</button>
-          <button type="button" id="calibrateOpenReport" style="display:none">Open last report</button>
+          <button type="button" class="secondary" id="reviseHarness">Revise harness</button>
+          <button type="button" class="secondary" id="calibrateOpenReport" style="display:none">Open last report</button>
         </div>
         <pre id="calibrateLog" style="margin-top:12px;max-height:220px;overflow:auto;font-size:11px;white-space:pre-wrap;display:none"></pre>
         <div id="calibrateSummary" class="subtitle" style="margin-top:8px;white-space:pre-wrap"></div>
@@ -1915,7 +2026,7 @@ export class AiSettingsPanel {
           </svg>
           <input type="search" id="pluginsSearch" placeholder="Search Plugins, Skills, MCPs..." autocomplete="off" />
         </div>
-        <button type="button" class="plugins-manage" id="pluginsManage">Manage</button>
+        <button type="button" class="secondary plugins-manage" id="pluginsManage">Manage</button>
       </div>
       <div class="plugins-filters" id="pluginsFilters">
         <button type="button" class="active" data-filter="all">All</button>
@@ -1929,6 +2040,65 @@ export class AiSettingsPanel {
 </div>
 <script nonce="${this.webviewNonce}">
   const vscode = acquireVsCodeApi();
+  const pendingButtons = [];
+  function rememberLabel(btn) {
+    if (!btn.dataset.label) btn.dataset.label = (btn.textContent || '').trim();
+    return btn.dataset.label;
+  }
+  function markBusy(btn) {
+    if (!btn || btn.disabled || btn.classList.contains('busy')) return;
+    rememberLabel(btn);
+    btn.classList.remove('done');
+    btn.classList.add('busy');
+    btn.disabled = true;
+    pendingButtons.push(btn);
+    btn._busyTimer = setTimeout(() => markDone(btn, true), 12000);
+  }
+  function markDone(btn, ok) {
+    if (!btn) return;
+    if (btn._busyTimer) {
+      clearTimeout(btn._busyTimer);
+      btn._busyTimer = 0;
+    }
+    btn.classList.remove('busy');
+    btn.disabled = false;
+    const label = rememberLabel(btn);
+    if (ok) {
+      btn.classList.add('done');
+      btn.textContent = label;
+      setTimeout(() => {
+        btn.classList.remove('done');
+        btn.textContent = label;
+      }, 1400);
+    } else {
+      btn.classList.remove('done');
+      btn.textContent = label;
+    }
+  }
+  function finishPending(ok) {
+    const btns = pendingButtons.splice(0, pendingButtons.length);
+    btns.forEach(btn => markDone(btn, ok !== false));
+  }
+  function isLocalChromeButton(btn) {
+    return !!(
+      btn.closest('.nav') ||
+      btn.closest('.subtabs') ||
+      btn.closest('.plugins-filters') ||
+      btn.classList.contains('chip') ||
+      btn.classList.contains('show-more') ||
+      btn.classList.contains('p-installed') ||
+      btn.id === 'calibrateRun' ||
+      btn.id === 'reviseHarness' ||
+      btn.id === 'gotoPluginsFromMcp' ||
+      btn.id === 'pluginsManage' ||
+      btn.id === 'profileLocalPreset'
+    );
+  }
+  document.addEventListener('click', (ev) => {
+    const btn = ev.target && ev.target.closest ? ev.target.closest('button') : null;
+    if (!btn || isLocalChromeButton(btn)) return;
+    markBusy(btn);
+  });
   const PLUGIN_CATALOG = ${JSON.stringify(PLUGIN_CATALOG)};
   let state = { servers: [], activeServerId: null, activeModel: null, mcpServers: [] };
   let governance = { skills: [], rules: [], policies: [], guardrails: [] };
@@ -2035,7 +2205,7 @@ export class AiSettingsPanel {
   });
 
   function markAgentDirty() { agentDirty = true; }
-  ['agentEnabled','agentMode','agentCollapse','agentTrace','agentCheckpoint','agentHardCap','agentAutoApprove','agentAutoApproveEdits','agentPreviewEdits','agentAllowAll','agentConfirmRunPython','agentOutsideWrites','agentShellSandbox','agentFullFreedom','agentTabCompletion','agentAutoApproveBrowser','agentProtectTests','agentExploreSubagent','agentKnowledgePrefetch','agentComputerInteractive','agentBrowserHeadless','agentDevServerUrl','agentMaxParallel','agentSemanticIndex','agentRetrieveRerank','agentEmbeddingBaseUrl','agentEmbeddingModel','agentEmbeddingApiKey','agentCheckUpdates','agentGithubRepo','agentUpdateApiBaseUrl','agentDownloadUrl','agentCurrentVersion']
+  ['agentEnabled','agentBusySend','agentMode','agentCollapse','agentTrace','agentCheckpoint','agentHardCap','agentAutoApprove','agentAutoApproveEdits','agentPreviewEdits','agentAllowAll','agentConfirmRunPython','agentOutsideWrites','agentShellSandbox','agentFullFreedom','agentTabCompletion','agentAutoApproveBrowser','agentProtectTests','agentExploreSubagent','agentKnowledgePrefetch','agentComputerInteractive','agentBrowserHeadless','agentDevServerUrl','agentMaxParallel','agentSemanticIndex','agentRetrieveRerank','agentEmbeddingBaseUrl','agentEmbeddingModel','agentEmbeddingApiKey','agentCheckUpdates','agentGithubRepo','agentUpdateApiBaseUrl','agentDownloadUrl','agentCurrentVersion']
     .forEach(id => {
       const el = document.getElementById(id);
       if (el) el.addEventListener('change', markAgentDirty);
@@ -2073,6 +2243,7 @@ export class AiSettingsPanel {
       type: 'updateAgentPrefs',
       prefs: {
         enabled: document.getElementById('agentEnabled').checked,
+        busySend: document.getElementById('agentBusySend').value,
         mode: document.getElementById('agentMode').value,
         collapseToolCards: document.getElementById('agentCollapse').checked,
         autoApprove,
@@ -2168,6 +2339,8 @@ export class AiSettingsPanel {
   function renderAgent() {
     if (agentDirty || !agent || agent.enabled === undefined) return;
     document.getElementById('agentEnabled').checked = !!agent.enabled;
+    document.getElementById('agentBusySend').value =
+      agent.busySend === 'steer' || agent.busySend === 'interrupt' ? agent.busySend : 'queue';
     document.getElementById('agentMode').value =
       (agent.mode === 'ask' || agent.mode === 'plan' || agent.mode === 'explore')
         ? agent.mode
@@ -2740,6 +2913,7 @@ export class AiSettingsPanel {
       diskSaveError = e.data.ok ? '' : (e.data.error || 'Save failed.');
       if (e.data.ok && e.data.id) govOpenId = e.data.id;
       renderGov();
+      finishPending(e.data.ok);
       return;
     }
     if (e.data.type === 'prefsSaved') {
@@ -2749,6 +2923,11 @@ export class AiSettingsPanel {
       } else {
         setPrefsSaveError(e.data.error || 'Save failed.');
       }
+      finishPending(e.data.ok);
+      return;
+    }
+    if (e.data.type === 'actionDone') {
+      finishPending(e.data.ok);
       return;
     }
     if (e.data.type === 'state') {

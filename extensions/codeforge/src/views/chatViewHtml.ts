@@ -133,6 +133,20 @@ export function getChatViewHtml(assets: ChatViewAssets): string {
   }
   @keyframes blink { 50% { opacity: 0; } }
   .msg.user .msg-body { white-space: pre-wrap; }
+  .steer-note {
+    margin: 6px 0 8px;
+    background: var(--vscode-input-background);
+    border: 1px solid var(--vscode-panel-border);
+    border-radius: 14px;
+    padding: 8px 12px;
+  }
+  .steer-note .steer-label {
+    display: block;
+    font-size: 0.72em;
+    color: var(--vscode-descriptionForeground);
+    margin-bottom: 4px;
+  }
+  .steer-note .msg-body { white-space: pre-wrap; }
   .md > :first-child { margin-top: 0; }
   .md > :last-child { margin-bottom: 0; }
   .md p { margin: 0.55em 0; }
@@ -644,6 +658,34 @@ export function getChatViewHtml(assets: ChatViewAssets): string {
     color: var(--vscode-descriptionForeground);
   }
   .toast-busy.visible { display: block; }
+  .ask-user {
+    display: none; margin: 0 10px 8px; padding: 10px 12px;
+    border: 1px solid var(--vscode-panel-border); border-radius: 8px;
+    background: var(--vscode-editor-background, var(--vscode-input-background));
+  }
+  .ask-user.visible { display: block; }
+  .ask-user-q { font-size: 0.92em; margin-bottom: 8px; white-space: pre-wrap; }
+  .ask-user-options { display: flex; flex-direction: column; gap: 6px; }
+  .ask-user-options button {
+    text-align: left; border: 1px solid var(--vscode-panel-border); border-radius: 6px;
+    background: var(--vscode-input-background); color: var(--vscode-foreground);
+    padding: 6px 8px; cursor: pointer; font: inherit;
+  }
+  .ask-user-options button:hover, .ask-user-options button.selected {
+    background: var(--vscode-list-hoverBackground);
+  }
+  .ask-user-free { display: none; gap: 6px; margin-top: 8px; }
+  .ask-user-free.visible { display: flex; }
+  .ask-user-free input {
+    flex: 1; border: 1px solid var(--vscode-panel-border); border-radius: 6px;
+    background: var(--vscode-input-background); color: var(--vscode-input-foreground);
+    padding: 6px 8px; font: inherit;
+  }
+  .ask-user-actions { display: flex; gap: 8px; margin-top: 8px; }
+  .ask-user-actions button {
+    border: 0; background: transparent; color: var(--vscode-textLink-foreground);
+    cursor: pointer; font: inherit; padding: 2px 0;
+  }
 </style>
 </head>
 <body>
@@ -682,6 +724,19 @@ export function getChatViewHtml(assets: ChatViewAssets): string {
       <button type="button" class="primary" id="reviewBtn">Review</button>
     </div>
     <div class="changes-file-list" id="changesFileList"></div>
+  </div>
+
+  <div class="ask-user" id="askUserCard" hidden>
+    <div class="ask-user-q" id="askUserQuestion"></div>
+    <div class="ask-user-options" id="askUserOptions"></div>
+    <div class="ask-user-free" id="askUserFree">
+      <input id="askUserInput" type="text" autocomplete="off" />
+      <button type="button" id="askUserSend">Send</button>
+    </div>
+    <div class="ask-user-actions">
+      <button type="button" id="askUserSubmit" hidden>Submit</button>
+      <button type="button" id="askUserDismiss">Dismiss</button>
+    </div>
   </div>
 
   <div class="composer">
@@ -817,6 +872,7 @@ export function getChatViewHtml(assets: ChatViewAssets): string {
   };
   let attachmentCount = 0;
   let queuedItems = [];
+  let busySend = 'queue';
   let contextUsage = null;
   let contextBadge = { indexed: 0, inContext: 0 };
   let protocolThrash = { exploreCalls: 0, exploreQueryRepeats: 0, exploreCapHits: 0 };
@@ -837,6 +893,16 @@ export function getChatViewHtml(assets: ChatViewAssets): string {
   ];
 
   const messagesEl = document.getElementById('messages');
+  const askUserCard = document.getElementById('askUserCard');
+  const askUserQuestion = document.getElementById('askUserQuestion');
+  const askUserOptions = document.getElementById('askUserOptions');
+  const askUserFree = document.getElementById('askUserFree');
+  const askUserInput = document.getElementById('askUserInput');
+  const askUserSend = document.getElementById('askUserSend');
+  const askUserSubmit = document.getElementById('askUserSubmit');
+  const askUserDismiss = document.getElementById('askUserDismiss');
+  let pendingAsk = null;
+  let pendingAskSelected = [];
   const tabStrip = document.getElementById('tabStrip');
   const busyToast = document.getElementById('busyToast');
   const canvasPanel = document.getElementById('canvasPanel');
@@ -935,7 +1001,7 @@ export function getChatViewHtml(assets: ChatViewAssets): string {
       sendButton.innerHTML = STOP_ICON;
       sendButton.title = 'Stop';
       sendButton.setAttribute('aria-label', 'Stop');
-      input.placeholder = 'Enter queues the next turn · Ctrl+Enter steers this one';
+      input.placeholder = busySendPlaceholder();
     } else {
       sendButton.className = 'send';
       sendButton.innerHTML = SEND_ICON;
@@ -1112,6 +1178,11 @@ export function getChatViewHtml(assets: ChatViewAssets): string {
     });
   }
 
+  function busySendPlaceholder() {
+    if (busySend === 'steer') return 'Enter steers this turn · Ctrl+Enter also steers';
+    if (busySend === 'interrupt') return 'Enter stops the agent and sends · Ctrl+Enter steers this one';
+    return 'Enter queues the next turn · Ctrl+Enter steers this one';
+  }
   function sendOrStop() {
     if (busy) { vscode.postMessage({ type: 'cancel' }); return; }
     sendMessage();
@@ -1120,7 +1191,11 @@ export function getChatViewHtml(assets: ChatViewAssets): string {
     var text = input.value.trim();
     if (!busy) { sendMessage(); return; }
     if (!text) { vscode.postMessage({ type: 'cancel' }); return; }
-    vscode.postMessage({ type: kind === 'followup' ? 'followUp' : 'steer', text: text, mode: mode });
+    vscode.postMessage({
+      type: kind === 'steer' ? 'steer' : 'busyMessage',
+      text: text,
+      mode: mode
+    });
     input.value = '';
     hideSlash();
   }
@@ -1538,6 +1613,7 @@ export function getChatViewHtml(assets: ChatViewAssets): string {
     if (e.key === 'Enter' && !e.shiftKey) {
       e.preventDefault();
       if (busy && (e.ctrlKey || e.metaKey)) steerOrFollow('steer');
+      else if (busy) steerOrFollow('busy');
       else steerOrFollow('followup');
     }
   });
@@ -1676,6 +1752,9 @@ export function getChatViewHtml(assets: ChatViewAssets): string {
         : 'agent';
       permissions = msg.permissions === 'allowAll' ? 'allowAll' : msg.permissions === 'assisted' ? 'assisted' : 'default';
       busy = !!msg.running;
+      if (msg.busySend === 'steer' || msg.busySend === 'interrupt' || msg.busySend === 'queue') {
+        busySend = msg.busySend;
+      }
       if (msg.slashCommands) slashCommands = msg.slashCommands;
       if (Array.isArray(msg.openEditorPaths)) openEditorPaths = msg.openEditorPaths;
       if (Array.isArray(msg.notepadNotes)) notepadNotes = msg.notepadNotes;
@@ -1759,6 +1838,8 @@ export function getChatViewHtml(assets: ChatViewAssets): string {
       pythonRunning = false;
       if (msg.output != null) canvasOut.textContent = msg.output;
     }
+    if (msg.type === 'askUser') showAskUser(msg);
+    if (msg.type === 'askUserClear') hideAskUser();
   });
 
   function emptyHtml() {
@@ -1986,6 +2067,26 @@ export function getChatViewHtml(assets: ChatViewAssets): string {
         }
         return;
       }
+      if (t.kind === 'steer') {
+        flushExplore();
+        flushShellOk();
+        var steerText = String(t.detail || t.label || '').trim();
+        if (steerText) {
+          rows.push({
+            kind: 'steer',
+            id: t.toolCallId || t.id || '',
+            label: 'Steer',
+            verb: 'Steer',
+            target: '',
+            path: '',
+            detail: steerText,
+            open: false,
+            status: 'ok',
+            failed: false,
+          });
+        }
+        return;
+      }
       if (t.kind === 'compact') {
         flushExplore();
         flushShellOk();
@@ -2063,6 +2164,13 @@ export function getChatViewHtml(assets: ChatViewAssets): string {
         var prose = normalizeAssistantContent(r.detail || r.label || '');
         if (!String(prose || '').trim()) return '';
         return '<div class="step-prose md">' + renderMarkdown(prose) + '</div>';
+      }
+      if (r.kind === 'steer') {
+        var steer = String(r.detail || '').trim();
+        if (!steer) return '';
+        return '<div class="steer-note"' + (r.id ? ' data-step-id="' + escapeHtml(r.id) + '"' : '') + '>' +
+          '<span class="steer-label">Steer</span>' +
+          '<div class="msg-body">' + escapeHtml(steer) + '</div></div>';
       }
       if (r.kind === 'explore') {
         var exploreBody = r.detail
@@ -2488,17 +2596,6 @@ export function getChatViewHtml(assets: ChatViewAssets): string {
         }
       });
     });
-    messagesEl.querySelectorAll('button[data-copy-code]').forEach(function (btn) {
-      btn.addEventListener('click', function () {
-        copyText(btn.getAttribute('data-copy-code') || '');
-      });
-    });
-    messagesEl.querySelectorAll('button[data-run-python]').forEach(function (btn) {
-      btn.addEventListener('click', function () {
-        var code = btn._code || btn.getAttribute('data-run-python') || '';
-        vscode.postMessage({ type: 'runPython', code: code, fromRunButton: true });
-      });
-    });
     bindStepTargetClicks(messagesEl);
     enhanceMathAndMermaid(messagesEl, messages);
     messagesEl.scrollTop = messagesEl.scrollHeight;
@@ -2535,7 +2632,16 @@ export function getChatViewHtml(assets: ChatViewAssets): string {
     });
   }
 
+  function codeFromBlock(btn) {
+    var block = btn && btn.closest ? btn.closest('.code-block') : null;
+    var pre = block && block.querySelector('pre');
+    if (!pre) return '';
+    var code = pre.querySelector('code');
+    return (code || pre).textContent || '';
+  }
+
   function copyText(text) {
+    vscode.postMessage({ type: 'copyText', text: text });
     if (navigator.clipboard && navigator.clipboard.writeText) {
       navigator.clipboard.writeText(text).catch(function () { fallbackCopy(text); });
     } else {
@@ -2634,12 +2740,14 @@ export function getChatViewHtml(assets: ChatViewAssets): string {
   }
 
   function postProcessMarkdownHtml(html) {
+    try {
     var div = document.createElement('div');
+    if (!div || typeof div.querySelectorAll !== 'function') return html;
     div.innerHTML = sanitizeHtml(html);
     div.querySelectorAll('pre').forEach(function (pre) {
       var code = pre.querySelector('code');
       var cls = (code && code.className) || '';
-      var langMatch = /language-([\\w-]+)/.exec(cls);
+      var langMatch = /(?:language-|lang-)([\\w-]+)/.exec(cls);
       var lang = langMatch ? langMatch[1] : '';
       var raw = code ? code.textContent || '' : pre.textContent || '';
       if (lang.toLowerCase() === 'mermaid') {
@@ -2656,25 +2764,12 @@ export function getChatViewHtml(assets: ChatViewAssets): string {
       toolbar.className = 'code-toolbar';
       toolbar.innerHTML = '<span class="lang">' + escapeHtml(lang || 'code') + '</span>' +
         (lang.toLowerCase() === 'python'
-          ? '<button type="button" data-run-python="' + escapeHtml(raw).replace(/"/g, '&quot;') + '">Run</button>'
+          ? '<button type="button" class="run-py">Run</button>'
           : '') +
-        '<button type="button" data-copy-code="' + escapeHtml(raw).replace(/"/g, '&quot;') + '">Copy</button>';
-      // data attributes with full code can break on quotes — set after
+        '<button type="button" class="copy-code">Copy</button>';
       block.appendChild(toolbar);
       block.appendChild(pre.cloneNode(true));
       pre.parentNode.replaceChild(block, pre);
-      var copyBtn = toolbar.querySelector('[data-copy-code]');
-      if (copyBtn) {
-        copyBtn.removeAttribute('data-copy-code');
-        copyBtn.setAttribute('data-copy-code', '1');
-        copyBtn._code = raw;
-      }
-      var runBtn = toolbar.querySelector('[data-run-python]');
-      if (runBtn) {
-        runBtn.removeAttribute('data-run-python');
-        runBtn.setAttribute('data-run-python', '1');
-        runBtn._code = raw;
-      }
     });
     div.querySelectorAll('table').forEach(function (table) {
       var wrap = document.createElement('div');
@@ -2682,27 +2777,10 @@ export function getChatViewHtml(assets: ChatViewAssets): string {
       table.parentNode.insertBefore(wrap, table);
       wrap.appendChild(table);
     });
-    // Fix buttons: use stored _code via query after insert — handled in renderMessages via rebind
-    // Rebuild toolbar buttons properly without broken attributes
-    div.querySelectorAll('.code-toolbar').forEach(function (toolbar) {
-      var block = toolbar.parentElement;
-      var pre = block && block.querySelector('pre');
-      var codeEl = pre && pre.querySelector('code');
-      var raw = codeEl ? codeEl.textContent || '' : '';
-      var langEl = toolbar.querySelector('.lang');
-      var lang = langEl ? langEl.textContent : '';
-      toolbar.innerHTML = '<span class="lang">' + escapeHtml(lang || 'code') + '</span>' +
-        (String(lang).toLowerCase() === 'python'
-          ? '<button type="button" class="run-py">Run</button>' : '') +
-        '<button type="button" class="copy-code">Copy</button>';
-      var copy = toolbar.querySelector('.copy-code');
-      if (copy) copy.addEventListener('click', function () { copyText(raw); });
-      var run = toolbar.querySelector('.run-py');
-      if (run) run.addEventListener('click', function () {
-        vscode.postMessage({ type: 'runPython', code: raw, fromRunButton: true });
-      });
-    });
     return div.innerHTML;
+    } catch (e) {
+      return html;
+    }
   }
 
   function renderMath(root) {
@@ -2773,12 +2851,128 @@ export function getChatViewHtml(assets: ChatViewAssets): string {
   }
 
   messagesEl.addEventListener('click', function (e) {
+    var copyBtn = e.target.closest && e.target.closest('button.copy-code');
+    if (copyBtn) {
+      e.preventDefault();
+      e.stopPropagation();
+      copyText(codeFromBlock(copyBtn));
+      copyBtn.textContent = 'Copied';
+      setTimeout(function () { copyBtn.textContent = 'Copy'; }, 1200);
+      return;
+    }
+    var runBtn = e.target.closest && e.target.closest('button.run-py');
+    if (runBtn) {
+      e.preventDefault();
+      e.stopPropagation();
+      vscode.postMessage({ type: 'runPython', code: codeFromBlock(runBtn), fromRunButton: true });
+      return;
+    }
     var a = e.target.closest && e.target.closest('a');
     if (a && a.href) {
       e.preventDefault();
       vscode.postMessage({ type: 'openExternal', url: a.href });
     }
   });
+
+  function hideAskUser() {
+    pendingAsk = null;
+    pendingAskSelected = [];
+    if (!askUserCard) return;
+    askUserCard.classList.remove('visible');
+    askUserCard.hidden = true;
+    if (askUserOptions) askUserOptions.innerHTML = '';
+    if (askUserFree) askUserFree.classList.remove('visible');
+    if (askUserInput) askUserInput.value = '';
+    if (askUserSubmit) askUserSubmit.hidden = true;
+  }
+
+  function postAskAnswer(payload) {
+    if (!pendingAsk) return;
+    vscode.postMessage({
+      type: 'askUserAnswer',
+      id: pendingAsk.id,
+      dismissed: !!payload.dismissed,
+      selected: payload.selected || [],
+      text: payload.text,
+    });
+    hideAskUser();
+  }
+
+  function showAskUser(msg) {
+    pendingAsk = {
+      id: String(msg.id || ''),
+      question: String(msg.question || ''),
+      options: Array.isArray(msg.options) ? msg.options.map(function (o) { return String(o); }) : [],
+      multiple: !!msg.multiple,
+      allowFreeText: msg.allowFreeText !== false,
+    };
+    pendingAskSelected = [];
+    if (!askUserCard || !askUserQuestion || !askUserOptions) return;
+    askUserCard.hidden = false;
+    askUserCard.classList.add('visible');
+    askUserQuestion.textContent = pendingAsk.question;
+    askUserOptions.innerHTML = '';
+    pendingAsk.options.forEach(function (opt) {
+      var btn = document.createElement('button');
+      btn.type = 'button';
+      btn.textContent = opt;
+      btn.addEventListener('click', function () {
+        if (pendingAsk.multiple) {
+          var i = pendingAskSelected.indexOf(opt);
+          if (i >= 0) pendingAskSelected.splice(i, 1);
+          else pendingAskSelected.push(opt);
+          btn.classList.toggle('selected', pendingAskSelected.indexOf(opt) >= 0);
+          return;
+        }
+        postAskAnswer({ selected: [opt] });
+      });
+      askUserOptions.appendChild(btn);
+    });
+    var showFree = !pendingAsk.options.length || (pendingAsk.allowFreeText && !pendingAsk.multiple);
+    if (pendingAsk.options.length && pendingAsk.allowFreeText && !pendingAsk.multiple) {
+      var other = document.createElement('button');
+      other.type = 'button';
+      other.textContent = 'Other…';
+      other.addEventListener('click', function () {
+        if (askUserFree) askUserFree.classList.add('visible');
+        if (askUserInput) askUserInput.focus();
+      });
+      askUserOptions.appendChild(other);
+      showFree = false;
+    }
+    if (askUserFree) {
+      if (showFree) askUserFree.classList.add('visible');
+      else askUserFree.classList.remove('visible');
+    }
+    if (askUserSubmit) askUserSubmit.hidden = !pendingAsk.multiple;
+    if (showFree && askUserInput) askUserInput.focus();
+    askUserCard.scrollIntoView({ block: 'nearest' });
+  }
+
+  if (askUserSend) {
+    askUserSend.addEventListener('click', function () {
+      postAskAnswer({ text: askUserInput ? askUserInput.value : '' });
+    });
+  }
+  if (askUserInput) {
+    askUserInput.addEventListener('keydown', function (e) {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        postAskAnswer({ text: askUserInput.value });
+      }
+    });
+  }
+  if (askUserSubmit) {
+    askUserSubmit.addEventListener('click', function () {
+      if (!pendingAskSelected.length) return;
+      postAskAnswer({ selected: pendingAskSelected.slice() });
+    });
+  }
+  if (askUserDismiss) {
+    askUserDismiss.addEventListener('click', function () {
+      postAskAnswer({ dismissed: true });
+    });
+  }
 
   var clearBtn = document.getElementById('clearQueueBtn');
   if (clearBtn) {

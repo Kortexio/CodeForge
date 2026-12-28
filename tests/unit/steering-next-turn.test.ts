@@ -14,6 +14,15 @@ describe('steering next turn', () => {
 		expect(q.takeNextAfterTurn()).toBeUndefined();
 	});
 
+	it('reports a waiting steer until the round drains it', () => {
+		const q = new SteeringQueue();
+		expect(q.hasSteering()).toBe(false);
+		q.push('steer', 'olha o painel', 's1');
+		expect(q.hasSteering()).toBe(true);
+		expect(q.drainSteering()).toEqual(['olha o painel']);
+		expect(q.hasSteering()).toBe(false);
+	});
+
 	it('runs the missed steer before a queued follow-up', () => {
 		const q = new SteeringQueue();
 		q.push('followup', 'depois os testes', 'f1');

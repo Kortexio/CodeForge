@@ -64,4 +64,17 @@ describe('extension settings surface', () => {
 		expect(panel).toContain('textarea.lines');
 		expect(panel).toContain('overflow: auto');
 	});
+
+	it('uses one button style and shows a visible click state', () => {
+		expect(panel).toContain('button.primary:active:not(:disabled)');
+		expect(panel).toContain('button.busy');
+		expect(panel).toContain('button.done::before');
+		expect(panel).toContain('class="secondary" id="reviseHarness"');
+		expect(panel).toContain('class="secondary" id="calibrateOpenReport"');
+		expect(panel).toContain('class="secondary plugins-manage"');
+		expect(panel).not.toContain('background: var(--fg); color: var(--bg)');
+		expect(panel).toContain("type: 'actionDone'");
+		expect(panel).toContain('function markBusy(btn)');
+		expect(panel).toContain("btn.classList.add('busy')");
+	});
 });

@@ -2,7 +2,7 @@
   "name": "codeforge",
   "displayName": "CodeForge AI",
   "description": "AI Agent sidebar and approval UI for CodeForge",
-  "version": "0.3.4",
+  "version": "0.3.5",
   "publisher": "kortexio",
   "engines": {
     "vscode": "^1.136.0"
@@ -568,6 +568,17 @@
           "minimum": 1,
           "maximum": 16,
           "description": "Model calls in flight at once per server and model, used until the server reports its llama.cpp --parallel. Keep 1 unless the server runs with --parallel N and N is the same value here."
+        },
+        "codeforge.ai.busySend": {
+          "included": false,
+          "type": "string",
+          "enum": [
+            "queue",
+            "steer",
+            "interrupt"
+          ],
+          "default": "queue",
+          "description": "What Enter does while the agent is working. queue waits until the turn ends. steer injects the message into the current turn. interrupt stops the agent and sends the message. Ctrl+Enter always steers."
         },
         "codeforge.ai.computerInteractive": {
           "included": false,
