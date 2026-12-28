@@ -1,0 +1,244 @@
+<!DOCTYPE html>
+<html lang="pt">
+<head>
+	<meta charset="utf-8">
+	<meta name="viewport" content="width=device-width, initial-scale=1">
+	<title>CodeForge — o modelo sozinho não termina o trabalho</title>
+	<meta name="description" content="IDE de programação com IA, open source. O CodeForge resolve o problema dos modelos que não são de fronteira: rounds perdidos, ferramentas partidas e um “feito” sem prova.">
+	<link rel="icon" href="./assets/icon.svg" type="image/svg+xml">
+	<link rel="preconnect" href="https://fonts.googleapis.com">
+	<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+	<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet">
+	<link rel="stylesheet" href="./styles.css">
+</head>
+<body>
+	<header class="nav" id="nav">
+		<div class="wrap nav-inner">
+			<a class="brand" href="./index.html">
+				<img src="./assets/icon.svg" alt="">
+				CodeForge
+			</a>
+			<button class="menu-btn" type="button" aria-expanded="false" aria-controls="nav">Menu</button>
+			<nav>
+				<a href="#problema">Problema</a>
+				<a href="#funcionalidades">Funcionalidades</a>
+				<a href="./aprender.html">Aprender</a>
+				<a href="#download">Download</a>
+				<a class="btn btn-primary" href="https://github.com/Kortexio/CodeForge/releases/latest">Descarregar</a>
+			</nav>
+		</div>
+	</header>
+
+	<main>
+		<section class="hero">
+			<div class="wrap">
+				<div class="kicker">Open source · MIT · Windows</div>
+				<h1>O modelo sozinho não termina o trabalho.</h1>
+				<p class="lead">
+					Cursor, Codex e OpenCode parecem fortes porque o modelo trabalha dentro de um ciclo de engenharia:
+					ler, editar, correr, verificar. Um modelo que não é de fronteira, sozinho, perde esse ciclo.
+					O CodeForge é o harness à volta do modelo. Potencia o modelo. Faz os rounds contarem.
+				</p>
+				<div class="hero-actions">
+					<a class="btn btn-primary" href="https://github.com/Kortexio/CodeForge/releases/latest">Descarregar para Windows</a>
+					<a class="btn btn-ghost" href="./aprender.html">Começar a aprender</a>
+				</div>
+				<div class="hero-meta">
+					<span>Os seus modelos. A sua máquina.</span>
+					<span>Cloud ou uma GPU de jogos.</span>
+					<span>Sem Docker. Sem lock-in.</span>
+				</div>
+
+				<div class="ide" aria-hidden="true">
+					<div class="ide-bar"><span class="dot"></span><span class="dot"></span><span class="dot"></span> CodeForge · Agent</div>
+					<div class="ide-body">
+						<div class="ide-col">
+							<div class="ide-label">Projeto</div>
+							<p class="file">src/cart.js</p>
+							<p class="file">src/totals.js</p>
+							<p class="file">test/cart.test.js</p>
+						</div>
+						<div class="ide-col">
+							<div class="ide-label">Editor</div>
+							<p class="line">function total(items) {</p>
+							<p class="line">  return items.reduce(…)</p>
+							<p class="line">}</p>
+						</div>
+						<div class="ide-col">
+							<div class="ide-label">Agente</div>
+							<p class="bubble"><strong>Ler</strong> o teste que falha</p>
+							<p class="bubble"><strong>Editar</strong> o cálculo</p>
+							<p class="bubble"><strong>Correr</strong> o check do repo</p>
+							<p class="bubble ok">Verde. Só então: feito.</p>
+						</div>
+					</div>
+				</div>
+			</div>
+		</section>
+
+		<section class="problem" id="problema">
+			<div class="wrap">
+				<h2>O problema não é só o modelo.</h2>
+				<p class="section-lead">
+					Um modelo local ou mais barato até sabe programar. O que falha é o round:
+					a ferramenta parte, o fio perde-se, e a conversa declara vitória sem prova.
+				</p>
+				<div class="fail-grid">
+					<article class="fail">
+						<div class="num">01</div>
+						<h3>A ferramenta parte</h3>
+						<p>JSON inválido, argumentos em falta, uma chamada que o runtime recusa. O modelo sai do ciclo e o turno morre.</p>
+					</article>
+					<article class="fail">
+						<div class="num">02</div>
+						<h3>O fio perde-se</h3>
+						<p>O round seguinte esquece o que já foi lido e corrido. O modelo recomeça, gasta contexto e não avança o trabalho.</p>
+					</article>
+					<article class="fail">
+						<div class="num">03</div>
+						<h3>Diz “feito” cedo demais</h3>
+						<p>Um discurso de sucesso não é um teste verde. Sem verificação, o bug continua no código e a tarefa parece fechada.</p>
+					</article>
+				</div>
+			</div>
+		</section>
+
+		<section id="funcionalidades">
+			<div class="wrap">
+				<h2>O CodeForge fecha esse ciclo.</h2>
+				<p class="section-lead">
+					O produto é o contrato à volta do modelo: ferramentas, recuperação, verificação e um perfil por modelo.
+					O nome no badge não é o produto.
+				</p>
+				<div class="grid">
+					<article class="card">
+						<h3>Trabalho de engenharia a sério</h3>
+						<p>Corrigir um bug, entregar uma funcionalidade, rever o diff. O agente lê o projeto, edita, corre o check deste repositório e só para quando o trabalho está feito.</p>
+					</article>
+					<article class="card">
+						<h3>Rounds que contam</h3>
+						<p>Se o modelo falha uma chamada, o harness repara os argumentos e continua. O round seguinte recebe as ações e os resultados anteriores. Modelos fortes não pagam o imposto dos modelos fracos.</p>
+					</article>
+					<article class="card">
+						<h3>Vários agentes, um sítio</h3>
+						<p>Delegar exploração, plano, revisão e segurança. Irmãos em paralelo guardam o próprio diário de edições. Um sub-run falhado reverte.</p>
+					</article>
+					<article class="card">
+						<h3>O trabalho continua</h3>
+						<p>Um objetivo fica aberto até o check ficar verde. Um worker segue com a janela fechada, neste computador ou noutro.</p>
+					</article>
+					<article class="card">
+						<h3>Controlo nas suas mãos</h3>
+						<p>Ask, Explore, Plan e Agent. Permissões, sandbox, aprovações, Undo e Review. O modelo não se concede direitos. Uma pergunta dispensada não é um sim.</p>
+					</article>
+					<article class="card">
+						<h3>Qualquer endpoint</h3>
+						<p>llama.cpp, Ollama, LM Studio, vLLM, ou uma API na cloud. As mesmas ferramentas, as mesmas permissões. Calibra uma vez; o perfil fica na sua máquina.</p>
+					</article>
+				</div>
+			</div>
+		</section>
+
+		<section>
+			<div class="wrap">
+				<h2>O mesmo agente onde escreve código.</h2>
+				<p class="section-lead">A barra lateral, a janela Agents e a linha de comandos partilham o mesmo harness.</p>
+				<div class="surfaces">
+					<article class="surface">
+						<h3>Barra do Agent</h3>
+						<p>Chat, sessões e tarefas no IDE. Cada conversa guarda o seu modo. O transcript mostra o trabalho e depois uma resposta.</p>
+					</article>
+					<article class="surface">
+						<h3>Janela Agents</h3>
+						<p>O mesmo CodeForge Agent, no centro, para acompanhar o progresso, orientar o turno e rever o resultado.</p>
+					</article>
+					<article class="surface">
+						<h3>CLI</h3>
+						<p><code>codeforge agent run</code> corre o agente a partir de um script ou de CI, com o mesmo contrato de verificação.</p>
+					</article>
+				</div>
+			</div>
+		</section>
+
+		<section class="learn-band" id="aprender">
+			<div class="wrap">
+				<h2>Aprender em três passos.</h2>
+				<p class="section-lead">Instalar, apontar a um modelo, deixar o Agent trabalhar. O guia completo está na página Aprender.</p>
+				<div class="steps">
+					<article class="step">
+						<h3>Instale</h3>
+						<p>Descarregue o instalador Windows. A instalação é por utilizador, com Menu Iniciar e desinstalador.</p>
+					</article>
+					<article class="step">
+						<h3>Ligue o modelo</h3>
+						<p>Em Definições → IA, aponte para llama.cpp, Ollama, LM Studio, vLLM ou uma API na cloud. Escolha o modelo.</p>
+					</article>
+					<article class="step">
+						<h3>Peça o trabalho</h3>
+						<p>Mude para Agent. Descreva o bug ou a funcionalidade. O ciclo só fecha quando o check deste repo ficar verde.</p>
+					</article>
+				</div>
+				<div class="hero-actions">
+					<a class="btn btn-primary" href="./aprender.html">Abrir o guia</a>
+					<a class="btn btn-ghost" href="https://github.com/Kortexio/CodeForge/blob/master/docs/harness-models.md">Calibrar um modelo</a>
+				</div>
+			</div>
+		</section>
+
+		<section id="prova">
+			<div class="wrap">
+				<h2>Prova, não discurso.</h2>
+				<p class="section-lead">O agente corre em modo headless. Testes escondidos pontuam a tarefa. Um falhanço continua a ser um falhanço.</p>
+				<div class="proof">
+					<div class="stat">
+						<strong>4 / 4</strong>
+						<span>Suite de calibração, 2026-12-19. Média 100,0. Qwen4-35B-A3B IQ3_XXS numa RTX 3060 12 GB. 1 repetição.</span>
+					</div>
+					<div class="stat">
+						<strong>T1–T5 · 100</strong>
+						<span>Suite headless, 2026-12-27, 1 repetição. CS1 100, CS2 90, CS3 100, CS4 15. CS5 e CS6 não entraram nessa corrida.</span>
+					</div>
+				</div>
+			</div>
+		</section>
+
+		<section class="download" id="download">
+			<div class="wrap">
+				<h2>Descarregar o CodeForge.</h2>
+				<p class="section-lead">Gratuito. MIT. Windows. Sem plano pago e sem conta obrigatória.</p>
+				<div class="download-cards">
+					<article class="card">
+						<h3>Instalador</h3>
+						<p><code>CodeForge-Setup-0.3.5-win32-x64.exe</code>. Menu Iniciar, PATH opcional, desinstalador.</p>
+						<a class="btn btn-primary" href="https://github.com/Kortexio/CodeForge/releases/latest">Obter o instalador</a>
+					</article>
+					<article class="card">
+						<h3>Portátil</h3>
+						<p>O zip <code>CodeForge-0.3.5-win32-x64.zip</code>. Extraia e abra <code>CodeForge.exe</code>.</p>
+						<a class="btn btn-ghost" href="https://github.com/Kortexio/CodeForge/releases/latest">Obter o zip</a>
+					</article>
+					<article class="card">
+						<h3>Código</h3>
+						<p>Clone o repositório, compile a extensão e, se quiser o IDE completo, prepare o Code-OSS.</p>
+						<a class="btn btn-ghost" href="https://github.com/Kortexio/CodeForge">Ver o GitHub</a>
+					</article>
+				</div>
+			</div>
+		</section>
+	</main>
+
+	<footer>
+		<div class="wrap foot">
+			<span>CodeForge · MIT · Kortexio</span>
+			<span>
+				<a href="./aprender.html">Aprender</a>
+				·
+				<a href="https://github.com/Kortexio/CodeForge">GitHub</a>
+				·
+				<a href="https://github.com/Kortexio/CodeForge/releases/tag/v0.3.5">Notas v0.3.5</a>
+			</span>
+		</div>
+	</footer>
+	<script src="./site.js"></script>
+</body>
+</html>

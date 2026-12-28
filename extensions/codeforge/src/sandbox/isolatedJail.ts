@@ -272,11 +272,11 @@ function releaseCrossProcessLock(lockDir: string): void {
 	}
 }
 
-function enqueueWindows(cwd: string, work: () => Promise<void>): Promise<void> {
+function enqueueWindows(cwd: string, work: () => void | Promise<void>): Promise<void> {
 	const key = windowsKey(cwd);
 	const hold = windowsHolds.get(key);
 	const prev = hold?.queue ?? Promise.resolve();
-	const next = prev.then(work, work);
+	const next = prev.then(work, work).then(() => undefined);
 	if (hold) hold.queue = next.then(() => undefined, () => undefined);
 	return next;
 }
@@ -334,7 +334,7 @@ async function acquireWindowsJail(cwd: string): Promise<WindowsJailHold> {
 
 async function releaseWindowsJail(cwd: string): Promise<void> {
 	const key = windowsKey(cwd);
-	await enqueueWindows(cwd, async () => {
+	await enqueueWindows(cwd, () => {
 		const current = windowsHolds.get(key);
 		if (!current) return;
 		current.refs = Math.max(0, current.refs - 1);

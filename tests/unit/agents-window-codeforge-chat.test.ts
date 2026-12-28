@@ -42,29 +42,33 @@ describe('Agents Window CodeForge Agent chat', () => {
 		expect(src).toMatch(/Agents Window never auto-opens empty Auxiliary Bar/);
 		expect(src).toMatch(/Agents Window disables single-pane empty Auxiliary Bar/);
 		expect(src).toMatch(/this\.partVisibility\.auxiliaryBar = false/);
-		const policy = fs.readFileSync(
-			path.join(root, 'vscode/src/vs/sessions/browser/layoutPolicy.ts'),
-			'utf8'
-		);
-		expect(policy).toMatch(/auxiliaryBar:\s*false/);
-		const factory = fs.readFileSync(
-			path.join(root, 'vscode/src/vs/sessions/browser/workbenchFactory.ts'),
-			'utf8'
-		);
-		expect(factory).toMatch(/always use the classic layout/);
-		expect(factory).not.toMatch(/SinglePaneWorkbench/);
-		const settings = fs.readFileSync(
-			path.join(root, 'vscode/src/vs/sessions/services/configuration/common/codeforgeAgentsWindowSettings.ts'),
-			'utf8'
-		);
-		expect(settings).toMatch(/sessions\.layout\.singlePaneDetailPanel['"]:\s*false/);
-		const layout = fs.readFileSync(
-			path.join(root, 'vscode/src/vs/sessions/contrib/layout/browser/desktopSessionLayoutController.ts'),
-			'utf8'
-		);
-		expect(layout).toMatch(/Never auto-open the Auxiliary/);
-		expect(layout).toMatch(/always collapse an empty Auxiliary Bar/);
 	});
+
+	const layoutPolicy = path.join(root, 'vscode/src/vs/sessions/browser/layoutPolicy.ts');
+	(fs.existsSync(layoutPolicy) ? it : it.skip)(
+		'checked-out Code-OSS Agents Window sources keep the Auxiliary Bar hidden',
+		() => {
+			const policy = fs.readFileSync(layoutPolicy, 'utf8');
+			expect(policy).toMatch(/auxiliaryBar:\s*false/);
+			const factory = fs.readFileSync(
+				path.join(root, 'vscode/src/vs/sessions/browser/workbenchFactory.ts'),
+				'utf8'
+			);
+			expect(factory).toMatch(/always use the classic layout/);
+			expect(factory).not.toMatch(/SinglePaneWorkbench/);
+			const settings = fs.readFileSync(
+				path.join(root, 'vscode/src/vs/sessions/services/configuration/common/codeforgeAgentsWindowSettings.ts'),
+				'utf8'
+			);
+			expect(settings).toMatch(/sessions\.layout\.singlePaneDetailPanel['"]:\s*false/);
+			const layout = fs.readFileSync(
+				path.join(root, 'vscode/src/vs/sessions/contrib/layout/browser/desktopSessionLayoutController.ts'),
+				'utf8'
+			);
+			expect(layout).toMatch(/Never auto-open the Auxiliary/);
+			expect(layout).toMatch(/always collapse an empty Auxiliary Bar/);
+		}
+	);
 
 	it('Agent composer exposes openSettings and Agents toolbar labels Settings', () => {
 		const html = fs.readFileSync(
@@ -73,16 +77,20 @@ describe('Agents Window CodeForge Agent chat', () => {
 		);
 		expect(html).toMatch(/id="settingsBtn"/);
 		expect(html).toMatch(/type:\s*'openSettings'/);
-		const toolbar = fs.readFileSync(
-			path.join(
-				root,
-				'vscode/src/vs/sessions/contrib/sessions/browser/customizationsToolbar.contribution.ts'
-			),
-			'utf8'
-		);
-		expect(toolbar).toMatch(/settingsActionLabel/);
-		expect(toolbar).toMatch(/CODEFORGE_CUSTOMIZATIONS_OPEN_SETTINGS \? undefined : SessionIsCreatedContext/);
 	});
+
+	const toolbarPath = path.join(
+		root,
+		'vscode/src/vs/sessions/contrib/sessions/browser/customizationsToolbar.contribution.ts'
+	);
+	(fs.existsSync(toolbarPath) ? it : it.skip)(
+		'checked-out Code-OSS Agents toolbar labels Settings',
+		() => {
+			const toolbar = fs.readFileSync(toolbarPath, 'utf8');
+			expect(toolbar).toMatch(/settingsActionLabel/);
+			expect(toolbar).toMatch(/CODEFORGE_CUSTOMIZATIONS_OPEN_SETTINGS \? undefined : SessionIsCreatedContext/);
+		}
+	);
 
 	it('mode/permission chips stay off native ChatInput (Agent has its own composer)', () => {
 		const contrib = fs.readFileSync(

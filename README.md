@@ -9,8 +9,8 @@
 Built on [Code-OSS](https://github.com/microsoft/vscode). Your models. Your machine. MIT. No Docker. No vendor lock-in.
 
 <p>
-  <a href="https://github.com/Kortexio/CodeForge/releases/latest"><strong>Download for Windows →</strong></a>
-  · Signed by the <a href="https://signpath.org/">SignPath Foundation</a>
+  <a href="https://kortexio.github.io/CodeForge/"><strong>Website →</strong></a>
+  · <a href="https://github.com/Kortexio/CodeForge/releases/latest">Download for Windows</a>
   · <a href="docs/releases/v0.3.5.md">v0.3.5 notes</a>
 </p>
 
@@ -187,8 +187,6 @@ Per-user install: `%LOCALAPPDATA%\Programs\CodeForge`.
 | **CLI** | `codeforge statusline`, `codeforge config`, `codeforge agent run --workspace <dir> --task <text>` |
 | **Headless suite** | T1–T5 and CS1–CS6 in `benchmarks/`. Optional Aider / OpenHands baselines. |
 | **Settings → Benchmark** | Calibrate, revise harness, open the last report. |
-
-Also discoverable as: *open-source Cursor alternative*, *Ollama coding agent*, *llama.cpp coding IDE*, *local LLM agent IDE*.
 
 ---
 

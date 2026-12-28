@@ -10,21 +10,24 @@ Run CodeForge as a **branded Code-OSS** with the embedded AI extension loaded.
 CodeForge/
 ├── vscode/                      # microsoft/vscode clone (gitignored)
 │   └── product.json             # patched → CodeForge branding
-├── extensions/codeforge/   # AI sidebar + full AI platform (source of truth)
+├── extensions/codeforge/        # AI sidebar + full AI platform (source of truth)
 └── scripts/
     ├── setup-vscode.mjs         # clone + brand + patches + npm install
     ├── apply-branding.mjs       # product.json branding
     ├── apply-vscode-patches.mjs # VS 2026 toolchain recognition, etc.
+    ├── sync-builtin-extension.mjs
+    ├── bundle-bench-runtime.mjs # Playwright + Chromium into the packaged extension
     └── dev-vscode.mjs           # launch Code-OSS + extension
 ```
 
-> All AI runtime code lives in `extensions/codeforge/`. There is no separate `src/ai` package in the shipped product.
+> All AI runtime code lives in `extensions/codeforge/`.
+
 ## Prerequisites (Windows)
 
 | Requirement | Details |
 |-------------|---------|
-| **Node.js** | Exact major from `vscode/.nvmrc` (currently **24.x ≥ 24.18.0**). Use [Node.js LTS](https://nodejs.org/) / `winget install OpenJS.NodeJS.LTS` |
-| **npm** | &lt; 13 (comes with Node 24 LTS) |
+| **Node.js** | Exact major from `vscode/.nvmrc` (currently **24.x ≥ 24.18.0**). Extension-only work needs `>= 22.5.0` from root `package.json`. |
+| **npm** | Comes with Node 24 |
 | **Python 3** | For node-gyp |
 | **Visual Studio** | C++ desktop workload + **MSVC Spectre-mitigated libs** (x64/x86) |
 
@@ -84,21 +87,26 @@ What you should see:
 
 - Product name: **CodeForge**
 - Layout: **Explorer left · Editor center · AI Agent right** (Secondary Side Bar)
-- Chat modes: **Agent** / **Ask**, model chip, `Ctrl+L` to focus
-- Command Palette → **CodeForge AI: Configure AI Provider**
+- Chat modes: **Ask** / **Explore** / **Plan** / **Agent**, model chip, `Ctrl+L` to focus
+- Command Palette → **CodeForge AI: Settings**
+- Agents window: **CodeForge AI: Open Agents Window**
 
 ## Scripts
 
 | Script | Purpose |
 |--------|---------|
 | `npm run vscode:setup` | Clone + brand + patch + install |
-| `npm run vscode:brand` | Re-apply product.json branding |
+| `npm run vscode:brand` | Re-apply product.json branding and patches |
 | `npm run vscode:install` | `npm install` inside `vscode/` |
 | `npm run vscode:compile` | `compile-client` |
-| `npm run vscode:dev` | Launch with `--extensionDevelopmentPath` |
-| `npm run vscode:sync-ext` | Copy AI extension into `vscode/extensions/` as built-in |
-| `npm run vscode:package:win` | Build portable app + user installer (Windows x64) |
-| `npm run vscode:package:win:portable` | Portable folder only (no Inno Setup) |
+| `npm run vscode:compile:all` | Full Code-OSS compile |
+| `npm run vscode:dev` | Launch the branded editor |
+| `npm run vscode:sync-ext` | Copy AI extension into the IDE as built-in |
+| `npm run vscode:package:win` | Build portable app + zip + user installer (Windows x64) |
+| `npm run vscode:package:win:portable` | Portable folder + zip only |
+| `npm run installer:win` | Inno Setup installer from an existing portable folder |
+| `npm run vscode:package:mac` | macOS package |
+| `npm run vscode:package:linux` | Linux package |
 
 ## Installable product (Windows)
 
@@ -124,12 +132,15 @@ Outputs:
 
 Installer features: per-user install (no admin by default), Start Menu, optional desktop icon + PATH (`codeforge`), `codeforge://` protocol, uninstaller.
 
-The AI sidebar ships **built-in** (no `--extensionDevelopmentPath`).
+The Windows zip and installer include Playwright and Chromium. The AI sidebar ships **built-in**.
 
-Script reference: [`build/windows/codeforge.iss`](../build/windows/codeforge.iss), [`scripts/build-installer-windows.mjs`](../scripts/build-installer-windows.mjs).
+On Windows, Inno Setup can fail with “The system cannot find the path specified” when a Playwright Chromium path exceeds 260 characters. Build the installer from a shorter source path if that happens.
+
+Script reference: [`build/windows/codeforge.iss`](../build/windows/codeforge.iss), [`scripts/build-installer-windows.mjs`](../scripts/build-installer-windows.mjs), [`scripts/package-windows.mjs`](../scripts/package-windows.mjs).
 
 ## Notes
 
 - `vscode/` is **not committed** (too large). Use `npm run vscode:setup` on each machine.
 - Do **not** use `--ignore-scripts` for vscode install — native modules must build.
 - First Windows package can take **30–90+ minutes** (Electron download, minify, extensions).
+- Version for the installer comes from root `package.json`, not from `product.json`.

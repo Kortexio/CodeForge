@@ -178,23 +178,25 @@ function fakeWorkerContext(): import('vscode').ExtensionContext {
 		subscriptions: [],
 		workspaceState: {
 			get: (k: string, d?: unknown) => (store.has(`ws:${k}`) ? store.get(`ws:${k}`) : d),
-			update: async (k: string, v: unknown) => {
+			update: (k: string, v: unknown) => {
 				store.set(`ws:${k}`, v);
+				return Promise.resolve();
 			},
 			keys: () => [...store.keys()].filter(k => k.startsWith('ws:')).map(k => k.slice(3)),
 		},
 		globalState: {
 			get: (k: string, d?: unknown) => (store.has(`g:${k}`) ? store.get(`g:${k}`) : d),
-			update: async (k: string, v: unknown) => {
+			update: (k: string, v: unknown) => {
 				store.set(`g:${k}`, v);
+				return Promise.resolve();
 			},
 			keys: () => [...store.keys()].filter(k => k.startsWith('g:')).map(k => k.slice(2)),
 			setKeysForSync: () => undefined,
 		},
 		secrets: {
-			get: async () => undefined,
-			store: async () => undefined,
-			delete: async () => undefined,
+			get: () => Promise.resolve(undefined),
+			store: () => Promise.resolve(),
+			delete: () => Promise.resolve(),
 			onDidChange: () => ({ dispose() {} }),
 		},
 		extensionPath: homeRoot(),

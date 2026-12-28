@@ -6,7 +6,7 @@ Thank you for your interest in contributing to CodeForge! This document provides
 
 ### Prerequisites
 
-- Node.js matching `vscode/.nvmrc` for full IDE builds (Node 20+ for extension-only work)
+- Node.js matching `vscode/.nvmrc` for full IDE builds (currently 24.x). Extension-only work needs Node `>= 22.5.0`.
 - npm
 - Git
 - On Windows (full IDE): Visual Studio C++ workload + Spectre-mitigated libs

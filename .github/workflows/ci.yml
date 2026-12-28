@@ -28,6 +28,9 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
+      - name: Install extension dependencies
+        run: npm --prefix extensions/codeforge ci
+
       - name: Lint
         run: npm run lint
 
@@ -84,4 +87,10 @@ jobs:
         run: npm run build
 
       - name: E2E Tests
-        run: npm run test:e2e
+        shell: bash
+        run: |
+          if [ ! -x vscode/.build/electron/CodeForge ] && [ ! -f vscode/.build/electron/CodeForge.exe ]; then
+            echo "E2E skipped: this checkout has no Code-OSS Electron binary. Run npm run vscode:setup locally."
+            exit 0
+          fi
+          npm run test:e2e

@@ -1,0 +1,109 @@
+<!DOCTYPE html>
+<html lang="pt">
+<head>
+	<meta charset="utf-8">
+	<meta name="viewport" content="width=device-width, initial-scale=1">
+	<title>Aprender — CodeForge</title>
+	<meta name="description" content="Como instalar o CodeForge, ligar um modelo, escolher o modo e calibrar o harness.">
+	<link rel="icon" href="./assets/icon.svg" type="image/svg+xml">
+	<link rel="preconnect" href="https://fonts.googleapis.com">
+	<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+	<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet">
+	<link rel="stylesheet" href="./styles.css">
+</head>
+<body>
+	<header class="nav" id="nav">
+		<div class="wrap nav-inner">
+			<a class="brand" href="./index.html">
+				<img src="./assets/icon.svg" alt="">
+				CodeForge
+			</a>
+			<button class="menu-btn" type="button" aria-expanded="false" aria-controls="nav">Menu</button>
+			<nav>
+				<a href="./index.html#problema">Problema</a>
+				<a href="./index.html#funcionalidades">Funcionalidades</a>
+				<a href="./aprender.html">Aprender</a>
+				<a href="./index.html#download">Download</a>
+				<a class="btn btn-primary" href="https://github.com/Kortexio/CodeForge/releases/latest">Descarregar</a>
+			</nav>
+		</div>
+	</header>
+
+	<main>
+		<section class="page-hero">
+			<div class="wrap">
+				<div class="kicker">Guia</div>
+				<h1>Do download ao primeiro check verde.</h1>
+				<p class="lead">O CodeForge não pede uma conta. Pede um modelo e um projeto. O resto é o ciclo: ler, editar, correr, verificar.</p>
+			</div>
+		</section>
+
+		<section>
+			<div class="wrap learn-list">
+				<article>
+					<h3>1. Instalar no Windows</h3>
+					<ol>
+						<li>Abra a <a href="https://github.com/Kortexio/CodeForge/releases/latest">última release</a>.</li>
+						<li>Descarregue <code>CodeForge-Setup-0.3.5-win32-x64.exe</code> ou o zip portátil.</li>
+						<li>A instalação por utilizador fica em <code>%LOCALAPPDATA%\Programs\CodeForge</code>.</li>
+					</ol>
+				</article>
+				<article>
+					<h3>2. Ligar um modelo</h3>
+					<ol>
+						<li>Abra Definições → IA.</li>
+						<li>Aponte para llama.cpp, Ollama, LM Studio, vLLM, ou uma API OpenAI, Anthropic, Gemini, xAI ou OpenRouter.</li>
+						<li>Escolha o modelo no chip do chat.</li>
+					</ol>
+					<p>Um modelo novo em Auto começa por um smoke de calibração. O perfil fica em <code>~/.CodeForge/ai/model-profiles/</code>.</p>
+				</article>
+				<article>
+					<h3>3. Escolher o modo</h3>
+					<ul>
+						<li><strong>Ask</strong> lê, pesquisa e responde. Não escreve.</li>
+						<li><strong>Explore</strong> encontra no repositório. Sem edições, shell ou oráculo.</li>
+						<li><strong>Plan</strong> explora e escreve um plano. As escritas ficam nos ficheiros de plano.</li>
+						<li><strong>Agent</strong> edita, corre e verifica. Cada conversa guarda o seu modo.</li>
+					</ul>
+				</article>
+				<article>
+					<h3>4. Pedir trabalho a sério</h3>
+					<p>Descreva o bug ou a funcionalidade. O Agent lê, edita e corre o comando de verificação deste repositório. Stuck, truncado, timeout ou um check vermelho ficam como falha.</p>
+					<p>Uma tarefa vaga não fecha com testes antigos já verdes. O agente escreve um check que falha no comportamento em falta; o harness bloqueia esse check antes das escritas de produção.</p>
+				</article>
+				<article>
+					<h3>5. Ir mais longe</h3>
+					<ul>
+						<li><code>/goal</code> mantém o objetivo aberto até o oráculo ficar verde.</li>
+						<li><code>/worker</code> continua com o IDE fechado.</li>
+						<li><code>/plan-run</code> executa cada passo do plano com contexto limpo.</li>
+						<li>Skills, regras, MCP e memória ficam na sua máquina.</li>
+					</ul>
+				</article>
+				<article>
+					<h3>Documentação</h3>
+					<ul>
+						<li><a href="https://github.com/Kortexio/CodeForge">README no GitHub</a></li>
+						<li><a href="https://github.com/Kortexio/CodeForge/blob/master/docs/architecture.md">Arquitetura</a></li>
+						<li><a href="https://github.com/Kortexio/CodeForge/blob/master/docs/harness-models.md">Trazer um modelo novo</a></li>
+						<li><a href="https://github.com/Kortexio/CodeForge/blob/master/docs/code-oss-integration.md">Integração Code-OSS</a></li>
+						<li><a href="https://github.com/Kortexio/CodeForge/blob/master/docs/releases/v0.3.5.md">Notas da v0.3.5</a></li>
+					</ul>
+				</article>
+			</div>
+		</section>
+	</main>
+
+	<footer>
+		<div class="wrap foot">
+			<span>CodeForge · MIT · Kortexio</span>
+			<span>
+				<a href="./index.html">Início</a>
+				·
+				<a href="https://github.com/Kortexio/CodeForge/releases/latest">Download</a>
+			</span>
+		</div>
+	</footer>
+	<script src="./site.js"></script>
+</body>
+</html>

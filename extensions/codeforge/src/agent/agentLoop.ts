@@ -2209,7 +2209,7 @@ export interface AgentLoopOptions {
 	/** Filled by the parent turn so update_goal can ask the harness to close on evidence. */
 	goalRun?: {
 		closeRequested: boolean;
-		applyClose: (reason: string) => Promise<'done' | 'blocked' | string>;
+		applyClose: (reason: string) => Promise<string>;
 	};
 	/** Title of the chat session, shown in approval prompts so two runs can be told apart. */
 	sessionTitle?: string;
@@ -2439,8 +2439,7 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 	let goalReopenCount = 0;
 	const goalRun = {
 		closeRequested: false,
-		applyClose: async (_reason: string): Promise<'done' | 'blocked' | string> =>
-			'Goal close is not ready.',
+		applyClose: (_reason: string): Promise<string> => Promise.resolve('Goal close is not ready.'),
 	};
 	opts.goalRun = goalRun;
 
@@ -3014,7 +3013,7 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 		return result;
 	};
 	const hasVerifyCommands = () => !!oracleCfg?.commands.length || !!lockedVerifyCommand();
-	const applyGoalClose = async (reason: string): Promise<'done' | 'blocked' | string> => {
+	const applyGoalClose = async (reason: string): Promise<string> => {
 		if (!opts.sessionId || !opts.sessionStore) return 'Goal close needs an open chat session.';
 		const goal = opts.sessionStore.get(opts.sessionId)?.goal;
 		if (!goal || goal.status !== 'open') return goal?.status === 'done' ? 'done' : 'No open goal.';
