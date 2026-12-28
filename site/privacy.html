@@ -1,0 +1,145 @@
+<!doctype html>
+<html lang="en">
+    <head>
+        <meta charset="utf-8" />
+        <meta name="viewport" content="width=device-width, initial-scale=1" />
+        <title>Privacy policy — CodeForge</title>
+        <meta
+            name="description"
+            content="Privacy policy for CodeForge. No account. Local settings. Network requests only for the model, tools, and update check you use."
+        />
+        <link rel="alternate" hreflang="en" href="./privacy.html" />
+        <link rel="alternate" hreflang="pt" href="./privacy.html?lang=pt" />
+        <link rel="alternate" hreflang="x-default" href="./privacy.html" />
+        <link rel="icon" href="./assets/icon.svg" type="image/svg+xml" />
+        <link rel="preconnect" href="https://fonts.googleapis.com" />
+        <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+        <link
+            href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&display=swap"
+            rel="stylesheet"
+        />
+        <link rel="stylesheet" href="./styles.css" />
+    </head>
+    <body data-page="privacy">
+        <header class="nav" id="nav">
+            <div class="wrap nav-inner">
+                <a class="brand" href="./index.html">
+                    <img src="./assets/icon.svg" alt="" />
+                    CodeForge
+                </a>
+                <button class="menu-btn" type="button" aria-expanded="false" aria-controls="nav" data-i18n="nav.menu">
+                    Menu
+                </button>
+                <nav>
+                    <a href="./index.html#problema" data-i18n="nav.problem">Problem</a>
+                    <a href="./index.html#funcionalidades" data-i18n="nav.features">Features</a>
+                    <a href="./aprender.html" data-i18n="nav.learn">Learn</a>
+                    <a href="./index.html#download" data-i18n="nav.download">Download</a>
+                    <div class="lang" role="group" data-i18n-aria="lang.label" aria-label="Language">
+                        <button type="button" data-lang="en" aria-pressed="true">EN</button>
+                        <button type="button" data-lang="pt" aria-pressed="false">PT</button>
+                    </div>
+                    <a
+                        class="btn btn-primary"
+                        href="https://github.com/Kortexio/CodeForge/releases/latest"
+                        data-i18n="nav.cta"
+                        >Download</a
+                    >
+                </nav>
+            </div>
+        </header>
+
+        <main>
+            <section class="page-hero">
+                <div class="wrap">
+                    <div class="kicker" data-i18n="privacy.kicker">Data and network</div>
+                    <h1 data-i18n="privacy.title">Privacy policy</h1>
+                    <p class="lead" data-i18n="privacy.lead">
+                        CodeForge does not require an account. Kortexio does not operate a CodeForge cloud that stores
+                        your code, chats, or model keys.
+                    </p>
+                </div>
+            </section>
+
+            <section>
+                <div class="wrap learn-list legal">
+                    <article>
+                        <h3 data-i18n="privacy.transfer.title">When data leaves this machine</h3>
+                        <p data-i18n="privacy.transfer.body">
+                            This program transfers information to other networked systems only when you, or a tool you
+                            allowed, request that transfer, or when the product checks GitHub for a newer release.
+                        </p>
+                    </article>
+                    <article>
+                        <h3 data-i18n="privacy.local.title">Data that stays on your machine</h3>
+                        <p data-i18n-html="privacy.local.body">
+                            Settings, sessions, traces, protocol counters, and model profiles live under
+                            <code>~/.CodeForge/</code>. Workspace memory lives under <code>.CodeForge/</code> in the open
+                            folder. API keys go to the editor SecretStorage. Protocol telemetry stays local and is not
+                            sent to Kortexio.
+                        </p>
+                    </article>
+                    <article>
+                        <h3 data-i18n="privacy.net.title">Network requests</h3>
+                        <ul>
+                            <li data-i18n="privacy.net.update">
+                                Startup update check, unless turned off: GitHub Releases API, User-Agent CodeForge.
+                            </li>
+                            <li data-i18n="privacy.net.model">
+                                Chat, Agent, tab completion, inline edit, and calibration: the model endpoint you
+                                configure. A cloud provider’s privacy policy applies to that prompt.
+                            </li>
+                            <li data-i18n="privacy.net.web">
+                                Agent web search or fetch: DuckDuckGo, or the URL the tool opens.
+                            </li>
+                            <li data-i18n="privacy.net.mcp">MCP servers you add: the traffic for the tools you enable.</li>
+                            <li data-i18n="privacy.net.browser">
+                                Browser or desktop tools you grant: the pages or apps those tools open.
+                            </li>
+                            <li data-i18n="privacy.net.extra">
+                                Optional embeddings or image-generation endpoints, and a Chromium download if Playwright
+                                is missing from the install.
+                            </li>
+                        </ul>
+                    </article>
+                    <article>
+                        <h3 data-i18n="privacy.not.title">What CodeForge does not do</h3>
+                        <p data-i18n="privacy.not.body">
+                            No Kortexio analytics account. No sale of personal data. No silent installer download.
+                        </p>
+                    </article>
+                    <article>
+                        <h3 data-i18n="privacy.third.title">Third-party components</h3>
+                        <p data-i18n="privacy.third.body">
+                            CodeForge is built on Code-OSS. Extensions you install, model providers, MCP servers, and
+                            websites you open have their own policies.
+                        </p>
+                    </article>
+                    <article>
+                        <h3 data-i18n="privacy.contact.title">Contact</h3>
+                        <p data-i18n-html="privacy.contact.body">
+                            Open an issue at
+                            <a href="https://github.com/Kortexio/CodeForge/issues">github.com/Kortexio/CodeForge/issues</a>
+                            or write to <code>contact@kortexio.com</code>.
+                        </p>
+                    </article>
+                </div>
+            </section>
+        </main>
+
+        <footer>
+            <div class="wrap foot">
+                <span>CodeForge · MIT · Kortexio</span>
+                <span>
+                    <a href="./index.html" data-i18n="footer.home">Home</a>
+                    ·
+                    <a href="./code-signing.html" data-i18n="footer.signing">Code signing policy</a>
+                    ·
+                    <a href="https://github.com/Kortexio/CodeForge">GitHub</a>
+                </span>
+            </div>
+        </footer>
+        <script src="./i18n.js"></script>
+        <script src="./site.js"></script>
+    </body>
+</html>

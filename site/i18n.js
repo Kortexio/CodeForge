@@ -6,6 +6,12 @@ const I18N = {
         'meta.learnTitle': 'Aprender — CodeForge',
         'meta.learnDescription': 'Como instalar o CodeForge, conectar um modelo, escolher o modo e calibrar o sistema.',
         'meta.notFoundTitle': 'Página não encontrada — CodeForge',
+        'meta.codeSigningTitle': 'Política de assinatura de código — CodeForge',
+        'meta.codeSigningDescription':
+            'Política de assinatura de código das versões Windows do CodeForge. Free code signing provided by SignPath.io, certificate by SignPath Foundation.',
+        'meta.privacyTitle': 'Política de privacidade — CodeForge',
+        'meta.privacyDescription':
+            'Política de privacidade do CodeForge. Sem conta. Configurações locais. Pedidos de rede só para o modelo, as ferramentas e a verificação de atualização que você usa.',
         'nav.problem': 'Problema',
         'nav.features': 'Recursos',
         'nav.learn': 'Aprender',
@@ -115,7 +121,11 @@ const I18N = {
         'download.source.body':
             'Clone o repositório, compile a extensão e, se quiser o ambiente completo, prepare o Code-OSS.',
         'download.source.cta': 'Ver no GitHub',
+        'download.unsigned':
+            'O instalador do Windows ainda não está assinado. O SmartScreen pode pedir confirmação antes de executar. <a href="./code-signing.html">Política de assinatura de código</a> · <a href="./privacy.html">Política de privacidade</a>',
         'footer.learn': 'Aprender',
+        'footer.signing': 'Política de assinatura de código',
+        'footer.privacy': 'Política de privacidade',
         'footer.notes': 'Notas da v0.3.5',
         'footer.home': 'Início',
         'guide.kicker': 'Guia',
@@ -161,6 +171,59 @@ const I18N = {
         'notFound.lead': 'O endereço pode ter mudado. Volte ao início ou abra o guia.',
         'notFound.home': 'Início',
         'notFound.learn': 'Aprender',
+        'sign.kicker': 'Versões Windows',
+        'sign.title': 'Política de assinatura de código',
+        'sign.lead': 'Free code signing provided by SignPath.io, certificate by SignPath Foundation.',
+        'sign.status.title': 'Estado atual',
+        'sign.status.body':
+            'Os instaladores e as versões portáteis do Windows nas Releases do GitHub ainda não estão assinados. O SmartScreen pode mostrar “O Windows protegeu o seu PC” porque o publicador é desconhecido.',
+        'sign.status.pending':
+            'O pedido à SignPath Foundation está pendente. Depois da aprovação, os artefatos Windows gerados pelo GitHub Actions a partir deste repositório serão enviados para assinatura. Cada pedido de assinatura precisa da aprovação de um aprovador listado abaixo.',
+        'sign.what.title': 'O que será assinado',
+        'sign.what.body':
+            'Depois da aprovação, o pipeline de release vai assinar <code>CodeForge.exe</code>, as bibliotecas Windows da versão portátil e <code>CodeForge-Setup-&lt;versão&gt;-win32-x64.exe</code>.',
+        'sign.what.third':
+            'Binários de terceiros incluídos no pacote mantêm a assinatura do próprio publicador, ou ficam sem assinatura se esse publicador não os assinou.',
+        'sign.roles.title': 'Papéis da equipe',
+        'sign.roles.body': 'Este projeto tem um mantenedor.',
+        'sign.roles.committer':
+            'Quem altera o código e revisa: <a href="https://github.com/Kortexio">Vitor Castro</a>',
+        'sign.roles.approver': 'Aprovadores: <a href="https://github.com/Kortexio">Vitor Castro</a>',
+        'sign.privacy.title': 'Política de privacidade',
+        'sign.privacy.body': 'Veja a <a href="./privacy.html">política de privacidade</a>.',
+        'sign.verify.title': 'Conferir um download',
+        'sign.verify.body':
+            'Enquanto não houver versão assinada, compare o SHA-256 do arquivo baixado com um hash calculado localmente. Quando houver versão assinada, as propriedades do arquivo no Windows vão mostrar SignPath Foundation como publicador.',
+        'privacy.kicker': 'Dados e rede',
+        'privacy.title': 'Política de privacidade',
+        'privacy.lead':
+            'O CodeForge não pede uma conta. A Kortexio não opera uma nuvem do CodeForge que guarde o seu código, as conversas ou as chaves do modelo.',
+        'privacy.transfer.title': 'Quando os dados saem desta máquina',
+        'privacy.transfer.body':
+            'Este programa transfere informação para outros sistemas em rede só quando você, ou uma ferramenta que você permitiu, pede essa transferência, ou quando o produto consulta o GitHub por uma versão mais nova.',
+        'privacy.local.title': 'Dados que ficam na sua máquina',
+        'privacy.local.body':
+            'Configurações, sessões, rastros, contadores de protocolo e perfis de modelo ficam em <code>~/.CodeForge/</code>. A memória do workspace fica em <code>.CodeForge/</code> na pasta aberta. As chaves de API vão para o SecretStorage do editor. A telemetria de protocolo fica local e não é enviada à Kortexio.',
+        'privacy.net.title': 'Pedidos de rede',
+        'privacy.net.update':
+            'Verificação de atualização na inicialização, salvo se estiver desligada: API de Releases do GitHub, User-Agent CodeForge.',
+        'privacy.net.model':
+            'Conversa, Agente, completar com Tab, edição inline e calibração: o endpoint do modelo que você configurar. A política de privacidade do provedor na nuvem vale para esse pedido.',
+        'privacy.net.web': 'Busca ou leitura na web pelo Agente: DuckDuckGo, ou o endereço que a ferramenta abrir.',
+        'privacy.net.mcp': 'Servidores MCP que você adicionar: o tráfego das ferramentas que você ligar.',
+        'privacy.net.browser':
+            'Ferramentas de navegador ou de área de trabalho que você autorizar: as páginas ou os aplicativos que essas ferramentas abrirem.',
+        'privacy.net.extra':
+            'Endpoints opcionais de embeddings ou de geração de imagem, e o download do Chromium se o Playwright não estiver na instalação.',
+        'privacy.not.title': 'O que o CodeForge não faz',
+        'privacy.not.body':
+            'Não há conta de analytics da Kortexio. Não há venda de dados pessoais. Não há download silencioso do instalador.',
+        'privacy.third.title': 'Componentes de terceiros',
+        'privacy.third.body':
+            'O CodeForge é construído sobre o Code-OSS. Extensões que você instalar, provedores de modelo, servidores MCP e sites que você abrir têm as próprias políticas.',
+        'privacy.contact.title': 'Contato',
+        'privacy.contact.body':
+            'Abra uma issue em <a href="https://github.com/Kortexio/CodeForge/issues">github.com/Kortexio/CodeForge/issues</a> ou escreva para <code>contact@kortexio.com</code>.',
     },
     en: {
         'meta.homeTitle': 'CodeForge — the model alone does not finish the job',
@@ -169,6 +232,12 @@ const I18N = {
         'meta.learnTitle': 'Learn — CodeForge',
         'meta.learnDescription': 'How to install CodeForge, connect a model, choose a mode, and calibrate the system.',
         'meta.notFoundTitle': 'Page not found — CodeForge',
+        'meta.codeSigningTitle': 'Code signing policy — CodeForge',
+        'meta.codeSigningDescription':
+            'Code signing policy for CodeForge Windows releases. Free code signing provided by SignPath.io, certificate by SignPath Foundation.',
+        'meta.privacyTitle': 'Privacy policy — CodeForge',
+        'meta.privacyDescription':
+            'Privacy policy for CodeForge. No account. Local settings. Network requests only for the model, tools, and update check you use.',
         'nav.problem': 'Problem',
         'nav.features': 'Features',
         'nav.learn': 'Learn',
@@ -279,7 +348,11 @@ const I18N = {
         'download.source.body':
             'Clone the repository, build the extension, and, if you want the full IDE, prepare Code-OSS.',
         'download.source.cta': 'View on GitHub',
+        'download.unsigned':
+            'The Windows installer is unsigned. SmartScreen may ask you to confirm before it runs. <a href="./code-signing.html">Code signing policy</a> · <a href="./privacy.html">Privacy policy</a>',
         'footer.learn': 'Learn',
+        'footer.signing': 'Code signing policy',
+        'footer.privacy': 'Privacy policy',
         'footer.notes': 'v0.3.5 notes',
         'footer.home': 'Home',
         'guide.kicker': 'Guide',
@@ -324,6 +397,59 @@ const I18N = {
         'notFound.lead': 'The address may have changed. Go back home or open the guide.',
         'notFound.home': 'Home',
         'notFound.learn': 'Learn',
+        'sign.kicker': 'Windows releases',
+        'sign.title': 'Code signing policy',
+        'sign.lead': 'Free code signing provided by SignPath.io, certificate by SignPath Foundation.',
+        'sign.status.title': 'Current status',
+        'sign.status.body':
+            'Windows installers and portable builds on GitHub Releases are unsigned. Windows SmartScreen may show “Windows protected your PC” because the publisher is unknown.',
+        'sign.status.pending':
+            'The SignPath Foundation application is pending. After approval, Windows artifacts built by GitHub Actions from this repository will be submitted for signing. Each signing request needs approval from an approver listed below.',
+        'sign.what.title': 'What will be signed',
+        'sign.what.body':
+            'After approval, the release pipeline will sign <code>CodeForge.exe</code>, the Windows libraries built for the portable app, and <code>CodeForge-Setup-&lt;version&gt;-win32-x64.exe</code>.',
+        'sign.what.third':
+            'Third-party binaries included in the package keep the signature of their publisher, or stay unsigned if that publisher did not sign them.',
+        'sign.roles.title': 'Team roles',
+        'sign.roles.body': 'This project has one maintainer.',
+        'sign.roles.committer':
+            'Committers and reviewers: <a href="https://github.com/Kortexio">Vitor Castro</a>',
+        'sign.roles.approver': 'Approvers: <a href="https://github.com/Kortexio">Vitor Castro</a>',
+        'sign.privacy.title': 'Privacy policy',
+        'sign.privacy.body': 'See the <a href="./privacy.html">privacy policy</a>.',
+        'sign.verify.title': 'Verify a download',
+        'sign.verify.body':
+            'Until signed builds ship, compare the SHA-256 of the downloaded file with a hash you compute locally. When signed builds ship, Windows file properties will show SignPath Foundation as the publisher.',
+        'privacy.kicker': 'Data and network',
+        'privacy.title': 'Privacy policy',
+        'privacy.lead':
+            'CodeForge does not require an account. Kortexio does not operate a CodeForge cloud that stores your code, chats, or model keys.',
+        'privacy.transfer.title': 'When data leaves this machine',
+        'privacy.transfer.body':
+            'This program transfers information to other networked systems only when you, or a tool you allowed, request that transfer, or when the product checks GitHub for a newer release.',
+        'privacy.local.title': 'Data that stays on your machine',
+        'privacy.local.body':
+            'Settings, sessions, traces, protocol counters, and model profiles live under <code>~/.CodeForge/</code>. Workspace memory lives under <code>.CodeForge/</code> in the open folder. API keys go to the editor SecretStorage. Protocol telemetry stays local and is not sent to Kortexio.',
+        'privacy.net.title': 'Network requests',
+        'privacy.net.update':
+            'Startup update check, unless turned off: GitHub Releases API, User-Agent CodeForge.',
+        'privacy.net.model':
+            'Chat, Agent, tab completion, inline edit, and calibration: the model endpoint you configure. A cloud provider’s privacy policy applies to that prompt.',
+        'privacy.net.web': 'Agent web search or fetch: DuckDuckGo, or the URL the tool opens.',
+        'privacy.net.mcp': 'MCP servers you add: the traffic for the tools you enable.',
+        'privacy.net.browser':
+            'Browser or desktop tools you grant: the pages or apps those tools open.',
+        'privacy.net.extra':
+            'Optional embeddings or image-generation endpoints, and a Chromium download if Playwright is missing from the install.',
+        'privacy.not.title': 'What CodeForge does not do',
+        'privacy.not.body':
+            'No Kortexio analytics account. No sale of personal data. No silent installer download.',
+        'privacy.third.title': 'Third-party components',
+        'privacy.third.body':
+            'CodeForge is built on Code-OSS. Extensions you install, model providers, MCP servers, and websites you open have their own policies.',
+        'privacy.contact.title': 'Contact',
+        'privacy.contact.body':
+            'Open an issue at <a href="https://github.com/Kortexio/CodeForge/issues">github.com/Kortexio/CodeForge/issues</a> or write to <code>contact@kortexio.com</code>.',
     },
 };
 
@@ -351,8 +477,23 @@ function applyLang(lang) {
     document.documentElement.lang = lang;
     const page = document.body.getAttribute('data-page') || 'home';
     const titleKey =
-        page === 'learn' ? 'meta.learnTitle' : page === 'notFound' ? 'meta.notFoundTitle' : 'meta.homeTitle';
-    const descriptionKey = page === 'learn' ? 'meta.learnDescription' : 'meta.homeDescription';
+        page === 'learn'
+            ? 'meta.learnTitle'
+            : page === 'notFound'
+              ? 'meta.notFoundTitle'
+              : page === 'privacy'
+                ? 'meta.privacyTitle'
+                : page === 'codeSigning'
+                  ? 'meta.codeSigningTitle'
+                  : 'meta.homeTitle';
+    const descriptionKey =
+        page === 'learn'
+            ? 'meta.learnDescription'
+            : page === 'privacy'
+              ? 'meta.privacyDescription'
+              : page === 'codeSigning'
+                ? 'meta.codeSigningDescription'
+                : 'meta.homeDescription';
     if (dict[titleKey]) {
         document.title = dict[titleKey];
     }

@@ -385,6 +385,12 @@ h2 {
 .page-hero {
     padding: 64px 0 24px;
 }
+.legal {
+    padding-bottom: 24px;
+}
+.legal p + p {
+    margin-top: 12px;
+}
 .learn-list {
     display: grid;
     gap: 16px;

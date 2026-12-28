@@ -76,6 +76,16 @@ node benchmarks/bench.mjs run T2 --label smoke --model qwen4-35b-a3b-gsq-rco-iq3
 
 Per-user install: `%LOCALAPPDATA%\Programs\CodeForge`.
 
+The current Windows installer is unsigned. SmartScreen may ask you to confirm before it runs.
+
+---
+
+## Code signing policy
+
+Free code signing provided by [SignPath.io](https://signpath.io/), certificate by [SignPath Foundation](https://signpath.org/).
+
+Windows releases are unsigned while the SignPath Foundation application is pending. The full policy, team roles, and verification steps are in [`docs/CODE_SIGNING.md`](docs/CODE_SIGNING.md). Privacy: [`docs/PRIVACY.md`](docs/PRIVACY.md).
+
 ---
 
 ## Features
@@ -222,5 +232,7 @@ Profiles and settings live per machine under `~/.CodeForge/`. Prefer **CodeForge
 ## License & contributing
 
 MIT — [LICENSE](LICENSE). Contributions: [CONTRIBUTING.md](CONTRIBUTING.md).
+
+[Code signing policy](docs/CODE_SIGNING.md) · [Privacy policy](docs/PRIVACY.md)
 
 Built on [Code-OSS](https://github.com/microsoft/vscode). Validated on consumer GPUs and cloud APIs. The agent loop is measured — failure classes stay visible.

@@ -1,0 +1,135 @@
+<!doctype html>
+<html lang="en">
+    <head>
+        <meta charset="utf-8" />
+        <meta name="viewport" content="width=device-width, initial-scale=1" />
+        <title>Code signing policy — CodeForge</title>
+        <meta
+            name="description"
+            content="Code signing policy for CodeForge Windows releases. Free code signing provided by SignPath.io, certificate by SignPath Foundation."
+        />
+        <link rel="alternate" hreflang="en" href="./code-signing.html" />
+        <link rel="alternate" hreflang="pt" href="./code-signing.html?lang=pt" />
+        <link rel="alternate" hreflang="x-default" href="./code-signing.html" />
+        <link rel="icon" href="./assets/icon.svg" type="image/svg+xml" />
+        <link rel="preconnect" href="https://fonts.googleapis.com" />
+        <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+        <link
+            href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&display=swap"
+            rel="stylesheet"
+        />
+        <link rel="stylesheet" href="./styles.css" />
+    </head>
+    <body data-page="codeSigning">
+        <header class="nav" id="nav">
+            <div class="wrap nav-inner">
+                <a class="brand" href="./index.html">
+                    <img src="./assets/icon.svg" alt="" />
+                    CodeForge
+                </a>
+                <button class="menu-btn" type="button" aria-expanded="false" aria-controls="nav" data-i18n="nav.menu">
+                    Menu
+                </button>
+                <nav>
+                    <a href="./index.html#problema" data-i18n="nav.problem">Problem</a>
+                    <a href="./index.html#funcionalidades" data-i18n="nav.features">Features</a>
+                    <a href="./aprender.html" data-i18n="nav.learn">Learn</a>
+                    <a href="./index.html#download" data-i18n="nav.download">Download</a>
+                    <div class="lang" role="group" data-i18n-aria="lang.label" aria-label="Language">
+                        <button type="button" data-lang="en" aria-pressed="true">EN</button>
+                        <button type="button" data-lang="pt" aria-pressed="false">PT</button>
+                    </div>
+                    <a
+                        class="btn btn-primary"
+                        href="https://github.com/Kortexio/CodeForge/releases/latest"
+                        data-i18n="nav.cta"
+                        >Download</a
+                    >
+                </nav>
+            </div>
+        </header>
+
+        <main>
+            <section class="page-hero">
+                <div class="wrap">
+                    <div class="kicker" data-i18n="sign.kicker">Windows releases</div>
+                    <h1 data-i18n="sign.title">Code signing policy</h1>
+                    <p class="lead" data-i18n="sign.lead">
+                        Free code signing provided by SignPath.io, certificate by SignPath Foundation.
+                    </p>
+                </div>
+            </section>
+
+            <section>
+                <div class="wrap learn-list legal">
+                    <article>
+                        <h3 data-i18n="sign.status.title">Current status</h3>
+                        <p data-i18n="sign.status.body">
+                            Windows installers and portable builds on GitHub Releases are unsigned. Windows SmartScreen
+                            may show “Windows protected your PC” because the publisher is unknown.
+                        </p>
+                        <p data-i18n="sign.status.pending">
+                            The SignPath Foundation application is pending. After approval, Windows artifacts built by
+                            GitHub Actions from this repository will be submitted for signing. Each signing request needs
+                            approval from an approver listed below.
+                        </p>
+                    </article>
+                    <article>
+                        <h3 data-i18n="sign.what.title">What will be signed</h3>
+                        <p data-i18n-html="sign.what.body">
+                            After approval, the release pipeline will sign <code>CodeForge.exe</code>, the Windows
+                            libraries built for the portable app, and
+                            <code>CodeForge-Setup-&lt;version&gt;-win32-x64.exe</code>.
+                        </p>
+                        <p data-i18n="sign.what.third">
+                            Third-party binaries included in the package keep the signature of their publisher, or stay
+                            unsigned if that publisher did not sign them.
+                        </p>
+                    </article>
+                    <article>
+                        <h3 data-i18n="sign.roles.title">Team roles</h3>
+                        <p data-i18n="sign.roles.body">This project has one maintainer.</p>
+                        <ul>
+                            <li data-i18n-html="sign.roles.committer">
+                                Committers and reviewers:
+                                <a href="https://github.com/Kortexio">Vitor Castro</a>
+                            </li>
+                            <li data-i18n-html="sign.roles.approver">
+                                Approvers: <a href="https://github.com/Kortexio">Vitor Castro</a>
+                            </li>
+                        </ul>
+                    </article>
+                    <article>
+                        <h3 data-i18n="sign.privacy.title">Privacy policy</h3>
+                        <p data-i18n-html="sign.privacy.body">
+                            See the <a href="./privacy.html">privacy policy</a>.
+                        </p>
+                    </article>
+                    <article>
+                        <h3 data-i18n="sign.verify.title">Verify a download</h3>
+                        <p data-i18n="sign.verify.body">
+                            Until signed builds ship, compare the SHA-256 of the downloaded file with a hash you compute
+                            locally. When signed builds ship, Windows file properties will show SignPath Foundation as
+                            the publisher.
+                        </p>
+                    </article>
+                </div>
+            </section>
+        </main>
+
+        <footer>
+            <div class="wrap foot">
+                <span>CodeForge · MIT · Kortexio</span>
+                <span>
+                    <a href="./index.html" data-i18n="footer.home">Home</a>
+                    ·
+                    <a href="./privacy.html" data-i18n="footer.privacy">Privacy policy</a>
+                    ·
+                    <a href="https://github.com/Kortexio/CodeForge">GitHub</a>
+                </span>
+            </div>
+        </footer>
+        <script src="./i18n.js"></script>
+        <script src="./site.js"></script>
+    </body>
+</html>
