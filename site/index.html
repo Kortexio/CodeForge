@@ -1,244 +1,408 @@
-<!DOCTYPE html>
-<html lang="pt">
-<head>
-	<meta charset="utf-8">
-	<meta name="viewport" content="width=device-width, initial-scale=1">
-	<title>CodeForge — o modelo sozinho não termina o trabalho</title>
-	<meta name="description" content="IDE de programação com IA, open source. O CodeForge resolve o problema dos modelos que não são de fronteira: rounds perdidos, ferramentas partidas e um “feito” sem prova.">
-	<link rel="icon" href="./assets/icon.svg" type="image/svg+xml">
-	<link rel="preconnect" href="https://fonts.googleapis.com">
-	<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-	<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet">
-	<link rel="stylesheet" href="./styles.css">
-</head>
-<body>
-	<header class="nav" id="nav">
-		<div class="wrap nav-inner">
-			<a class="brand" href="./index.html">
-				<img src="./assets/icon.svg" alt="">
-				CodeForge
-			</a>
-			<button class="menu-btn" type="button" aria-expanded="false" aria-controls="nav">Menu</button>
-			<nav>
-				<a href="#problema">Problema</a>
-				<a href="#funcionalidades">Funcionalidades</a>
-				<a href="./aprender.html">Aprender</a>
-				<a href="#download">Download</a>
-				<a class="btn btn-primary" href="https://github.com/Kortexio/CodeForge/releases/latest">Descarregar</a>
-			</nav>
-		</div>
-	</header>
+<!doctype html>
+<html lang="en">
+    <head>
+        <meta charset="utf-8" />
+        <meta name="viewport" content="width=device-width, initial-scale=1" />
+        <title>CodeForge — the model alone does not finish the job</title>
+        <meta
+            name="description"
+            content="Open-source AI coding environment. CodeForge solves the problem of models that are not frontier: wasted rounds, broken tools, hallucination, and a “done” with no proof."
+        />
+        <link rel="alternate" hreflang="en" href="./index.html" />
+        <link rel="alternate" hreflang="pt" href="./index.html?lang=pt" />
+        <link rel="alternate" hreflang="x-default" href="./index.html" />
+        <link rel="icon" href="./assets/icon.svg" type="image/svg+xml" />
+        <link rel="preconnect" href="https://fonts.googleapis.com" />
+        <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+        <link
+            href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&display=swap"
+            rel="stylesheet"
+        />
+        <link rel="stylesheet" href="./styles.css" />
+    </head>
+    <body data-page="home">
+        <header class="nav" id="nav">
+            <div class="wrap nav-inner">
+                <a class="brand" href="./index.html">
+                    <img src="./assets/icon.svg" alt="" />
+                    CodeForge
+                </a>
+                <button class="menu-btn" type="button" aria-expanded="false" aria-controls="nav" data-i18n="nav.menu">
+                    Menu
+                </button>
+                <nav>
+                    <a href="#problema" data-i18n="nav.problem">Problem</a>
+                    <a href="#funcionalidades" data-i18n="nav.features">Features</a>
+                    <a href="./aprender.html" data-i18n="nav.learn">Learn</a>
+                    <a href="#download" data-i18n="nav.download">Download</a>
+                    <div class="lang" role="group" data-i18n-aria="lang.label" aria-label="Language">
+                        <button type="button" data-lang="en" aria-pressed="true">EN</button>
+                        <button type="button" data-lang="pt" aria-pressed="false">PT</button>
+                    </div>
+                    <a
+                        class="btn btn-primary"
+                        href="https://github.com/Kortexio/CodeForge/releases/latest"
+                        data-i18n="nav.cta"
+                        >Download</a
+                    >
+                </nav>
+            </div>
+        </header>
 
-	<main>
-		<section class="hero">
-			<div class="wrap">
-				<div class="kicker">Open source · MIT · Windows</div>
-				<h1>O modelo sozinho não termina o trabalho.</h1>
-				<p class="lead">
-					Cursor, Codex e OpenCode parecem fortes porque o modelo trabalha dentro de um ciclo de engenharia:
-					ler, editar, correr, verificar. Um modelo que não é de fronteira, sozinho, perde esse ciclo.
-					O CodeForge é o harness à volta do modelo. Potencia o modelo. Faz os rounds contarem.
-				</p>
-				<div class="hero-actions">
-					<a class="btn btn-primary" href="https://github.com/Kortexio/CodeForge/releases/latest">Descarregar para Windows</a>
-					<a class="btn btn-ghost" href="./aprender.html">Começar a aprender</a>
-				</div>
-				<div class="hero-meta">
-					<span>Os seus modelos. A sua máquina.</span>
-					<span>Cloud ou uma GPU de jogos.</span>
-					<span>Sem Docker. Sem lock-in.</span>
-				</div>
+        <main>
+            <section class="hero">
+                <div class="wrap">
+                    <div class="kicker" data-i18n="hero.kicker">Open source · MIT · Windows</div>
+                    <h1 data-i18n="hero.title">The model alone does not finish the job.</h1>
+                    <p class="lead" data-i18n="hero.lead">
+                        Cursor, Codex, and OpenCode look strong because the model works inside an engineering loop:
+                        read, edit, run, verify. A model that is not frontier, on its own, loses that loop. CodeForge is
+                        the harness around the model. It strengthens the model. It makes every round count. The harness
+                        stops hallucination from closing the job: an invented file, result, or “done” does not stand
+                        without the tools and the tests.
+                    </p>
+                    <div class="hero-actions">
+                        <a
+                            class="btn btn-primary"
+                            href="https://github.com/Kortexio/CodeForge/releases/latest"
+                            data-i18n="hero.download"
+                            >Download for Windows</a
+                        >
+                        <a class="btn btn-ghost" href="./aprender.html" data-i18n="hero.learn">Start learning</a>
+                    </div>
+                    <div class="hero-meta">
+                        <span data-i18n="hero.meta1">Your models. Your machine.</span>
+                        <span data-i18n="hero.meta2">Cloud or a gaming GPU.</span>
+                        <span data-i18n="hero.meta3">No Docker. No vendor lock-in.</span>
+                    </div>
 
-				<div class="ide" aria-hidden="true">
-					<div class="ide-bar"><span class="dot"></span><span class="dot"></span><span class="dot"></span> CodeForge · Agent</div>
-					<div class="ide-body">
-						<div class="ide-col">
-							<div class="ide-label">Projeto</div>
-							<p class="file">src/cart.js</p>
-							<p class="file">src/totals.js</p>
-							<p class="file">test/cart.test.js</p>
-						</div>
-						<div class="ide-col">
-							<div class="ide-label">Editor</div>
-							<p class="line">function total(items) {</p>
-							<p class="line">  return items.reduce(…)</p>
-							<p class="line">}</p>
-						</div>
-						<div class="ide-col">
-							<div class="ide-label">Agente</div>
-							<p class="bubble"><strong>Ler</strong> o teste que falha</p>
-							<p class="bubble"><strong>Editar</strong> o cálculo</p>
-							<p class="bubble"><strong>Correr</strong> o check do repo</p>
-							<p class="bubble ok">Verde. Só então: feito.</p>
-						</div>
-					</div>
-				</div>
-			</div>
-		</section>
+                    <figure class="shot shot-hero">
+                        <img
+                            src="./assets/ide-agent.png"
+                            width="3440"
+                            height="1380"
+                            data-i18n-alt="shot.hero.alt"
+                            alt="CodeForge IDE with the project explorer, cart.js, and the Agent sidebar"
+                        />
+                        <figcaption data-i18n="shot.hero.caption">
+                            IDE with the Agent sidebar: explorer, editor, and the Agent in the same window.
+                        </figcaption>
+                    </figure>
+                </div>
+            </section>
 
-		<section class="problem" id="problema">
-			<div class="wrap">
-				<h2>O problema não é só o modelo.</h2>
-				<p class="section-lead">
-					Um modelo local ou mais barato até sabe programar. O que falha é o round:
-					a ferramenta parte, o fio perde-se, e a conversa declara vitória sem prova.
-				</p>
-				<div class="fail-grid">
-					<article class="fail">
-						<div class="num">01</div>
-						<h3>A ferramenta parte</h3>
-						<p>JSON inválido, argumentos em falta, uma chamada que o runtime recusa. O modelo sai do ciclo e o turno morre.</p>
-					</article>
-					<article class="fail">
-						<div class="num">02</div>
-						<h3>O fio perde-se</h3>
-						<p>O round seguinte esquece o que já foi lido e corrido. O modelo recomeça, gasta contexto e não avança o trabalho.</p>
-					</article>
-					<article class="fail">
-						<div class="num">03</div>
-						<h3>Diz “feito” cedo demais</h3>
-						<p>Um discurso de sucesso não é um teste verde. Sem verificação, o bug continua no código e a tarefa parece fechada.</p>
-					</article>
-				</div>
-			</div>
-		</section>
+            <section class="shots" id="produto">
+                <div class="wrap">
+                    <h2 data-i18n="shots.title">Two ways to work.</h2>
+                    <p class="section-lead" data-i18n="shots.lead">
+                        IDE mode keeps the editor in front. Agent mode puts the same harness in the Agents window.
+                    </p>
+                    <div class="shot-grid">
+                        <figure class="shot">
+                            <img
+                                src="./assets/ide.png"
+                                width="1024"
+                                height="410"
+                                data-i18n-alt="shots.ide.alt"
+                                alt="CodeForge in IDE mode, with the explorer, cart.js, the Agent sidebar, and the terminal"
+                            />
+                            <figcaption>
+                                <strong data-i18n="shots.ide.title">IDE mode</strong>
+                                <span data-i18n="shots.ide.body"
+                                    >Explorer, editor, Agent sidebar, and the terminal in the same window.</span
+                                >
+                            </figcaption>
+                        </figure>
+                        <figure class="shot">
+                            <img
+                                src="./assets/agent.png"
+                                width="1024"
+                                height="411"
+                                data-i18n-alt="shots.agent.alt"
+                                alt="CodeForge in Agent mode, with the Agents window and the Agent composer"
+                            />
+                            <figcaption>
+                                <strong data-i18n="shots.agent.title">Agent mode</strong>
+                                <span data-i18n="shots.agent.body"
+                                    >The Agents window hosts the same Agent: sessions, the task, and the composer.</span
+                                >
+                            </figcaption>
+                        </figure>
+                    </div>
+                </div>
+            </section>
 
-		<section id="funcionalidades">
-			<div class="wrap">
-				<h2>O CodeForge fecha esse ciclo.</h2>
-				<p class="section-lead">
-					O produto é o contrato à volta do modelo: ferramentas, recuperação, verificação e um perfil por modelo.
-					O nome no badge não é o produto.
-				</p>
-				<div class="grid">
-					<article class="card">
-						<h3>Trabalho de engenharia a sério</h3>
-						<p>Corrigir um bug, entregar uma funcionalidade, rever o diff. O agente lê o projeto, edita, corre o check deste repositório e só para quando o trabalho está feito.</p>
-					</article>
-					<article class="card">
-						<h3>Rounds que contam</h3>
-						<p>Se o modelo falha uma chamada, o harness repara os argumentos e continua. O round seguinte recebe as ações e os resultados anteriores. Modelos fortes não pagam o imposto dos modelos fracos.</p>
-					</article>
-					<article class="card">
-						<h3>Vários agentes, um sítio</h3>
-						<p>Delegar exploração, plano, revisão e segurança. Irmãos em paralelo guardam o próprio diário de edições. Um sub-run falhado reverte.</p>
-					</article>
-					<article class="card">
-						<h3>O trabalho continua</h3>
-						<p>Um objetivo fica aberto até o check ficar verde. Um worker segue com a janela fechada, neste computador ou noutro.</p>
-					</article>
-					<article class="card">
-						<h3>Controlo nas suas mãos</h3>
-						<p>Ask, Explore, Plan e Agent. Permissões, sandbox, aprovações, Undo e Review. O modelo não se concede direitos. Uma pergunta dispensada não é um sim.</p>
-					</article>
-					<article class="card">
-						<h3>Qualquer endpoint</h3>
-						<p>llama.cpp, Ollama, LM Studio, vLLM, ou uma API na cloud. As mesmas ferramentas, as mesmas permissões. Calibra uma vez; o perfil fica na sua máquina.</p>
-					</article>
-				</div>
-			</div>
-		</section>
+            <section class="problem" id="problema">
+                <div class="wrap">
+                    <h2 data-i18n="problem.title">The problem is not only the model.</h2>
+                    <p class="section-lead" data-i18n="problem.lead">
+                        A local or cheaper model can already write code. What fails is the round: the tool breaks, the
+                        thread is lost, the model invents, and the conversation declares victory with no proof.
+                    </p>
+                    <div class="fail-grid">
+                        <article class="fail">
+                            <div class="num">01</div>
+                            <h3 data-i18n="problem.1.title">The tool breaks</h3>
+                            <p data-i18n="problem.1.body">
+                                Invalid data, missing arguments, a call the runtime refuses. The model leaves the loop
+                                and the turn dies.
+                            </p>
+                        </article>
+                        <article class="fail">
+                            <div class="num">02</div>
+                            <h3 data-i18n="problem.2.title">The thread is lost</h3>
+                            <p data-i18n="problem.2.body">
+                                The next round forgets what was already read and run. The model starts over, spends
+                                context, and does not move the work forward.
+                            </p>
+                        </article>
+                        <article class="fail">
+                            <div class="num">03</div>
+                            <h3 data-i18n="problem.3.title">It says “done” too early</h3>
+                            <p data-i18n="problem.3.body">
+                                A success speech is not a green test. Without verification, the bug stays in the code
+                                and the task looks closed.
+                            </p>
+                        </article>
+                        <article class="fail">
+                            <div class="num">04</div>
+                            <h3 data-i18n="problem.4.title">The model invents</h3>
+                            <p data-i18n="problem.4.body">
+                                It names a file it never read, a test it never ran, or a fix that is not in the code.
+                                Alone, that story can pass as work.
+                            </p>
+                        </article>
+                    </div>
+                </div>
+            </section>
 
-		<section>
-			<div class="wrap">
-				<h2>O mesmo agente onde escreve código.</h2>
-				<p class="section-lead">A barra lateral, a janela Agents e a linha de comandos partilham o mesmo harness.</p>
-				<div class="surfaces">
-					<article class="surface">
-						<h3>Barra do Agent</h3>
-						<p>Chat, sessões e tarefas no IDE. Cada conversa guarda o seu modo. O transcript mostra o trabalho e depois uma resposta.</p>
-					</article>
-					<article class="surface">
-						<h3>Janela Agents</h3>
-						<p>O mesmo CodeForge Agent, no centro, para acompanhar o progresso, orientar o turno e rever o resultado.</p>
-					</article>
-					<article class="surface">
-						<h3>CLI</h3>
-						<p><code>codeforge agent run</code> corre o agente a partir de um script ou de CI, com o mesmo contrato de verificação.</p>
-					</article>
-				</div>
-			</div>
-		</section>
+            <section id="funcionalidades">
+                <div class="wrap">
+                    <h2 data-i18n="features.title">CodeForge closes that loop.</h2>
+                    <p class="section-lead" data-i18n="features.lead">
+                        The product is the contract around the model: tools, recovery, verification, and a profile per
+                        model. The name on the badge is not the product.
+                    </p>
+                    <div class="grid">
+                        <article class="card">
+                            <h3 data-i18n="features.hallucination.title">The harness stops hallucination</h3>
+                            <p data-i18n="features.hallucination.body">
+                                The harness does not take the model’s word. Reads, edits, command output, and this
+                                repository’s check have to match. An invented success does not close the task.
+                            </p>
+                        </article>
+                        <article class="card">
+                            <h3 data-i18n="features.1.title">Real engineering work</h3>
+                            <p data-i18n="features.1.body">
+                                Fix a bug, ship a feature, review the diff. The agent reads the project, edits, runs
+                                this repository’s check, and stops only when the work is done.
+                            </p>
+                        </article>
+                        <article class="card">
+                            <h3 data-i18n="features.2.title">Rounds that count</h3>
+                            <p data-i18n="features.2.body">
+                                If the model fails a call, the system repairs the arguments and continues. The next
+                                round receives the previous actions and results. Strong models do not pay the tax of
+                                weak ones.
+                            </p>
+                        </article>
+                        <article class="card">
+                            <h3 data-i18n="features.3.title">Several agents, one place</h3>
+                            <p data-i18n="features.3.body">
+                                Delegate exploration, planning, review, and security. Parallel siblings keep their own
+                                edit journal. A failed sibling run rolls back.
+                            </p>
+                        </article>
+                        <article class="card">
+                            <h3 data-i18n="features.4.title">The work continues</h3>
+                            <p data-i18n="features.4.body">
+                                A goal stays open until the check is green. A background worker continues with the
+                                window closed, on this computer or another.
+                            </p>
+                        </article>
+                        <article class="card">
+                            <h3 data-i18n="features.5.title">Control stays with you</h3>
+                            <p data-i18n="features.5.body">
+                                Ask, Explore, Plan, and Agent. Permissions, sandbox, approvals, Undo and Review. The
+                                model cannot grant itself rights. A dismissed question is not a yes.
+                            </p>
+                        </article>
+                        <article class="card">
+                            <h3 data-i18n="features.6.title">Any model server</h3>
+                            <p data-i18n="features.6.body">
+                                llama.cpp, Ollama, LM Studio, vLLM, or a cloud API. The same tools, the same
+                                permissions. Calibrate once; the profile stays on your machine.
+                            </p>
+                        </article>
+                    </div>
+                </div>
+            </section>
 
-		<section class="learn-band" id="aprender">
-			<div class="wrap">
-				<h2>Aprender em três passos.</h2>
-				<p class="section-lead">Instalar, apontar a um modelo, deixar o Agent trabalhar. O guia completo está na página Aprender.</p>
-				<div class="steps">
-					<article class="step">
-						<h3>Instale</h3>
-						<p>Descarregue o instalador Windows. A instalação é por utilizador, com Menu Iniciar e desinstalador.</p>
-					</article>
-					<article class="step">
-						<h3>Ligue o modelo</h3>
-						<p>Em Definições → IA, aponte para llama.cpp, Ollama, LM Studio, vLLM ou uma API na cloud. Escolha o modelo.</p>
-					</article>
-					<article class="step">
-						<h3>Peça o trabalho</h3>
-						<p>Mude para Agent. Descreva o bug ou a funcionalidade. O ciclo só fecha quando o check deste repo ficar verde.</p>
-					</article>
-				</div>
-				<div class="hero-actions">
-					<a class="btn btn-primary" href="./aprender.html">Abrir o guia</a>
-					<a class="btn btn-ghost" href="https://github.com/Kortexio/CodeForge/blob/master/docs/harness-models.md">Calibrar um modelo</a>
-				</div>
-			</div>
-		</section>
+            <section>
+                <div class="wrap">
+                    <h2 data-i18n="surfaces.title">The same agent where you write code.</h2>
+                    <p class="section-lead" data-i18n="surfaces.lead">
+                        The sidebar, the Agents window, and the command line share the same system.
+                    </p>
+                    <div class="surfaces">
+                        <article class="surface">
+                            <h3 data-i18n="surfaces.1.title">Agent bar</h3>
+                            <p data-i18n="surfaces.1.body">
+                                Chat, sessions, and tasks in the IDE. Each conversation keeps its mode. The transcript
+                                shows the work and then an answer.
+                            </p>
+                        </article>
+                        <article class="surface">
+                            <h3 data-i18n="surfaces.2.title">Agents window</h3>
+                            <p data-i18n="surfaces.2.body">
+                                The same CodeForge agent, in the center, to follow progress, steer the turn, and review
+                                the result.
+                            </p>
+                        </article>
+                        <article class="surface">
+                            <h3 data-i18n="surfaces.3.title">Command line</h3>
+                            <p data-i18n-html="surfaces.3.body">
+                                <code>codeforge agent run</code> runs the agent from a script or CI, with the same
+                                verification contract.
+                            </p>
+                        </article>
+                    </div>
+                </div>
+            </section>
 
-		<section id="prova">
-			<div class="wrap">
-				<h2>Prova, não discurso.</h2>
-				<p class="section-lead">O agente corre em modo headless. Testes escondidos pontuam a tarefa. Um falhanço continua a ser um falhanço.</p>
-				<div class="proof">
-					<div class="stat">
-						<strong>4 / 4</strong>
-						<span>Suite de calibração, 2026-12-19. Média 100,0. Qwen4-35B-A3B IQ3_XXS numa RTX 3060 12 GB. 1 repetição.</span>
-					</div>
-					<div class="stat">
-						<strong>T1–T5 · 100</strong>
-						<span>Suite headless, 2026-12-27, 1 repetição. CS1 100, CS2 90, CS3 100, CS4 15. CS5 e CS6 não entraram nessa corrida.</span>
-					</div>
-				</div>
-			</div>
-		</section>
+            <section class="learn-band" id="aprender">
+                <div class="wrap">
+                    <h2 data-i18n="learn.title">Learn in three steps.</h2>
+                    <p class="section-lead" data-i18n="learn.lead">
+                        Install, point at a model, let Agent work. The full guide is on the Learn page.
+                    </p>
+                    <div class="steps">
+                        <article class="step">
+                            <h3 data-i18n="learn.1.title">Install</h3>
+                            <p data-i18n="learn.1.body">
+                                Download the Windows installer. Setup is per user, with a Start Menu entry and an
+                                uninstaller.
+                            </p>
+                        </article>
+                        <article class="step">
+                            <h3 data-i18n="learn.2.title">Connect the model</h3>
+                            <p data-i18n="learn.2.body">
+                                In Settings → AI, point at llama.cpp, Ollama, LM Studio, vLLM, or a cloud API. Choose
+                                the model.
+                            </p>
+                        </article>
+                        <article class="step">
+                            <h3 data-i18n="learn.3.title">Ask for the work</h3>
+                            <p data-i18n="learn.3.body">
+                                Switch to Agent. Describe the bug or the feature. The loop closes only when this
+                                repository’s check is green.
+                            </p>
+                        </article>
+                    </div>
+                    <div class="hero-actions">
+                        <a class="btn btn-primary" href="./aprender.html" data-i18n="learn.guide">Open the guide</a>
+                        <a
+                            class="btn btn-ghost"
+                            href="https://github.com/Kortexio/CodeForge/blob/master/docs/harness-models.md"
+                            data-i18n="learn.calibrate"
+                            >Calibrate a model</a
+                        >
+                    </div>
+                </div>
+            </section>
 
-		<section class="download" id="download">
-			<div class="wrap">
-				<h2>Descarregar o CodeForge.</h2>
-				<p class="section-lead">Gratuito. MIT. Windows. Sem plano pago e sem conta obrigatória.</p>
-				<div class="download-cards">
-					<article class="card">
-						<h3>Instalador</h3>
-						<p><code>CodeForge-Setup-0.3.5-win32-x64.exe</code>. Menu Iniciar, PATH opcional, desinstalador.</p>
-						<a class="btn btn-primary" href="https://github.com/Kortexio/CodeForge/releases/latest">Obter o instalador</a>
-					</article>
-					<article class="card">
-						<h3>Portátil</h3>
-						<p>O zip <code>CodeForge-0.3.5-win32-x64.zip</code>. Extraia e abra <code>CodeForge.exe</code>.</p>
-						<a class="btn btn-ghost" href="https://github.com/Kortexio/CodeForge/releases/latest">Obter o zip</a>
-					</article>
-					<article class="card">
-						<h3>Código</h3>
-						<p>Clone o repositório, compile a extensão e, se quiser o IDE completo, prepare o Code-OSS.</p>
-						<a class="btn btn-ghost" href="https://github.com/Kortexio/CodeForge">Ver o GitHub</a>
-					</article>
-				</div>
-			</div>
-		</section>
-	</main>
+            <section id="prova">
+                <div class="wrap">
+                    <h2 data-i18n="proof.title">Proof, not a speech.</h2>
+                    <p class="section-lead" data-i18n="proof.lead">
+                        The agent runs headless. Hidden tests score the task. A failure stays a failure. A hallucinated
+                        success does not score.
+                    </p>
+                    <div class="proof">
+                        <div class="stat">
+                            <strong>4 / 4</strong>
+                            <span data-i18n="proof.1"
+                                >Calibration suite, 2026-12-19. Mean 100.0. Qwen4-35B-A3B IQ3_XXS on an RTX 3060 12 GB.
+                                1 repetition.</span
+                            >
+                        </div>
+                        <div class="stat">
+                            <strong>T1–T5 · 100</strong>
+                            <span data-i18n="proof.2"
+                                >Headless suite, 2026-12-27, 1 repetition. CS1 100, CS2 90, CS3 100, CS4 15. CS5 and CS6
+                                were not in that run.</span
+                            >
+                        </div>
+                    </div>
+                </div>
+            </section>
 
-	<footer>
-		<div class="wrap foot">
-			<span>CodeForge · MIT · Kortexio</span>
-			<span>
-				<a href="./aprender.html">Aprender</a>
-				·
-				<a href="https://github.com/Kortexio/CodeForge">GitHub</a>
-				·
-				<a href="https://github.com/Kortexio/CodeForge/releases/tag/v0.3.5">Notas v0.3.5</a>
-			</span>
-		</div>
-	</footer>
-	<script src="./site.js"></script>
-</body>
+            <section class="download" id="download">
+                <div class="wrap">
+                    <h2 data-i18n="download.title">Download CodeForge.</h2>
+                    <p class="section-lead" data-i18n="download.lead">
+                        Free. MIT. Windows. No paid plan and no required account.
+                    </p>
+                    <div class="download-cards">
+                        <article class="card">
+                            <h3 data-i18n="download.installer.title">Installer</h3>
+                            <p data-i18n-html="download.installer.body">
+                                <code>CodeForge-Setup-0.3.5-win32-x64.exe</code>. Start Menu, optional PATH,
+                                uninstaller.
+                            </p>
+                            <a
+                                class="btn btn-primary"
+                                href="https://github.com/Kortexio/CodeForge/releases/latest"
+                                data-i18n="download.installer.cta"
+                                >Get the installer</a
+                            >
+                        </article>
+                        <article class="card">
+                            <h3 data-i18n="download.portable.title">Portable</h3>
+                            <p data-i18n-html="download.portable.body">
+                                The zip <code>CodeForge-0.3.5-win32-x64.zip</code>. Extract it and open
+                                <code>CodeForge.exe</code>.
+                            </p>
+                            <a
+                                class="btn btn-ghost"
+                                href="https://github.com/Kortexio/CodeForge/releases/latest"
+                                data-i18n="download.portable.cta"
+                                >Get the zip</a
+                            >
+                        </article>
+                        <article class="card">
+                            <h3 data-i18n="download.source.title">Source</h3>
+                            <p data-i18n="download.source.body">
+                                Clone the repository, build the extension, and, if you want the full IDE, prepare
+                                Code-OSS.
+                            </p>
+                            <a
+                                class="btn btn-ghost"
+                                href="https://github.com/Kortexio/CodeForge"
+                                data-i18n="download.source.cta"
+                                >View on GitHub</a
+                            >
+                        </article>
+                    </div>
+                </div>
+            </section>
+        </main>
+
+        <footer>
+            <div class="wrap foot">
+                <span>CodeForge · MIT · Kortexio</span>
+                <span>
+                    <a href="./aprender.html" data-i18n="footer.learn">Learn</a>
+                    ·
+                    <a href="https://github.com/Kortexio/CodeForge">GitHub</a>
+                    ·
+                    <a href="https://github.com/Kortexio/CodeForge/releases/tag/v0.3.5" data-i18n="footer.notes"
+                        >v0.3.5 notes</a
+                    >
+                </span>
+            </div>
+        </footer>
+        <script src="./i18n.js"></script>
+        <script src="./site.js"></script>
+    </body>
 </html>

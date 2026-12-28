@@ -1,30 +1,37 @@
 <!DOCTYPE html>
-<html lang="pt">
+<html lang="en">
 <head>
 	<meta charset="utf-8">
 	<meta name="viewport" content="width=device-width, initial-scale=1">
-	<title>Aprender — CodeForge</title>
-	<meta name="description" content="Como instalar o CodeForge, ligar um modelo, escolher o modo e calibrar o harness.">
+	<title>Learn — CodeForge</title>
+	<meta name="description" content="How to install CodeForge, connect a model, choose a mode, and calibrate the system.">
+	<link rel="alternate" hreflang="en" href="./aprender.html">
+	<link rel="alternate" hreflang="pt" href="./aprender.html?lang=pt">
+	<link rel="alternate" hreflang="x-default" href="./aprender.html">
 	<link rel="icon" href="./assets/icon.svg" type="image/svg+xml">
 	<link rel="preconnect" href="https://fonts.googleapis.com">
 	<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 	<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet">
 	<link rel="stylesheet" href="./styles.css">
 </head>
-<body>
+<body data-page="learn">
 	<header class="nav" id="nav">
 		<div class="wrap nav-inner">
 			<a class="brand" href="./index.html">
 				<img src="./assets/icon.svg" alt="">
 				CodeForge
 			</a>
-			<button class="menu-btn" type="button" aria-expanded="false" aria-controls="nav">Menu</button>
+			<button class="menu-btn" type="button" aria-expanded="false" aria-controls="nav" data-i18n="nav.menu">Menu</button>
 			<nav>
-				<a href="./index.html#problema">Problema</a>
-				<a href="./index.html#funcionalidades">Funcionalidades</a>
-				<a href="./aprender.html">Aprender</a>
-				<a href="./index.html#download">Download</a>
-				<a class="btn btn-primary" href="https://github.com/Kortexio/CodeForge/releases/latest">Descarregar</a>
+				<a href="./index.html#problema" data-i18n="nav.problem">Problem</a>
+				<a href="./index.html#funcionalidades" data-i18n="nav.features">Features</a>
+				<a href="./aprender.html" data-i18n="nav.learn">Learn</a>
+				<a href="./index.html#download" data-i18n="nav.download">Download</a>
+				<div class="lang" role="group" data-i18n-aria="lang.label" aria-label="Language">
+					<button type="button" data-lang="en" aria-pressed="true">EN</button>
+					<button type="button" data-lang="pt" aria-pressed="false">PT</button>
+				</div>
+				<a class="btn btn-primary" href="https://github.com/Kortexio/CodeForge/releases/latest" data-i18n="nav.cta">Download</a>
 			</nav>
 		</div>
 	</header>
@@ -32,62 +39,63 @@
 	<main>
 		<section class="page-hero">
 			<div class="wrap">
-				<div class="kicker">Guia</div>
-				<h1>Do download ao primeiro check verde.</h1>
-				<p class="lead">O CodeForge não pede uma conta. Pede um modelo e um projeto. O resto é o ciclo: ler, editar, correr, verificar.</p>
+				<div class="kicker" data-i18n="guide.kicker">Guide</div>
+				<h1 data-i18n="guide.title">From download to the first green check.</h1>
+				<p class="lead" data-i18n="guide.lead">CodeForge does not ask for an account. It asks for a model and a project. The rest is the loop: read, edit, run, verify.</p>
 			</div>
 		</section>
 
 		<section>
 			<div class="wrap learn-list">
 				<article>
-					<h3>1. Instalar no Windows</h3>
+					<h3 data-i18n="guide.1.title">1. Install on Windows</h3>
 					<ol>
-						<li>Abra a <a href="https://github.com/Kortexio/CodeForge/releases/latest">última release</a>.</li>
-						<li>Descarregue <code>CodeForge-Setup-0.3.5-win32-x64.exe</code> ou o zip portátil.</li>
-						<li>A instalação por utilizador fica em <code>%LOCALAPPDATA%\Programs\CodeForge</code>.</li>
+						<li data-i18n-html="guide.1.a">Open the <a href="https://github.com/Kortexio/CodeForge/releases/latest">latest release</a>.</li>
+						<li data-i18n-html="guide.1.b">Download <code>CodeForge-Setup-0.3.5-win32-x64.exe</code> or the portable zip.</li>
+						<li data-i18n-html="guide.1.c">Per-user install lands in <code>%LOCALAPPDATA%\Programs\CodeForge</code>.</li>
 					</ol>
 				</article>
 				<article>
-					<h3>2. Ligar um modelo</h3>
+					<h3 data-i18n="guide.2.title">2. Connect a model</h3>
 					<ol>
-						<li>Abra Definições → IA.</li>
-						<li>Aponte para llama.cpp, Ollama, LM Studio, vLLM, ou uma API OpenAI, Anthropic, Gemini, xAI ou OpenRouter.</li>
-						<li>Escolha o modelo no chip do chat.</li>
+						<li data-i18n="guide.2.a">Open Settings → AI.</li>
+						<li data-i18n="guide.2.b">Point at llama.cpp, Ollama, LM Studio, vLLM, or an OpenAI, Anthropic, Gemini, xAI, or OpenRouter API.</li>
+						<li data-i18n="guide.2.c">Choose the model in the chat chip.</li>
 					</ol>
-					<p>Um modelo novo em Auto começa por um smoke de calibração. O perfil fica em <code>~/.CodeForge/ai/model-profiles/</code>.</p>
+					<p data-i18n-html="guide.2.note">A new model on Auto starts with a calibration smoke. The profile stays in <code>~/.CodeForge/ai/model-profiles/</code>.</p>
 				</article>
 				<article>
-					<h3>3. Escolher o modo</h3>
+					<h3 data-i18n="guide.3.title">3. Choose the mode</h3>
 					<ul>
-						<li><strong>Ask</strong> lê, pesquisa e responde. Não escreve.</li>
-						<li><strong>Explore</strong> encontra no repositório. Sem edições, shell ou oráculo.</li>
-						<li><strong>Plan</strong> explora e escreve um plano. As escritas ficam nos ficheiros de plano.</li>
-						<li><strong>Agent</strong> edita, corre e verifica. Cada conversa guarda o seu modo.</li>
+						<li data-i18n-html="guide.3.ask"><strong>Ask</strong> reads, searches, and answers. It does not write.</li>
+						<li data-i18n-html="guide.3.explore"><strong>Explore</strong> finds in the repository. No edits, shell, or oracle.</li>
+						<li data-i18n-html="guide.3.plan"><strong>Plan</strong> explores and writes a plan. Writes stay in the plan files.</li>
+						<li data-i18n-html="guide.3.agent"><strong>Agent</strong> edits, runs, and verifies. Each conversation keeps its mode.</li>
 					</ul>
 				</article>
 				<article>
-					<h3>4. Pedir trabalho a sério</h3>
-					<p>Descreva o bug ou a funcionalidade. O Agent lê, edita e corre o comando de verificação deste repositório. Stuck, truncado, timeout ou um check vermelho ficam como falha.</p>
-					<p>Uma tarefa vaga não fecha com testes antigos já verdes. O agente escreve um check que falha no comportamento em falta; o harness bloqueia esse check antes das escritas de produção.</p>
+					<h3 data-i18n="guide.4.title">4. Ask for real work</h3>
+					<p data-i18n="guide.4.a">Describe the bug or the feature. Agent reads, edits, and runs this repository’s verification command. Stuck, truncated, timeout, or a red check stay failures.</p>
+					<p data-i18n="guide.4.b">A vague task does not close on old tests that are already green. The agent writes a check that fails on the missing behavior; the harness blocks that check before production writes.</p>
+					<p data-i18n="guide.4.c">The harness stops hallucination from closing the job. If the model claims a file, a result, or a finished task, the tools and the tests have to agree.</p>
 				</article>
 				<article>
-					<h3>5. Ir mais longe</h3>
+					<h3 data-i18n="guide.5.title">5. Go further</h3>
 					<ul>
-						<li><code>/goal</code> mantém o objetivo aberto até o oráculo ficar verde.</li>
-						<li><code>/worker</code> continua com o IDE fechado.</li>
-						<li><code>/plan-run</code> executa cada passo do plano com contexto limpo.</li>
-						<li>Skills, regras, MCP e memória ficam na sua máquina.</li>
+						<li data-i18n-html="guide.5.goal"><code>/goal</code> keeps the goal open until the oracle is green.</li>
+						<li data-i18n-html="guide.5.worker"><code>/worker</code> continues with the IDE closed.</li>
+						<li data-i18n-html="guide.5.plan"><code>/plan-run</code> runs each plan step with a clean context.</li>
+						<li data-i18n="guide.5.local">Skills, rules, MCP, and memory stay on your machine.</li>
 					</ul>
 				</article>
 				<article>
-					<h3>Documentação</h3>
+					<h3 data-i18n="guide.docs.title">Documentation</h3>
 					<ul>
-						<li><a href="https://github.com/Kortexio/CodeForge">README no GitHub</a></li>
-						<li><a href="https://github.com/Kortexio/CodeForge/blob/master/docs/architecture.md">Arquitetura</a></li>
-						<li><a href="https://github.com/Kortexio/CodeForge/blob/master/docs/harness-models.md">Trazer um modelo novo</a></li>
-						<li><a href="https://github.com/Kortexio/CodeForge/blob/master/docs/code-oss-integration.md">Integração Code-OSS</a></li>
-						<li><a href="https://github.com/Kortexio/CodeForge/blob/master/docs/releases/v0.3.5.md">Notas da v0.3.5</a></li>
+						<li><a href="https://github.com/Kortexio/CodeForge" data-i18n="guide.docs.home">README on GitHub</a></li>
+						<li><a href="https://github.com/Kortexio/CodeForge/blob/master/docs/architecture.md" data-i18n="guide.docs.architecture">Architecture</a></li>
+						<li><a href="https://github.com/Kortexio/CodeForge/blob/master/docs/harness-models.md" data-i18n="guide.docs.models">Bring a new model</a></li>
+						<li><a href="https://github.com/Kortexio/CodeForge/blob/master/docs/code-oss-integration.md" data-i18n="guide.docs.oss">Code-OSS integration</a></li>
+						<li><a href="https://github.com/Kortexio/CodeForge/blob/master/docs/releases/v0.3.5.md" data-i18n="guide.docs.notes">v0.3.5 notes</a></li>
 					</ul>
 				</article>
 			</div>
@@ -98,12 +106,13 @@
 		<div class="wrap foot">
 			<span>CodeForge · MIT · Kortexio</span>
 			<span>
-				<a href="./index.html">Início</a>
+				<a href="./index.html" data-i18n="footer.home">Home</a>
 				·
-				<a href="https://github.com/Kortexio/CodeForge/releases/latest">Download</a>
+				<a href="https://github.com/Kortexio/CodeForge/releases/latest" data-i18n="nav.download">Download</a>
 			</span>
 		</div>
 	</footer>
+	<script src="./i18n.js"></script>
 	<script src="./site.js"></script>
 </body>
 </html>

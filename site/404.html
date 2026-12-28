@@ -1,23 +1,36 @@
 <!DOCTYPE html>
-<html lang="pt">
+<html lang="en">
 <head>
 	<meta charset="utf-8">
 	<meta name="viewport" content="width=device-width, initial-scale=1">
-	<title>Página não encontrada — CodeForge</title>
+	<title>Page not found — CodeForge</title>
 	<link rel="icon" href="./assets/icon.svg" type="image/svg+xml">
 	<link rel="stylesheet" href="./styles.css">
 </head>
-<body>
+<body data-page="notFound">
+	<header class="nav" id="nav">
+		<div class="wrap nav-inner">
+			<a class="brand" href="./index.html">
+				<img src="./assets/icon.svg" alt="">
+				CodeForge
+			</a>
+			<div class="lang" role="group" data-i18n-aria="lang.label" aria-label="Language">
+				<button type="button" data-lang="en" aria-pressed="true">EN</button>
+				<button type="button" data-lang="pt" aria-pressed="false">PT</button>
+			</div>
+		</div>
+	</header>
 	<main class="page-hero">
 		<div class="wrap">
 			<div class="kicker">404</div>
-			<h1>Esta página não existe.</h1>
-			<p class="lead">O endereço pode ter mudado. Volte ao início ou abra o guia.</p>
+			<h1 data-i18n="notFound.title">This page does not exist.</h1>
+			<p class="lead" data-i18n="notFound.lead">The address may have changed. Go back home or open the guide.</p>
 			<div class="hero-actions">
-				<a class="btn btn-primary" href="./index.html">Início</a>
-				<a class="btn btn-ghost" href="./aprender.html">Aprender</a>
+				<a class="btn btn-primary" href="./index.html" data-i18n="notFound.home">Home</a>
+				<a class="btn btn-ghost" href="./aprender.html" data-i18n="notFound.learn">Learn</a>
 			</div>
 		</div>
 	</main>
+	<script src="./i18n.js"></script>
 </body>
 </html>
