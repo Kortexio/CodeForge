@@ -94,6 +94,18 @@ describe('Linux packaging contract', () => {
 		expect(destControl).not.toMatch(/Microsoft Corporation/);
 	});
 
+	it('release workflow builds Windows and Linux and publishes both', () => {
+		const workflow = fs.readFileSync(path.join(root, '.github/workflows/release.yml'), 'utf8');
+		expect(workflow).toMatch(/vscode:package:win/);
+		expect(workflow).toMatch(/vscode:package:linux/);
+		expect(workflow).toMatch(/name: codeforge-windows/);
+		expect(workflow).toMatch(/name: codeforge-linux/);
+		expect(workflow).toMatch(/needs:\s*\[windows,\s*linux\]/);
+		expect(workflow).toMatch(/linux-amd64\.deb|\*\.deb/);
+		expect(workflow).toMatch(/README-linux\.txt|\*\.txt/);
+		expect(workflow).not.toMatch(/needs:\s*\[windows\]/);
+	});
+
 	it('package-linux refuses to run on Windows so a host tree cannot fake a Linux build', () => {
 		if (process.platform === 'linux') {
 			return;

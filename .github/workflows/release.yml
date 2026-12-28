@@ -1,6 +1,6 @@
 name: Release
 
-# Every push to master rebuilds the Windows installer + portable and refreshes
+# Every push to master rebuilds the Windows and Linux packages and refreshes
 # the GitHub Release for the current package.json version (e.g. v0.3.4) without
 # bumping the number. Tag pushes (v*) and manual dispatch still work.
 on:
@@ -77,11 +77,59 @@ jobs:
             dist/codeforge-win32-x64/*.zip
             dist/codeforge-win32-x64/*.txt
 
+  linux:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+          df -h
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24.22.0'
+          cache: 'npm'
+
+      - name: Install Linux packaging tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            build-essential g++ python3 make pkg-config \
+            libx11-dev libxkbfile-dev libsecret-1-dev libkrb5-dev \
+            fakeroot dpkg-dev zip unzip \
+            libnss3 libgtk-3-0t64 libgbm1 libasound2t64
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Setup Code-OSS
+        run: npm run vscode:setup
+        env:
+          VSCODE_REF: ${{ vars.VSCODE_REF }}
+
+      - name: Build extensions
+        run: npm run build:extensions
+
+      - name: Package Linux (portable + tar.gz + zip + deb)
+        run: npm run vscode:package:linux
+
+      - name: Upload Linux artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: codeforge-linux
+          path: |
+            dist/codeforge-linux-x64/*.deb
+            dist/codeforge-linux-x64/*.tar.gz
+            dist/codeforge-linux-x64/*.zip
+            dist/codeforge-linux-x64/*.txt
+
   publish:
-    needs: [windows]
+    needs: [windows, linux]
     # Push to master refreshes the GitHub Release. A commit message that
-    # contains [skip release] still builds the installer and portable zip
-    # and uploads them as Actions artifacts, and leaves the Release unchanged.
+    # contains [skip release] still builds the packages and uploads them as
+    # Actions artifacts, and leaves the Release unchanged.
     if: >
       (github.event_name == 'push' && !contains(github.event.head_commit.message, '[skip release]')) ||
       (github.event_name == 'workflow_dispatch' && inputs.publish == true)
@@ -89,17 +137,25 @@ jobs:
     permissions:
       contents: write
     steps:
-      - name: Download artifacts
+      - name: Download Windows artifacts
         uses: actions/download-artifact@v4
         with:
           name: codeforge-windows
-          path: artifacts
+          path: artifacts/windows
+
+      - name: Download Linux artifacts
+        uses: actions/download-artifact@v4
+        with:
+          name: codeforge-linux
+          path: artifacts/linux
 
       - name: Refresh GitHub Release assets
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ needs.windows.outputs.release_tag }}
-          files: artifacts/*
+          files: |
+            artifacts/windows/*
+            artifacts/linux/*
           draft: false
           # Keep curated notes when refreshing the same tag from master.
           generate_release_notes: ${{ github.ref_type == 'tag' }}

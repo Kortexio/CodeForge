@@ -62,7 +62,8 @@ npm run vscode:compile:all
 npm run vscode:watch
 npm run vscode:dev          # launch dev instance
 npm run vscode:sync-ext     # sync built extension into the IDE
-npm run vscode:package:win  # Windows installer/portable packaging
+npm run vscode:package:win    # Windows installer/portable packaging
+npm run vscode:package:linux  # Linux tar.gz + zip + .deb (Linux or WSL)
 ```
 
 `npm run build` does **not** build the IDE. If your change touches `vscode/`, `product.json`, or branding, you need the `vscode:*` path.
@@ -127,7 +128,8 @@ Generated/ignored: `node_modules/`, `.cache/`, `.vs/`, `coverage/`, `test-result
 - The extension has its **own** dependency tree — `npm install` at root is not enough; `build:extensions` runs `npm --prefix extensions/codeforge ci`.
 - `npm run test` only runs **unit** tests. Integration and E2E are separate (`test:integration`, `test:e2e`).
 - E2E requires Playwright browsers installed; expect it to fail in a fresh clone.
-- Windows is the primary packaging target (`vscode:package:win`); path separators and shell quoting in `scripts/` matter.
+- Windows packaging is `vscode:package:win`. Linux packaging is `vscode:package:linux` and must run on Linux or WSL. Path separators and shell quoting in `scripts/` matter.
+- A push to `master` runs `.github/workflows/release.yml`, which builds Windows and Linux assets. Publish waits for both jobs.
 - If a build fails oddly, `npm run clean` then rebuild before debugging further.
 
 ## When updating this file

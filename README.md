@@ -68,15 +68,23 @@ node benchmarks/bench.mjs run T2 --label smoke --model qwen4-35b-a3b-gsq-rco-iq3
 
 ---
 
-## Install (Windows)
+## Install
 
 1. Open **[Releases](https://github.com/Kortexio/CodeForge/releases/latest)**
-2. Download `CodeForge-Setup-*-win32-x64.exe` (or the portable zip)
+2. Download the Windows installer or the Linux `.deb`
 3. Install → Settings → AI → your endpoint → pick a model → **Agent**
 
-Per-user install: `%LOCALAPPDATA%\Programs\CodeForge`.
+### Windows
 
-The current Windows installer is unsigned. SmartScreen may ask you to confirm before it runs.
+- Installer: `CodeForge-Setup-*-win32-x64.exe`
+- Portable zip: `CodeForge-*-win32-x64.zip` — extract and run `CodeForge.exe`
+- Per-user install: `%LOCALAPPDATA%\Programs\CodeForge`
+- The current Windows installer is unsigned. SmartScreen may ask you to confirm before it runs.
+
+### Linux
+
+- Debian/Ubuntu: `sudo apt install ./CodeForge-*-linux-amd64.deb`
+- Portable: extract `CodeForge-*-linux-x64.tar.gz` or the zip and run `./codeforge`
 
 ---
 

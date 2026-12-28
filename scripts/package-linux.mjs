@@ -191,7 +191,7 @@ console.log(`\nCreating ${zipName} ...`);
 await run('zip', ['-r', '-q', zipPath, '.'], { cwd: portableOut });
 
 fs.writeFileSync(
-	path.join(distDir, 'README.txt'),
+	path.join(distDir, 'README-linux.txt'),
 	`CodeForge ${pkg.version} (Linux x64)
 
 DISTRIBUTION (recommended):

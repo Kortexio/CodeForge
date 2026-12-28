@@ -1,0 +1,2 @@
+# Linux packaging scripts must stay LF. A CRLF shebang fails on Debian/Ubuntu.
+build/linux/** text eol=lf
