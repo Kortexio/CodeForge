@@ -52,7 +52,7 @@
         <main>
             <section class="hero">
                 <div class="wrap">
-                    <div class="kicker" data-i18n="hero.kicker">Open source · MIT · Windows</div>
+                    <div class="kicker" data-i18n="hero.kicker">Open source · MIT · Windows · Linux · macOS</div>
                     <h1 data-i18n="hero.title">The model alone does not finish the job.</h1>
                     <p class="lead" data-i18n="hero.lead">
                         Cursor, Codex, and OpenCode look strong because the model works inside an engineering loop:
@@ -66,7 +66,7 @@
                             class="btn btn-primary"
                             href="https://github.com/Kortexio/CodeForge/releases/latest"
                             data-i18n="hero.download"
-                            >Download for Windows</a
+                            >Download</a
                         >
                         <a class="btn btn-ghost" href="./aprender.html" data-i18n="hero.learn">Start learning</a>
                     </div>
@@ -280,8 +280,8 @@
                         <article class="step">
                             <h3 data-i18n="learn.1.title">Install</h3>
                             <p data-i18n="learn.1.body">
-                                Download the Windows installer. Setup is per user, with a Start Menu entry and an
-                                uninstaller.
+                                Download the Windows installer, the Linux .deb, or the macOS disk image from the latest
+                                release.
                             </p>
                         </article>
                         <article class="step">
@@ -341,55 +341,68 @@
                 <div class="wrap">
                     <h2 data-i18n="download.title">Download CodeForge.</h2>
                     <p class="section-lead" data-i18n="download.lead">
-                        Free. MIT. Windows. No paid plan and no required account.
+                        Free. MIT. Windows, Linux, and macOS. No paid plan and no required account.
                     </p>
                     <p class="section-lead" data-i18n-html="download.unsigned">
-                        The Windows installer is unsigned. SmartScreen may ask you to confirm before it runs.
+                        The Windows installer is unsigned. SmartScreen may ask you to confirm before it runs. The
+                        macOS app is unsigned too; Gatekeeper may ask you to confirm with right-click → Open.
                         <a href="./code-signing.html">Code signing policy</a>
                         ·
                         <a href="./privacy.html">Privacy policy</a>
                     </p>
                     <div class="download-cards">
                         <article class="card">
-                            <h3 data-i18n="download.installer.title">Installer</h3>
-                            <p data-i18n-html="download.installer.body">
-                                <code>CodeForge-Setup-0.3.5-win32-x64.exe</code>. Start Menu, optional PATH,
-                                uninstaller.
+                            <h3 data-i18n="download.windows.title">Windows</h3>
+                            <p data-i18n-html="download.windows.body">
+                                Installer <code>CodeForge-Setup-0.3.5-win32-x64.exe</code>, or the zip
+                                <code>CodeForge-0.3.5-win32-x64.zip</code>.
                             </p>
                             <a
                                 class="btn btn-primary"
                                 href="https://github.com/Kortexio/CodeForge/releases/latest"
-                                data-i18n="download.installer.cta"
-                                >Get the installer</a
+                                data-i18n="download.windows.cta"
+                                >Get Windows</a
                             >
                         </article>
                         <article class="card">
-                            <h3 data-i18n="download.portable.title">Portable</h3>
-                            <p data-i18n-html="download.portable.body">
-                                The zip <code>CodeForge-0.3.5-win32-x64.zip</code>. Extract it and open
-                                <code>CodeForge.exe</code>.
+                            <h3 data-i18n="download.linux.title">Linux</h3>
+                            <p data-i18n-html="download.linux.body">
+                                Debian package <code>CodeForge-0.3.5-linux-amd64.deb</code>, or the portable
+                                <code>tar.gz</code> and zip.
                             </p>
                             <a
-                                class="btn btn-ghost"
+                                class="btn btn-primary"
                                 href="https://github.com/Kortexio/CodeForge/releases/latest"
-                                data-i18n="download.portable.cta"
-                                >Get the zip</a
+                                data-i18n="download.linux.cta"
+                                >Get Linux</a
                             >
                         </article>
                         <article class="card">
-                            <h3 data-i18n="download.source.title">Source</h3>
-                            <p data-i18n="download.source.body">
-                                Clone the repository, build the extension, and, if you want the full IDE, prepare
-                                Code-OSS.
+                            <h3 data-i18n="download.macos.title">macOS</h3>
+                            <p data-i18n-html="download.macos.body">
+                                Disk image <code>CodeForge-0.3.5-darwin-arm64.dmg</code> for Apple Silicon, or
+                                <code>CodeForge-0.3.5-darwin-x64.dmg</code> for Intel. Drag
+                                <code>CodeForge.app</code> to Applications.
                             </p>
                             <a
-                                class="btn btn-ghost"
-                                href="https://github.com/Kortexio/CodeForge"
-                                data-i18n="download.source.cta"
-                                >View on GitHub</a
+                                class="btn btn-primary"
+                                href="https://github.com/Kortexio/CodeForge/releases/latest"
+                                data-i18n="download.macos.cta"
+                                >Get macOS</a
                             >
                         </article>
                     </div>
+                    <p class="section-lead" data-i18n="download.source.body">
+                        Clone the repository, build the extension, and, if you want the full IDE, prepare Code-OSS.
+                    </p>
+                    <p>
+                        <a
+                            class="btn btn-ghost"
+                            href="https://github.com/Kortexio/CodeForge"
+                            data-i18n="download.source.cta"
+                            >View on GitHub</a
+                        >
+                    </p>
                 </div>
             </section>
         </main>

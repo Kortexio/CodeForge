@@ -83,8 +83,31 @@ export function copyBenchOut(outSrc, outDest) {
 	});
 }
 
+export function findPackagedExtensionDir(portableRoot) {
+	const direct = path.join(portableRoot, 'resources', 'app', 'extensions', 'codeforge');
+	if (fs.existsSync(direct)) return direct;
+	const nestedApp = path.join(portableRoot, 'Contents', 'Resources', 'app', 'extensions', 'codeforge');
+	if (fs.existsSync(nestedApp)) return nestedApp;
+	if (fs.existsSync(portableRoot)) {
+		for (const name of fs.readdirSync(portableRoot)) {
+			if (!name.endsWith('.app')) continue;
+			const candidate = path.join(
+				portableRoot,
+				name,
+				'Contents',
+				'Resources',
+				'app',
+				'extensions',
+				'codeforge',
+			);
+			if (fs.existsSync(candidate)) return candidate;
+		}
+	}
+	return direct;
+}
+
 export function bundleBenchRuntime(portableRoot) {
-	const extDest = path.join(portableRoot, 'resources', 'app', 'extensions', 'codeforge');
+	const extDest = findPackagedExtensionDir(portableRoot);
 	if (!fs.existsSync(extDest)) {
 		throw new Error(`packaged extension missing at ${extDest}`);
 	}

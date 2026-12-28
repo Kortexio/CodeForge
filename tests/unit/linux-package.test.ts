@@ -100,7 +100,7 @@ describe('Linux packaging contract', () => {
 		expect(workflow).toMatch(/vscode:package:linux/);
 		expect(workflow).toMatch(/name: codeforge-windows/);
 		expect(workflow).toMatch(/name: codeforge-linux/);
-		expect(workflow).toMatch(/needs:\s*\[windows,\s*linux\]/);
+		expect(workflow).toMatch(/needs:\s*\[windows,\s*linux,\s*macos\]/);
 		expect(workflow).toMatch(/linux-amd64\.deb|\*\.deb/);
 		expect(workflow).toMatch(/README-linux\.txt|\*\.txt/);
 		expect(workflow).not.toMatch(/needs:\s*\[windows\]/);

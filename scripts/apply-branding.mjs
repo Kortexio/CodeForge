@@ -230,3 +230,14 @@ if (fs.existsSync(linuxDir)) {
 	}
 	console.log('  linux desktop / deb / rpm metadata: branded from build/linux');
 }
+
+// macOS dock / Finder icon. gulp embeds vscode/resources/darwin/code.icns into the .app.
+const darwinDir = path.join(root, 'vscode', 'resources', 'darwin');
+if (fs.existsSync(darwinDir)) {
+	const macIcon = path.join(root, 'resources', 'icons', 'mac', 'code.icns');
+	if (!fs.existsSync(macIcon)) {
+		throw new Error('resources/icons/mac/code.icns is missing — run node scripts/build-mac-icns.mjs');
+	}
+	fs.copyFileSync(macIcon, path.join(darwinDir, 'code.icns'));
+	console.log('  darwin code.icns: copied from resources/icons/mac/code.icns');
+}

@@ -64,6 +64,7 @@ npm run vscode:dev          # launch dev instance
 npm run vscode:sync-ext     # sync built extension into the IDE
 npm run vscode:package:win    # Windows installer/portable packaging
 npm run vscode:package:linux  # Linux tar.gz + zip + .deb (Linux or WSL)
+npm run vscode:package:mac    # macOS zip + dmg (macOS host; arch must match)
 ```
 
 `npm run build` does **not** build the IDE. If your change touches `vscode/`, `product.json`, or branding, you need the `vscode:*` path.
@@ -128,8 +129,8 @@ Generated/ignored: `node_modules/`, `.cache/`, `.vs/`, `coverage/`, `test-result
 - The extension has its **own** dependency tree — `npm install` at root is not enough; `build:extensions` runs `npm --prefix extensions/codeforge ci`.
 - `npm run test` only runs **unit** tests. Integration and E2E are separate (`test:integration`, `test:e2e`).
 - E2E requires Playwright browsers installed; expect it to fail in a fresh clone.
-- Windows packaging is `vscode:package:win`. Linux packaging is `vscode:package:linux` and must run on Linux or WSL. Path separators and shell quoting in `scripts/` matter.
-- A push to `master` runs `.github/workflows/release.yml`, which builds Windows and Linux assets. Publish waits for both jobs.
+- Windows packaging is `vscode:package:win`. Linux packaging is `vscode:package:linux` and must run on Linux or WSL. macOS packaging is `vscode:package:mac` and must run on macOS with a matching arch. Path separators and shell quoting in `scripts/` matter.
+- A push to `master` runs `.github/workflows/release.yml`, which builds Windows, Linux, and macOS assets. Publish waits for every job.
 - If a build fails oddly, `npm run clean` then rebuild before debugging further.
 
 ## When updating this file

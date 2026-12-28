@@ -19,11 +19,11 @@ const I18N = {
         'nav.cta': 'Baixar',
         'nav.menu': 'Menu',
         'lang.label': 'Idioma',
-        'hero.kicker': 'Código aberto · MIT · Windows',
+        'hero.kicker': 'Código aberto · MIT · Windows · Linux · macOS',
         'hero.title': 'O modelo sozinho não termina o trabalho.',
         'hero.lead':
             'Cursor, Codex e OpenCode parecem fortes porque o modelo trabalha dentro de um ciclo de engenharia: ler, editar, executar e verificar. Um modelo que não é de ponta, sozinho, perde esse ciclo. O CodeForge é o harness em volta do modelo. Ele potencializa o modelo e faz cada rodada valer. O harness impede que a alucinação feche o trabalho: um arquivo, um resultado ou um “pronto” inventado não vale sem as ferramentas e os testes.',
-        'hero.download': 'Baixar para Windows',
+        'hero.download': 'Baixar',
         'hero.learn': 'Começar a aprender',
         'hero.meta1': 'Seus modelos. Sua máquina.',
         'hero.meta2': 'Nuvem ou uma placa de vídeo de jogos.',
@@ -91,7 +91,8 @@ const I18N = {
         'learn.title': 'Aprenda em três passos.',
         'learn.lead': 'Instale, conecte um modelo e deixe o Agente trabalhar. O guia completo está na página Aprender.',
         'learn.1.title': 'Instale',
-        'learn.1.body': 'Baixe o instalador do Windows. A instalação é por usuário, com Menu Iniciar e desinstalador.',
+        'learn.1.body':
+            'Baixe o instalador do Windows, o .deb do Linux ou a imagem de disco do macOS na última versão.',
         'learn.2.title': 'Conecte o modelo',
         'learn.2.body':
             'Em Configurações → IA, aponte para llama.cpp, Ollama, LM Studio, vLLM ou uma API na nuvem. Escolha o modelo.',
@@ -108,21 +109,24 @@ const I18N = {
         'proof.2':
             'Conjunto sem interface, 2026-12-27, 1 repetição. CS1 100, CS2 90, CS3 100, CS4 15. CS5 e CS6 não entraram nessa execução.',
         'download.title': 'Baixar o CodeForge.',
-        'download.lead': 'Gratuito. MIT. Windows. Sem plano pago e sem conta obrigatória.',
-        'download.installer.title': 'Instalador',
-        'download.installer.body':
-            '<code>CodeForge-Setup-0.3.5-win32-x64.exe</code>. Menu Iniciar, PATH opcional, desinstalador.',
-        'download.installer.cta': 'Baixar o instalador',
-        'download.portable.title': 'Portátil',
-        'download.portable.body':
-            'O arquivo <code>CodeForge-0.3.5-win32-x64.zip</code>. Extraia e abra <code>CodeForge.exe</code>.',
-        'download.portable.cta': 'Baixar o zip',
-        'download.source.title': 'Código',
+        'download.lead': 'Gratuito. MIT. Windows, Linux e macOS. Sem plano pago e sem conta obrigatória.',
+        'download.windows.title': 'Windows',
+        'download.windows.body':
+            'Instalador <code>CodeForge-Setup-0.3.5-win32-x64.exe</code>, ou o zip <code>CodeForge-0.3.5-win32-x64.zip</code>.',
+        'download.windows.cta': 'Baixar para Windows',
+        'download.linux.title': 'Linux',
+        'download.linux.body':
+            'Pacote Debian <code>CodeForge-0.3.5-linux-amd64.deb</code>, ou o <code>tar.gz</code> e o zip portáteis.',
+        'download.linux.cta': 'Baixar para Linux',
+        'download.macos.title': 'macOS',
+        'download.macos.body':
+            'Imagem <code>CodeForge-0.3.5-darwin-arm64.dmg</code> para Apple Silicon, ou <code>CodeForge-0.3.5-darwin-x64.dmg</code> para Intel. Arraste <code>CodeForge.app</code> para Aplicativos.',
+        'download.macos.cta': 'Baixar para macOS',
         'download.source.body':
             'Clone o repositório, compile a extensão e, se quiser o ambiente completo, prepare o Code-OSS.',
         'download.source.cta': 'Ver no GitHub',
         'download.unsigned':
-            'O instalador do Windows ainda não está assinado. O SmartScreen pode pedir confirmação antes de executar. <a href="./code-signing.html">Política de assinatura de código</a> · <a href="./privacy.html">Política de privacidade</a>',
+            'O instalador do Windows ainda não está assinado. O SmartScreen pode pedir confirmação antes de executar. O app do macOS também não está assinado; o Gatekeeper pode pedir confirmação com botão direito → Abrir. <a href="./code-signing.html">Política de assinatura de código</a> · <a href="./privacy.html">Política de privacidade</a>',
         'footer.learn': 'Aprender',
         'footer.signing': 'Política de assinatura de código',
         'footer.privacy': 'Política de privacidade',
@@ -132,10 +136,14 @@ const I18N = {
         'guide.title': 'Da instalação até os testes passarem.',
         'guide.lead':
             'O CodeForge não pede uma conta. Pede um modelo e um projeto. O resto é o ciclo: ler, editar, executar e verificar.',
-        'guide.1.title': '1. Instalar no Windows',
+        'guide.1.title': '1. Instalar',
         'guide.1.a': 'Abra a <a href="https://github.com/Kortexio/CodeForge/releases/latest">última versão</a>.',
-        'guide.1.b': 'Baixe <code>CodeForge-Setup-0.3.5-win32-x64.exe</code> ou o zip portátil.',
-        'guide.1.c': 'A instalação por usuário fica em <code>%LOCALAPPDATA%\\Programs\\CodeForge</code>.',
+        'guide.1.b':
+            'Windows: baixe <code>CodeForge-Setup-0.3.5-win32-x64.exe</code> ou o zip portátil. A instalação por usuário fica em <code>%LOCALAPPDATA%\\Programs\\CodeForge</code>.',
+        'guide.1.c':
+            'Linux: instale <code>CodeForge-0.3.5-linux-amd64.deb</code> com <code>sudo apt install ./CodeForge-0.3.5-linux-amd64.deb</code>, ou extraia o arquivo portátil e execute <code>./codeforge</code>.',
+        'guide.1.d':
+            'macOS: abra <code>CodeForge-0.3.5-darwin-arm64.dmg</code> ou <code>CodeForge-0.3.5-darwin-x64.dmg</code> e arraste <code>CodeForge.app</code> para Aplicativos. Se o Gatekeeper bloquear o primeiro arranque, use o botão direito e escolha Abrir.',
         'guide.2.title': '2. Conectar um modelo',
         'guide.2.a': 'Abra Configurações → IA.',
         'guide.2.b':
@@ -245,11 +253,11 @@ const I18N = {
         'nav.cta': 'Download',
         'nav.menu': 'Menu',
         'lang.label': 'Language',
-        'hero.kicker': 'Open source · MIT · Windows',
+        'hero.kicker': 'Open source · MIT · Windows · Linux · macOS',
         'hero.title': 'The model alone does not finish the job.',
         'hero.lead':
             'Cursor, Codex, and OpenCode look strong because the model works inside an engineering loop: read, edit, run, verify. A model that is not frontier, on its own, loses that loop. CodeForge is the harness around the model. It strengthens the model. It makes every round count. The harness stops hallucination from closing the job: an invented file, result, or “done” does not stand without the tools and the tests.',
-        'hero.download': 'Download for Windows',
+        'hero.download': 'Download',
         'hero.learn': 'Start learning',
         'hero.meta1': 'Your models. Your machine.',
         'hero.meta2': 'Cloud or a gaming GPU.',
@@ -318,7 +326,7 @@ const I18N = {
         'learn.lead': 'Install, point at a model, let Agent work. The full guide is on the Learn page.',
         'learn.1.title': 'Install',
         'learn.1.body':
-            'Download the Windows installer. Setup is per user, with a Start Menu entry and an uninstaller.',
+            'Download the Windows installer, the Linux .deb, or the macOS disk image from the latest release.',
         'learn.2.title': 'Connect the model',
         'learn.2.body':
             'In Settings → AI, point at llama.cpp, Ollama, LM Studio, vLLM, or a cloud API. Choose the model.',
@@ -335,21 +343,24 @@ const I18N = {
         'proof.2':
             'Headless suite, 2026-12-27, 1 repetition. CS1 100, CS2 90, CS3 100, CS4 15. CS5 and CS6 were not in that run.',
         'download.title': 'Download CodeForge.',
-        'download.lead': 'Free. MIT. Windows. No paid plan and no required account.',
-        'download.installer.title': 'Installer',
-        'download.installer.body':
-            '<code>CodeForge-Setup-0.3.5-win32-x64.exe</code>. Start Menu, optional PATH, uninstaller.',
-        'download.installer.cta': 'Get the installer',
-        'download.portable.title': 'Portable',
-        'download.portable.body':
-            'The zip <code>CodeForge-0.3.5-win32-x64.zip</code>. Extract it and open <code>CodeForge.exe</code>.',
-        'download.portable.cta': 'Get the zip',
-        'download.source.title': 'Source',
+        'download.lead': 'Free. MIT. Windows, Linux, and macOS. No paid plan and no required account.',
+        'download.windows.title': 'Windows',
+        'download.windows.body':
+            'Installer <code>CodeForge-Setup-0.3.5-win32-x64.exe</code>, or the zip <code>CodeForge-0.3.5-win32-x64.zip</code>.',
+        'download.windows.cta': 'Get Windows',
+        'download.linux.title': 'Linux',
+        'download.linux.body':
+            'Debian package <code>CodeForge-0.3.5-linux-amd64.deb</code>, or the portable <code>tar.gz</code> and zip.',
+        'download.linux.cta': 'Get Linux',
+        'download.macos.title': 'macOS',
+        'download.macos.body':
+            'Disk image <code>CodeForge-0.3.5-darwin-arm64.dmg</code> for Apple Silicon, or <code>CodeForge-0.3.5-darwin-x64.dmg</code> for Intel. Drag <code>CodeForge.app</code> to Applications.',
+        'download.macos.cta': 'Get macOS',
         'download.source.body':
             'Clone the repository, build the extension, and, if you want the full IDE, prepare Code-OSS.',
         'download.source.cta': 'View on GitHub',
         'download.unsigned':
-            'The Windows installer is unsigned. SmartScreen may ask you to confirm before it runs. <a href="./code-signing.html">Code signing policy</a> · <a href="./privacy.html">Privacy policy</a>',
+            'The Windows installer is unsigned. SmartScreen may ask you to confirm before it runs. The macOS app is unsigned too; Gatekeeper may ask you to confirm with right-click → Open. <a href="./code-signing.html">Code signing policy</a> · <a href="./privacy.html">Privacy policy</a>',
         'footer.learn': 'Learn',
         'footer.signing': 'Code signing policy',
         'footer.privacy': 'Privacy policy',
@@ -359,10 +370,14 @@ const I18N = {
         'guide.title': 'From download to the first green check.',
         'guide.lead':
             'CodeForge does not ask for an account. It asks for a model and a project. The rest is the loop: read, edit, run, verify.',
-        'guide.1.title': '1. Install on Windows',
+        'guide.1.title': '1. Install',
         'guide.1.a': 'Open the <a href="https://github.com/Kortexio/CodeForge/releases/latest">latest release</a>.',
-        'guide.1.b': 'Download <code>CodeForge-Setup-0.3.5-win32-x64.exe</code> or the portable zip.',
-        'guide.1.c': 'Per-user install lands in <code>%LOCALAPPDATA%\\Programs\\CodeForge</code>.',
+        'guide.1.b':
+            'Windows: download <code>CodeForge-Setup-0.3.5-win32-x64.exe</code> or the portable zip. Per-user install lands in <code>%LOCALAPPDATA%\\Programs\\CodeForge</code>.',
+        'guide.1.c':
+            'Linux: install <code>CodeForge-0.3.5-linux-amd64.deb</code> with <code>sudo apt install ./CodeForge-0.3.5-linux-amd64.deb</code>, or extract the portable archive and run <code>./codeforge</code>.',
+        'guide.1.d':
+            'macOS: open <code>CodeForge-0.3.5-darwin-arm64.dmg</code> or <code>CodeForge-0.3.5-darwin-x64.dmg</code> and drag <code>CodeForge.app</code> to Applications. If Gatekeeper blocks the first launch, right-click the app and choose Open.',
         'guide.2.title': '2. Connect a model',
         'guide.2.a': 'Open Settings → AI.',
         'guide.2.b':

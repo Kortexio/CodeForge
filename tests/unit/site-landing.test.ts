@@ -41,12 +41,17 @@ describe('CodeForge public site', () => {
         expect(html).toMatch(/href="\.\/aprender\.html"/);
         expect(html).toMatch(/id="download"/);
         expect(html).toMatch(/CodeForge-Setup-0\.3\.5-win32-x64\.exe/);
+        expect(html).toMatch(/CodeForge-0\.3\.5-linux-amd64\.deb/);
+        expect(html).toMatch(/CodeForge-0\.3\.5-darwin-arm64\.dmg/);
+        expect(html).toMatch(/CodeForge-0\.3\.5-darwin-x64\.dmg/);
         expect(html).toMatch(/data-lang="en" aria-pressed="true"/);
         expect(html.indexOf('data-lang="en"')).toBeLessThan(html.indexOf('data-lang="pt"'));
         expect(html).toMatch(/href="\.\/code-signing\.html"/);
         expect(html).toMatch(/href="\.\/privacy\.html"/);
         expect(html).toMatch(/Code signing policy/);
         expect(html).toMatch(/Windows installer is unsigned/);
+        expect(html).toMatch(/macOS app is unsigned/);
+        expect(html).toMatch(/Windows, Linux, and macOS/);
         expect(html).not.toMatch(/The model is not the product/);
         expect(html).not.toMatch(/installers are code-signed/i);
     });

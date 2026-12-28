@@ -10,7 +10,7 @@ Built on [Code-OSS](https://github.com/microsoft/vscode). Your models. Your mach
 
 <p>
   <a href="https://kortexio.github.io/CodeForge/"><strong>Website →</strong></a>
-  · <a href="https://github.com/Kortexio/CodeForge/releases/latest">Download for Windows</a>
+  · <a href="https://github.com/Kortexio/CodeForge/releases/latest">Download</a>
   · <a href="docs/releases/v0.3.5.md">v0.3.5 notes</a>
 </p>
 
@@ -71,7 +71,7 @@ node benchmarks/bench.mjs run T2 --label smoke --model qwen4-35b-a3b-gsq-rco-iq3
 ## Install
 
 1. Open **[Releases](https://github.com/Kortexio/CodeForge/releases/latest)**
-2. Download the Windows installer or the Linux `.deb`
+2. Download the Windows installer, the Linux `.deb`, or the macOS `.dmg`
 3. Install → Settings → AI → your endpoint → pick a model → **Agent**
 
 ### Windows
@@ -85,6 +85,13 @@ node benchmarks/bench.mjs run T2 --label smoke --model qwen4-35b-a3b-gsq-rco-iq3
 
 - Debian/Ubuntu: `sudo apt install ./CodeForge-*-linux-amd64.deb`
 - Portable: extract `CodeForge-*-linux-x64.tar.gz` or the zip and run `./codeforge`
+
+### macOS
+
+- Apple Silicon: open `CodeForge-*-darwin-arm64.dmg` and drag `CodeForge.app` to Applications
+- Intel: open `CodeForge-*-darwin-x64.dmg` and drag `CodeForge.app` to Applications
+- Portable zip: extract `CodeForge-*-darwin-arm64.zip` or `CodeForge-*-darwin-x64.zip` and open `CodeForge.app`
+- The current macOS build is unsigned. Gatekeeper may block the first launch; right-click `CodeForge.app` and choose Open.
 
 ---
 

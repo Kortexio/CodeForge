@@ -27,9 +27,9 @@ Do not ship with stubs, fake Pass results, or intent enrichers.
 ## Publish
 
 - Tag `v<version>` only after the notes and version bumps are on `master`.
-- GitHub Release assets: `CodeForge-Setup-<ver>-win32-x64.exe`, `CodeForge-<ver>-win32-x64.zip`, `CodeForge-<ver>-linux-amd64.deb`, `CodeForge-<ver>-linux-x64.tar.gz`, `CodeForge-<ver>-linux-x64.zip`, `DISTRIBUTION.txt`, `README.txt`, `README-linux.txt`.
+- GitHub Release assets: `CodeForge-Setup-<ver>-win32-x64.exe`, `CodeForge-<ver>-win32-x64.zip`, `CodeForge-<ver>-linux-amd64.deb`, `CodeForge-<ver>-linux-x64.tar.gz`, `CodeForge-<ver>-linux-x64.zip`, `CodeForge-<ver>-darwin-arm64.dmg`, `CodeForge-<ver>-darwin-arm64.zip`, `CodeForge-<ver>-darwin-x64.dmg`, `CodeForge-<ver>-darwin-x64.zip`, `DISTRIBUTION.txt`, `README.txt`, `README-linux.txt`, `README-macos-arm64.txt`, `README-macos-x64.txt`.
 - Do not announce a version whose GitHub Release is missing.
-- A push to `master` also runs `.github/workflows/release.yml`, which rebuilds Windows and Linux assets for the current `package.json` version. Publish waits for both jobs.
+- A push to `master` also runs `.github/workflows/release.yml`, which rebuilds Windows, Linux, and macOS assets for the current `package.json` version. Publish waits for every job.
 
 ## Update channel
 

@@ -13,7 +13,7 @@ CodeForge/
 ├── extensions/codeforge/        # AI sidebar + full AI platform (source of truth)
 └── scripts/
     ├── setup-vscode.mjs         # clone + brand + patches + npm install
-    ├── apply-branding.mjs       # product.json branding + Windows/Linux icons
+    ├── apply-branding.mjs       # product.json branding + Windows/Linux/macOS icons
     ├── apply-vscode-patches.mjs # VS 2026 toolchain recognition, etc.
     ├── sync-builtin-extension.mjs
     ├── bundle-bench-runtime.mjs # Playwright + Chromium into the packaged extension
@@ -162,6 +162,30 @@ Outputs:
 The `.deb` installs `codeforge` under `/usr/share/codeforge` and does not register a third-party apt repository. Branding overlays live in [`build/linux/`](../build/linux/).
 
 Script reference: [`scripts/package-linux.mjs`](../scripts/package-linux.mjs), [`scripts/build-deb-linux.mjs`](../scripts/build-deb-linux.mjs), [`scripts/smoke-linux-package.mjs`](../scripts/smoke-linux-package.mjs).
+
+## Installable product (macOS)
+
+Build on macOS. The target architecture must match the host: Apple Silicon builds `arm64`, Intel builds `x64`.
+
+```bash
+# Full pipeline (CodeForge.app + zip + dmg)
+npm run vscode:package:mac -- --arm64
+npm run vscode:package:mac -- --x64
+```
+
+Requires `ditto` and `hdiutil`.
+
+Outputs:
+
+| Artifact | Location |
+|----------|----------|
+| **Installer (primary)** | `dist/codeforge-darwin-<arch>/CodeForge-<ver>-darwin-<arch>.dmg` |
+| App bundle | `VSCode-darwin-<arch>/CodeForge.app` |
+| ZIP | `dist/codeforge-darwin-<arch>/CodeForge-<ver>-darwin-<arch>.zip` |
+
+Open the `.dmg` and drag `CodeForge.app` to Applications. The current build is unsigned, so Gatekeeper may require right-click → Open on first launch. The branded icon is [`resources/icons/mac/code.icns`](../resources/icons/mac/code.icns).
+
+Script reference: [`scripts/package-macos.mjs`](../scripts/package-macos.mjs), [`scripts/smoke-macos-package.mjs`](../scripts/smoke-macos-package.mjs), [`scripts/build-mac-icns.mjs`](../scripts/build-mac-icns.mjs).
 
 ## Notes
 
