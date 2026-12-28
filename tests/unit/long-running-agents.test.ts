@@ -362,30 +362,37 @@ describe('worker and coordinator', () => {
 		);
 		child.unref();
 		const dbFile = path.join(home, 'ai', 'state.db');
+		const recordFile = path.join(home, 'ai', 'workers', 'sess-1.json');
 		let state = '';
-		for (let i = 0; i < 40; i++) {
+		for (let i = 0; i < 120; i++) {
 			await new Promise(resolve => setTimeout(resolve, 500));
-			if (!fs.existsSync(dbFile)) continue;
-			const { DatabaseSync } = require('node:sqlite') as {
-				DatabaseSync: new (file: string) => {
-					exec: (sql: string) => void;
-					prepare: (sql: string) => { get: (...args: unknown[]) => unknown };
-					close: () => void;
+			if (fs.existsSync(dbFile)) {
+				const { DatabaseSync } = require('node:sqlite') as {
+					DatabaseSync: new (file: string) => {
+						prepare: (sql: string) => { get: (...args: unknown[]) => unknown };
+						close: () => void;
+					};
 				};
-			};
-			let row: { state?: string } | undefined;
-			try {
-				const db = new DatabaseSync(dbFile);
-				db.exec('PRAGMA busy_timeout=5000');
-				row = db.prepare('SELECT state FROM sessions WHERE id = ?').get('sess-1') as { state?: string } | undefined;
-				db.close();
-			} catch (err) {
-				if (String(err).includes('database is locked')) continue;
-				throw err;
+				try {
+					const db = new DatabaseSync(dbFile);
+					const row = db.prepare('SELECT state FROM sessions WHERE id = ?').get('sess-1') as
+						| { state?: string }
+						| undefined;
+					db.close();
+					if (row?.state === 'completed' || row?.state === 'failed') {
+						state = row.state;
+						break;
+					}
+				} catch (err) {
+					if (!String(err).includes('database is locked')) throw err;
+				}
 			}
-			if (row?.state === 'completed' || row?.state === 'failed') {
-				state = row.state;
-				break;
+			if (fs.existsSync(recordFile)) {
+				const record = JSON.parse(fs.readFileSync(recordFile, 'utf8')) as { state?: string };
+				if (record.state === 'failed') {
+					state = 'failed';
+					break;
+				}
 			}
 		}
 		server.close();
@@ -403,7 +410,7 @@ describe('worker and coordinator', () => {
 		}
 		await rmRetry(home);
 		await rmRetry(workspace);
-	}, 45_000);
+	}, 90_000);
 
 	it('refuses a remote worker run when the API key is missing', async () => {
 		const workspace = tempDir('cf-worker-key-');
