@@ -368,13 +368,21 @@ describe('worker and coordinator', () => {
 			if (!fs.existsSync(dbFile)) continue;
 			const { DatabaseSync } = require('node:sqlite') as {
 				DatabaseSync: new (file: string) => {
+					exec: (sql: string) => void;
 					prepare: (sql: string) => { get: (...args: unknown[]) => unknown };
 					close: () => void;
 				};
 			};
-			const db = new DatabaseSync(dbFile);
-			const row = db.prepare('SELECT state FROM sessions WHERE id = ?').get('sess-1') as { state?: string } | undefined;
-			db.close();
+			let row: { state?: string } | undefined;
+			try {
+				const db = new DatabaseSync(dbFile);
+				db.exec('PRAGMA busy_timeout=5000');
+				row = db.prepare('SELECT state FROM sessions WHERE id = ?').get('sess-1') as { state?: string } | undefined;
+				db.close();
+			} catch (err) {
+				if (String(err).includes('database is locked')) continue;
+				throw err;
+			}
 			if (row?.state === 'completed' || row?.state === 'failed') {
 				state = row.state;
 				break;

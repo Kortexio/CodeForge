@@ -153,12 +153,13 @@ describe('acceptance gate in the Agent loop', () => {
 
 	it('sends the first Agent request before start tests finish', async () => {
 		const startedRel = 'oracle-started-at';
+		const finishedRel = 'oracle-finished-at';
 		let firstCallAt = 0;
 		const result = await runLoop({
 			files: {
 				...PASSING_NODE,
 				'gate-start.js':
-					"require('fs').writeFileSync('oracle-started-at', String(Date.now()));\nconst end = Date.now() + 2000;\nwhile (Date.now() < end);\n",
+					"const fs = require('fs');\nfs.writeFileSync('oracle-started-at', String(Date.now()));\nconst end = Date.now() + 4000;\nwhile (Date.now() < end);\nfs.writeFileSync('oracle-finished-at', String(Date.now()));\n",
 				'.CodeForge/oracle.json': JSON.stringify({
 					commands: ['node gate-start.js'],
 				}),
@@ -175,15 +176,17 @@ describe('acceptance gate in the Agent loop', () => {
 			maxSteps: 8,
 		});
 		const startedPath = path.join(result.workspaceRoot, startedRel);
-		const deadline = Date.now() + 8_000;
-		while (!fs.existsSync(startedPath) && Date.now() < deadline) {
+		const finishedPath = path.join(result.workspaceRoot, finishedRel);
+		const deadline = Date.now() + 10_000;
+		while ((!fs.existsSync(startedPath) || !fs.existsSync(finishedPath)) && Date.now() < deadline) {
 			await new Promise(resolve => setTimeout(resolve, 50));
 		}
 		expect(fs.existsSync(startedPath)).toBe(true);
-		const oracleStartedAt = Number(fs.readFileSync(startedPath, 'utf8'));
+		expect(fs.existsSync(finishedPath)).toBe(true);
+		const oracleFinishedAt = Number(fs.readFileSync(finishedPath, 'utf8'));
 		expect(firstCallAt).toBeGreaterThan(0);
-		// A blocking start-test run would push the first request past the 2s command.
-		expect(firstCallAt).toBeLessThan(oracleStartedAt + 2000);
+		// A blocking start-test run would push the first request until after the command ends.
+		expect(firstCallAt).toBeLessThan(oracleFinishedAt);
 		expect(result.files.get('src/a.js')).toBe('module.exports = 1;\n');
 		const blob = result.requests.map(r => JSON.stringify(r.body.messages ?? [])).join('\n');
 		expect(blob).toMatch(/production path/);
