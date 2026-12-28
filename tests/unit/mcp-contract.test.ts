@@ -37,7 +37,7 @@ function server(partial: Partial<McpServerConfig> & Pick<McpServerConfig, 'id'>)
 }
 
 describe('MCP catalog default', () => {
-	const root = path.join('C:', 'work', 'Teste');
+	const root = path.resolve('/work/Teste');
 
 	it('loads the user catalog unless the setting is stored false', () => {
 		expect(includeUserCatalog(undefined)).toBe(true);
@@ -119,7 +119,7 @@ describe('MCP tool names', () => {
 });
 
 describe('MCP catalog path gate', () => {
-	const root = path.join('C:', 'work', 'Repo');
+	const root = path.resolve('/work/Repo');
 
 	it('refuses edit and read of mcp.json and leaves schema files alone', () => {
 		expect(
