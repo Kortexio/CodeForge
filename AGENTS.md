@@ -84,8 +84,6 @@ npm run vscode:package:win  # Windows installer/portable packaging
 | `resources/` | Icons, branding assets. |
 | `tools/`, `build/`, `dist/` | Tooling and build output. |
 | `product.json` | Product identity/branding for the fork. |
-| `CodeForge.sln` | Solution file for the C# side of the workspace. |
-| `BLUEPRINT-02-*.md` | Design blueprint — consult before architectural changes. |
 | `CONTRIBUTING.md` | Contribution rules; read before opening PR-shaped changes. |
 
 Generated/ignored: `node_modules/`, `.cache/`, `.vs/`, `coverage/`, `test-results/`, `dist/`, `compile-out.txt`. Never edit these.
@@ -107,7 +105,7 @@ Generated/ignored: `node_modules/`, `.cache/`, `.vs/`, `coverage/`, `test-result
 - Do keep the extension and the IDE shell in sync — a harness change may need `npm run vscode:sync-ext` to be visible in the IDE.
 - Do preserve failure honesty: stuck, truncated, timeout, and non-zero-exit verification must surface as failures.
 - Do treat model-specific behavior as *per-model profiles* (Qwen, DeepSeek, Llama, Gemma, Mistral, Harmony) rather than global special cases.
-- Do read `CONTRIBUTING.md` and the blueprint doc before structural changes.
+- Do read `CONTRIBUTING.md` before structural changes.
 - Do make small, reviewable diffs; the diff is the review artifact.
 - Do check whether a script already exists in `scripts/` before writing a new one.
 

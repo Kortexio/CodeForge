@@ -1,6 +1,6 @@
 # Release checklist
 
-Do not ship with stubs, fake Pass results, or intent enrichers (see `.cursor/rules/`).
+Do not ship with stubs, fake Pass results, or intent enrichers.
 
 ## Before tagging
 

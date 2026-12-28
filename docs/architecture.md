@@ -4,7 +4,7 @@
 
 CodeForge is an AI-native code editor built on Code-OSS with a fully embedded AI platform. The architecture follows the principle of **one product, one installation** — all AI capabilities live in the built-in extension `extensions/codeforge/`.
 
-> **Source of truth:** the shipped IDE runs only `extensions/codeforge/`. The legacy `src/` tree is frozen and scheduled for removal; do not add features there.
+> **Source of truth:** the shipped IDE runs only `extensions/codeforge/`.
 
 ## Core Principles
 

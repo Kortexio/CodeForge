@@ -204,7 +204,7 @@ npm run vscode:compile    # first time is slow
 npm run vscode:dev        # launch with the AI sidebar
 ```
 
-More: [docs/code-oss-integration.md](docs/code-oss-integration.md) · [benchmarks/README.md](benchmarks/README.md) · [HEURISTICS.md](extensions/codeforge/HEURISTICS.md).
+More: [docs/code-oss-integration.md](docs/code-oss-integration.md) · [benchmarks/README.md](benchmarks/README.md) · [docs/architecture.md](docs/architecture.md).
 
 ---
 
@@ -213,7 +213,7 @@ More: [docs/code-oss-integration.md](docs/code-oss-integration.md) · [benchmark
 ```
 extensions/codeforge/     # AI platform — loop, profiles, oracle, chat, Agents bridge
 benchmarks/               # Headless suite + optional Aider / OpenHands baselines
-docs/                     # Releases, integration, design notes
+docs/                     # Releases, integration, architecture
 scripts/                  # Code-OSS setup / package / sync
 ```
 

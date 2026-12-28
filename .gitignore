@@ -20,6 +20,10 @@ VSCode-linux-*/
 .vscode/
 .vs/
 .idea/
+.cursor/
+
+# Generated source maps
+*.map
 *.swp
 *.swo
 *~

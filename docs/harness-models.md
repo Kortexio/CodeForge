@@ -14,7 +14,7 @@ The harness classifies models from **protocol evidence**, not from the model nam
 5. **Full calibrate** (Settings → Benchmark, or Command Palette → Calibrate Model Profiles).
    - Suite: packaged `resources/calibrate-bench/` (T2, T4, CS2, CS3).
    - Output: `weak` vs `strong` knobs under `~/.CodeForge/ai/model-profiles/<server>/<model>/`.
-6. **Optional revise harness** — Propose–Probe–Compose keeps a candidate only when T2 and T4 improve (see `HEURISTICS.md`).
+6. **Optional revise harness** — Propose–Probe–Compose keeps a candidate only when T2 and T4 improve.
 
 ## What the harness measures
 
