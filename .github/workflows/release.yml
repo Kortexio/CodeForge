@@ -181,6 +181,12 @@ jobs:
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24.22.0'
+
       - name: Download Windows artifacts
         uses: actions/download-artifact@v4
         with:
@@ -206,18 +212,9 @@ jobs:
           path: artifacts/macos-x64
 
       - name: Refresh GitHub Release assets
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: ${{ needs.windows.outputs.release_tag }}
-          files: |
-            artifacts/windows/*
-            artifacts/linux/*
-            artifacts/macos-arm64/*
-            artifacts/macos-x64/*
-          draft: false
-          # Keep curated notes when refreshing the same tag from master.
-          generate_release_notes: ${{ github.ref_type == 'tag' }}
-          fail_on_unmatched_files: true
-          make_latest: true
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          # Keep curated notes when refreshing the same tag from master.
+          GENERATE_RELEASE_NOTES: ${{ github.ref_type == 'tag' }}
+        run: node scripts/publish-github-release.mjs --tag "${{ needs.windows.outputs.release_tag }}" --artifacts artifacts

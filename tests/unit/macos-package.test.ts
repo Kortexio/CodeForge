@@ -103,6 +103,8 @@ describe('macOS packaging contract', () => {
 		expect(workflow).toMatch(/macos-latest/);
 		expect(workflow).toMatch(/macos-15-intel/);
 		expect(workflow).toMatch(/\*\.dmg/);
+		expect(workflow).toMatch(/scripts\/publish-github-release\.mjs/);
+		expect(workflow).not.toMatch(/softprops\/action-gh-release/);
 		expect(workflow).not.toMatch(/needs:\s*\[windows,\s*linux\]/);
 	});
 

@@ -193,3 +193,4 @@ Script reference: [`scripts/package-macos.mjs`](../scripts/package-macos.mjs), [
 - Do **not** use `--ignore-scripts` for vscode install — native modules must build.
 - First Windows package can take **30–90+ minutes** (Electron download, minify, extensions).
 - Version for the installer comes from root `package.json`, not from `product.json`.
+- GitHub Release assets are published by [`scripts/publish-github-release.mjs`](../scripts/publish-github-release.mjs): one file at a time, `--clobber`, timeout, and retries.

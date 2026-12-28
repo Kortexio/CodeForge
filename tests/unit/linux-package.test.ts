@@ -103,6 +103,8 @@ describe('Linux packaging contract', () => {
 		expect(workflow).toMatch(/needs:\s*\[windows,\s*linux,\s*macos\]/);
 		expect(workflow).toMatch(/linux-amd64\.deb|\*\.deb/);
 		expect(workflow).toMatch(/README-linux\.txt|\*\.txt/);
+		expect(workflow).toMatch(/scripts\/publish-github-release\.mjs/);
+		expect(workflow).not.toMatch(/softprops\/action-gh-release/);
 		expect(workflow).not.toMatch(/needs:\s*\[windows\]/);
 	});
 
