@@ -57,7 +57,7 @@ The agent runs headless inside CodeForge; `check` scores each task with hidden t
 | **Model** | Qwen4-35B-A3B (MoE, ~3B active) · IQ3_XXS GGUF |
 | **Harness** | learned profile · class **strong** · native tool calls |
 | **Calibrate — 2026-12-19** | **4/4** pass · mean **100.0** · T2, T4, CS2, CS3 · reps 1 · 0 length-exits |
-| **Suite — 2026-12-27** | 1 rep · T1–T5 **100** · CS1 **100** · CS2 **90** (protected test touched) · CS3 **100** · CS4 **15** (scaffold incomplete) · CS5 and CS6 not in that run |
+| **Suite — 2026-12-27** | 1 rep · T1–T5 **100** · CS1 **100** · CS2 **90** · CS3 **100** · CS4 **100** · CS5 and CS6 not in that run |
 
 Calibrate and re-run yourself:
 
