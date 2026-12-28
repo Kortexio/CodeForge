@@ -88,12 +88,22 @@ function linuxBwrapArgs(cwd: string, command: string): string[] {
 	return args;
 }
 
+function sandboxPath(target: string): string {
+	try {
+		return fs.realpathSync(target);
+	} catch {
+		return path.resolve(target);
+	}
+}
+
 function macosProfile(cwd: string): string {
-	const escaped = cwd.replace(/\\/g, '\\\\').replace(/"/g, '\\"');
+	const escaped = sandboxPath(cwd).replace(/\\/g, '\\\\').replace(/"/g, '\\"');
 	return [
 		'(version 1)',
 		'(deny default)',
 		'(allow process*)',
+		'(allow process-exec)',
+		'(allow process-fork)',
 		'(allow sysctl*)',
 		'(allow mach*)',
 		'(allow signal)',
@@ -103,6 +113,7 @@ function macosProfile(cwd: string): string {
 		'(allow file-write* (subpath "/tmp"))',
 		'(allow file-write* (subpath "/private/tmp"))',
 		'(allow file-write-data (literal "/dev/null"))',
+		'(allow file-write-data (literal "/dev/tty"))',
 	].join('\n');
 }
 
@@ -439,7 +450,7 @@ export async function runIsolatedJail(
 						: `no file jail for ${process.platform}`
 		);
 	}
-	const cwd = path.resolve(opts.cwd);
+	const cwd = process.platform === 'darwin' ? sandboxPath(opts.cwd) : path.resolve(opts.cwd);
 	if (process.platform === 'linux') {
 		return spawnOnce('bwrap', linuxBwrapArgs(cwd, opts.command), { cwd, env, windowsHide: true }, 'isolated', opts);
 	}
