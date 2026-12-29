@@ -121,7 +121,7 @@ describe('plan in place', () => {
 			sessionId: 'sess-a',
 			script: [reply({ content: 'blocked: scripted test stops here' })],
 		});
-		expect(JSON.stringify(same.requests[0].body.messages?.[0])).toContain(`Plan id: ${id}`);
+		expect(JSON.stringify(same.requests[0].body.messages)).toContain(`Plan id: ${id}`);
 
 		const other = await runLoop({
 			workspaceRoot: seed.workspaceRoot,
@@ -132,7 +132,7 @@ describe('plan in place', () => {
 			sessionId: 'sess-b',
 			script: [reply({ content: 'blocked: scripted test stops here' })],
 		});
-		expect(JSON.stringify(other.requests[0].body.messages?.[0])).not.toContain(`Plan id: ${id}`);
+		expect(JSON.stringify(other.requests[0].body.messages)).not.toContain(`Plan id: ${id}`);
 	});
 
 	it('a write outside the item paths does not mark a path-less item done', async () => {

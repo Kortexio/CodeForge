@@ -55,9 +55,7 @@ import {
 	formatReadLedger,
 	midCompactMessages,
 	normalizeToolProtocolHistory,
-	safeMidCompactTailStart,
 	recentToolsForCompaction,
-	sameToolResultText,
 	softCompactToolResults,
 	toWireToolArguments,
 } from './toolHistory';
@@ -70,12 +68,10 @@ import {
 } from './protocolHistory';
 import { foldLegacySteerMessages, remapLegacyTurns } from '../sessions/legacySteer';
 import {
-	applySoftThinkSwitch,
 	llmSamplingOptions,
 	shouldDisableThinking,
 	shouldEnableThinking,
 	splitThinkContent,
-	stripReasoningFromMessages,
 	stripThinkBlocks,
 	toolAwareMaxTokens,
 	visibleToolRoundText,
@@ -130,11 +126,7 @@ import {
 import { assistedDecision } from '../policy/assistedApproval';
 import { isBlockedCommand } from '../sandbox/runtime';
 import { runReviewPipeline } from './reviewPipeline';
-import {
-	retrieveSnippets,
-	formatRetrievedBlock,
-	ensureWorkspaceIndex,
-} from '../intelligence/workspaceIndex';
+import { retrieveSnippets, formatRetrievedBlock, ensureWorkspaceIndex } from '../intelligence/workspaceIndex';
 import { getGovernanceStore } from '../governance/governanceStore';
 import { GuardrailSession } from '../governance/guardrailEngine';
 import { decideGates, enabledGates, getGateRegistry, type GateSession } from '../governance/gateRegistry';
@@ -142,18 +134,10 @@ import { getSkillsRules, skillsMatchingHints } from '../skills/skillsRulesLoader
 import { formatAlwaysApplyDiskRules } from '../settings/appliedCatalog';
 import { applyGoalToTask } from '../sessions/sessionGoal';
 import { findCustomAgent } from './customAgents';
-import {
-	buildForcedSkillSection,
-	formatSkillCatalogForTool,
-	resolveSkillBody,
-} from '../skills/skillCatalog';
+import { buildForcedSkillSection, formatSkillCatalogForTool, resolveSkillBody } from '../skills/skillCatalog';
 import { runAgentHooks } from '../hooks/hooksRunner';
 import { getSessionWikiStore } from '../memory/sessionWiki';
-import {
-	learnFromShellFailure,
-	learnFromShellSuccess,
-	isShellNoiseFailure,
-} from '../memory/extendedMemory';
+import { learnFromShellFailure, learnFromShellSuccess, isShellNoiseFailure } from '../memory/extendedMemory';
 import { getProjectWikiStore } from '../memory/projectWiki';
 import {
 	discoverStatusRefs,
@@ -182,20 +166,10 @@ import {
 	grantComputerTurn,
 	isComputerTool,
 } from '../computer/guard';
-import {
-	describeSystemCall,
-	isSystemTool,
-	isWindowsAdminTool,
-	systemToolApproval,
-} from '../system/actions';
+import { describeSystemCall, isSystemTool, isWindowsAdminTool, systemToolApproval } from '../system/actions';
 import { runSystemTool } from '../system/systemTools';
 import { webDownload } from '../system/download';
-import {
-	attachEvidenceToLastToolResult,
-	buildKnowledgeMarkdown,
-	knowledgePrefetchEnabled,
-	retrieveQueryForTask,
-} from './knowledgePrefetch';
+import { buildKnowledgeMarkdown, knowledgePrefetchEnabled, retrieveQueryForTask } from './knowledgePrefetch';
 import { toolActivityPath, toolActivityTarget } from './activityUi';
 import {
 	NO_VERIFICATION_NOTE,
@@ -273,8 +247,6 @@ import {
 import { clipData, clipToolOutput } from './clip';
 import {
 	buildCompactionPrompt,
-	COMPACTION_NUDGE,
-	formatCheckpointUserMessage,
 	formatVerificationLedger,
 	looksLikeStructuredSummary,
 	stripCheckpointForChat,
@@ -283,8 +255,14 @@ import {
 } from './structuredCompaction';
 import { formatWorkRecordsForPrompt, recordDigest, saveWorkRecord } from './workRecords';
 import { appendTranscript, transcriptPath, transcriptUsageBlock } from './transcriptLog';
-import { formatEditorTurnContext, formatEnvironmentForPrompt, formatMcpHint, mcpDescriptorsDir, type EditorTurnContext } from './environmentContext';
-import { searchSessions, sessionsInWorkspace, setSessionTldr, stateDbEnabled } from '../storage/stateDb';
+import {
+	formatEditorTurnContext,
+	formatEnvironmentForPrompt,
+	formatMcpHint,
+	mcpDescriptorsDir,
+	type EditorTurnContext,
+} from './environmentContext';
+import { searchSessions, setSessionTldr, stateDbEnabled } from '../storage/stateDb';
 import { fitMemoryBlocks, memoryBlocksCharBudget } from './memoryBudget';
 import { cleanupToolOutputSpill, clipWithSpill } from './toolOutputSpill';
 import {
@@ -299,12 +277,7 @@ import {
 	readCoversWholeFile,
 	wholeReadIntactFor,
 } from './readMemory';
-import {
-	applyReadGateRemedy,
-	createReadGateState,
-	decideEditReadGate,
-	decideWriteReadGate,
-} from './readGate';
+import { applyReadGateRemedy, createReadGateState, decideEditReadGate, decideWriteReadGate } from './readGate';
 import {
 	commandNotFound,
 	detectOracle,
@@ -319,15 +292,29 @@ import {
 } from './oracle';
 import { appendKindLine } from './toolFailureKind';
 import { createExploreCap, EXPLORE_CAP_REFUSAL, exploreCapEnabled } from './exploreCap';
+import { compactTokenThreshold, completionCapForBudget } from './compactThresholds';
+import { readPromptCacheUsage, formatPromptCacheTrace } from './promptCacheUsage';
+import { anthropicSystemBlocks, anthropicToolsWithCache, openAiCompatCacheHints } from './cacheHints';
 import {
-	compactTokenThreshold,
-	midCompactTokenThreshold,
-	softCompactTokenThreshold,
-} from './compactThresholds';
+	asProtocolHistory,
+	compactTailStart,
+	formatVariableTail,
+	historyWithoutSystem,
+	prefixMatches,
+	prefixMode,
+	promptHistoryFromUnknown,
+	rebuildAfterCompact,
+	stampThinkTagOnLastUser,
+	stripThinkSwitchTag,
+	type SessionPromptPrefix,
+} from './sessionPrefix';
 import {
-	createSearchRepeatState,
-	SEARCH_PATH_REPEAT_REFUSAL,
-} from './searchRepeat';
+	outboundMessages,
+	outboundPrefixContinues,
+	snapshotOutboundPrefix,
+	type OutboundPrefixSnapshot,
+} from './outboundPrefix';
+import { createSearchRepeatState, SEARCH_PATH_REPEAT_REFUSAL } from './searchRepeat';
 import { exploreStepBudget, formatSubagentReport } from './exploreMode';
 import { detectWorkspaceStacks, filterToolsForStacks, workspaceHasBuildMarkers } from './stackMarkers';
 import {
@@ -343,7 +330,7 @@ import {
 	toolNamesFor,
 	type AgentPhase,
 } from './toolsets';
-import { agentToolGroups } from './toolPermissions';
+import { agentToolGroups, filterToolsByProfile } from './toolPermissions';
 import {
 	createLoopDetector,
 	hashResult,
@@ -374,11 +361,7 @@ import {
 	writeChecksLock,
 	type ChecksLock,
 } from './experimentLoop';
-import {
-	formatLessonItem,
-	getExtendedLessons,
-	lessonsForCommand,
-} from '../memory/extendedMemory';
+import { formatLessonItem, getExtendedLessons, lessonsForCommand } from '../memory/extendedMemory';
 import { EditJournal, createSubRunJournal, getEditJournal } from './editJournal';
 import { decideGoalClose, judgeRequestsReopen } from './goalEvidence';
 import { releasePathLeases } from './pathLease';
@@ -391,17 +374,18 @@ import { canvasWrite, generateImage, voiceStatus } from './mediaTools';
 
 /** Oracle result plus the cookbook fix for each error code present (only those). */
 export function oracleNote(result: OracleResult, reason: string): string {
-	const hints = result.ok ? [] : getSkillsRules().cookbookHints(result.errors.map(e => e.code)).slice(0, 6);
-	return formatOracleResult(result, reason) + (hints.length ? `\n\nKnown fixes:\n${hints.map(h => `- ${h}`).join('\n')}` : '');
+	const hints = result.ok
+		? []
+		: getSkillsRules()
+				.cookbookHints(result.errors.map(e => e.code))
+				.slice(0, 6);
+	return (
+		formatOracleResult(result, reason) +
+		(hints.length ? `\n\nKnown fixes:\n${hints.map(h => `- ${h}`).join('\n')}` : '')
+	);
 }
 import { applyEdit, bestSimilarScore, closestWindow, numberedExcerpt, readLinePrefixStripped } from './editTool';
-import {
-	applyPatchHunk,
-	mutationSurface,
-	parsePatch,
-	pathsRequiringRead,
-	type MutationSurface,
-} from './applyPatch';
+import { applyPatchHunk, mutationSurface, parsePatch, pathsRequiringRead, type MutationSurface } from './applyPatch';
 
 function dotnetCommandLine(args: Record<string, unknown>): string {
 	const built = buildDotnetCommand(args);
@@ -493,12 +477,7 @@ const READONLY_TOOLS = new Set([
 ]);
 
 function normalizeShellCommand(cmd: string): string {
-	return cmd
-		.replace(/\r\n/g, '\n')
-		.replace(/\\/g, '/')
-		.replace(/\s+/g, ' ')
-		.trim()
-		.toLowerCase();
+	return cmd.replace(/\r\n/g, '\n').replace(/\\/g, '/').replace(/\s+/g, ' ').trim().toLowerCase();
 }
 
 /** Strip Unix pipes that break on Windows cmd.exe; return cleaned command + note. */
@@ -572,29 +551,14 @@ export function promptTokenBudget(budget: number, maxTokens = 8192): number {
 }
 
 function completionMaxTokens(budget: number): number {
-	if (budget <= 16384) return 4096;
-	if (budget <= 24576) return 6144;
-	return 8192;
+	return completionCapForBudget(budget);
 }
 
 export function toolResultCharCap(budget: number, leanExplore = false): number {
 	const usable = promptTokenBudget(budget);
 	const soft = Math.floor(usable * 0.16);
-	const ceiling = leanExplore
-		? 3500
-		: budget >= 32000
-			? 8000
-			: budget >= 16000
-				? 5500
-				: 3500;
+	const ceiling = leanExplore ? 3500 : budget >= 32000 ? 8000 : budget >= 16000 ? 5500 : 3500;
 	return Math.min(ceiling, Math.max(leanExplore ? 1500 : 2000, soft));
-}
-
-function compactEveryNSteps(budget: number): number {
-	// Soft hygiene only; never force a hard LLM compact on a timer.
-	if (budget >= 32000) return 24;
-	if (budget >= 16000) return 16;
-	return 8;
 }
 
 /** Chars for prior-turn continuity — keep light (Cursor-style), not a second repo dump. */
@@ -621,6 +585,18 @@ function llmContextOptions(budget: number): Record<string, unknown> {
 		options: { num_ctx: budget },
 		num_ctx: budget,
 	};
+}
+
+function requestCacheHints(opts: AgentLoopOptions): Record<string, unknown> {
+	const slots = opts.serverId && opts.model ? cachedLlamaSlots(opts.serverId, opts.model) : undefined;
+	return openAiCompatCacheHints({
+		provider: opts.provider,
+		baseUrl: opts.baseUrl,
+		sessionId: opts.sessionId ?? undefined,
+		model: opts.model,
+		llamaSlotsKnown: !!slots,
+		llamaParallel: slots?.parallel,
+	});
 }
 
 /** OpenAI-compat JSON mode — ignored by servers that do not support it. */
@@ -685,8 +661,7 @@ export const AGENT_TOOLS = [
 		type: 'function' as const,
 		function: {
 			name: 'edit',
-			description:
-				toolDescription('edit'),
+			description: toolDescription('edit'),
 			parameters: {
 				type: 'object',
 				properties: {
@@ -713,8 +688,7 @@ export const AGENT_TOOLS = [
 		type: 'function' as const,
 		function: {
 			name: 'apply_patch',
-			description:
-				toolDescription('apply_patch'),
+			description: toolDescription('apply_patch'),
 			parameters: {
 				type: 'object',
 				properties: {
@@ -761,8 +735,7 @@ export const AGENT_TOOLS = [
 		type: 'function' as const,
 		function: {
 			name: 'list',
-			description:
-				toolDescription('list'),
+			description: toolDescription('list'),
 			parameters: {
 				type: 'object',
 				properties: {
@@ -864,8 +837,7 @@ export const AGENT_TOOLS = [
 		type: 'function' as const,
 		function: {
 			name: 'shell',
-			description:
-				toolDescription('shell'),
+			description: toolDescription('shell'),
 			parameters: {
 				type: 'object',
 				properties: {
@@ -1066,8 +1038,7 @@ export const AGENT_TOOLS = [
 		type: 'function' as const,
 		function: {
 			name: 'generate_image',
-			description:
-				toolDescription('generate_image'),
+			description: toolDescription('generate_image'),
 			parameters: {
 				type: 'object',
 				properties: {
@@ -1406,7 +1377,10 @@ export const AGENT_TOOLS = [
 					key: { type: 'string', description: 'Enter, Space, Escape, ArrowUp, or a character such as w' },
 					action: { type: 'string', description: 'press | down | up | hold' },
 					times: { type: 'number', description: 'Repeat press. Max 30.' },
-					hold_ms: { type: 'number', description: 'Hold duration when action is hold. Default 200, max 3000.' },
+					hold_ms: {
+						type: 'number',
+						description: 'Hold duration when action is hold. Default 200, max 3000.',
+					},
 				},
 				required: ['key'],
 			},
@@ -1635,7 +1609,10 @@ export const AGENT_TOOLS = [
 					samples: { type: 'number' },
 					interval_ms: { type: 'number' },
 					log: { type: 'string' },
-					level: { type: 'string', description: 'critical | error | warning | information (comma-separated for several)' },
+					level: {
+						type: 'string',
+						description: 'critical | error | warning | information (comma-separated for several)',
+					},
 					since_minutes: { type: 'number' },
 					provider: { type: 'string' },
 					max: { type: 'number' },
@@ -1709,7 +1686,8 @@ export const AGENT_TOOLS = [
 					name: { type: 'string', description: 'Value name; "(default)" for the default value' },
 					value: {
 						type: 'string',
-						description: 'Value as text: number for DWord/QWord, newline-separated for MultiString, hex ("01 ab") for Binary',
+						description:
+							'Value as text: number for DWord/QWord, newline-separated for MultiString, hex ("01 ab") for Binary',
 					},
 					type: {
 						type: 'string',
@@ -1856,8 +1834,7 @@ export const AGENT_TOOLS = [
 		type: 'function' as const,
 		function: {
 			name: 'delegate_task',
-			description:
-				toolDescription('delegate_task'),
+			description: toolDescription('delegate_task'),
 			parameters: {
 				type: 'object',
 				properties: {
@@ -1939,8 +1916,7 @@ export const AGENT_TOOLS = [
 		type: 'function' as const,
 		function: {
 			name: 'skill',
-			description:
-				toolDescription('skill'),
+			description: toolDescription('skill'),
 			parameters: {
 				type: 'object',
 				properties: {
@@ -1966,15 +1942,6 @@ function allAgentToolNames(mode: AgentModeDefinition | undefined, stacks: Readon
 	return filterToolsForStacks([...new Set([...AGENT_TOOL_NAMES, ...ext])], stacks);
 }
 
-function includeHistorySearch(historyRoot: string | undefined): boolean {
-	if (!stateDbEnabled()) return false;
-	try {
-		return sessionsInWorkspace(historyRoot) > 1;
-	} catch {
-		return false;
-	}
-}
-
 function toolsForRound(
 	activeToolNames: Set<string>,
 	mode?: AgentModeDefinition,
@@ -1983,7 +1950,7 @@ function toolsForRound(
 	skillCatalog?: string,
 	shellCmdExeHints = true,
 	/** The run's workspace: search_history reads this workspace's sessions only. */
-	historyRoot?: string,
+	_historyRoot?: string,
 	contractClass: ContractClass = 'weak',
 	surface: MutationSurface = 'edit-write'
 ): typeof AGENT_TOOLS {
@@ -1994,7 +1961,6 @@ function toolsForRound(
 	const descKnobs = { shellCmdExeHints, contractClass };
 	const native = AGENT_TOOLS.filter(t => {
 		if (!activeToolNames.has(t.function.name)) return false;
-		if (t.function.name === 'search_history' && !includeHistorySearch(historyRoot)) return false;
 		// patch-only (gpt): apply_patch, hide edit/write. edit-write: hide patch. edit-write-patch: all three.
 		if (patchOnly && (t.function.name === 'edit' || t.function.name === 'write')) return false;
 		if (hidePatch && t.function.name === 'apply_patch') return false;
@@ -2041,13 +2007,11 @@ function toolsForRound(
 			},
 		} as (typeof AGENT_TOOLS)[number];
 	});
-	const ext = registry
-		.toOpenAiTools()
-		.filter(t => {
-			if (!activeToolNames.has(t.function.name) || AGENT_TOOL_NAMES.has(t.function.name)) return false;
-			const def = registry.get(t.function.name);
-			return def ? toolVisibleInMode(def, mode) : false;
-		});
+	const ext = registry.toOpenAiTools().filter(t => {
+		if (!activeToolNames.has(t.function.name) || AGENT_TOOL_NAMES.has(t.function.name)) return false;
+		const def = registry.get(t.function.name);
+		return def ? toolVisibleInMode(def, mode) : false;
+	});
 	return [...native, ...(ext as unknown as typeof AGENT_TOOLS)];
 }
 
@@ -2064,9 +2028,7 @@ function riskForAgentTool(name: string): ToolRisk {
 	return 'read';
 }
 
-type ContentPart =
-	| { type: 'text'; text: string }
-	| { type: 'image_url'; image_url: { url: string } };
+type ContentPart = { type: 'text'; text: string } | { type: 'image_url'; image_url: { url: string } };
 
 type ChatMessage = {
 	role: 'system' | 'user' | 'assistant' | 'tool';
@@ -2123,6 +2085,9 @@ export type AgentSamplingOptions = {
 	dry_multiplier?: number;
 };
 
+/** Isolated loops in this process. Each `runAgentWithTools` takes the next id. */
+let prefixRunSeq = 0;
+
 /** One model call as seen by the benchmark harness (see `AgentLoopOptions.onModelCall`). */
 export interface ModelCallRecord {
 	/** 1-based position of the call in this run. */
@@ -2135,6 +2100,28 @@ export interface ModelCallRecord {
 	requestToFirstTokenMs?: number;
 	/** Tool calls the model emitted in this reply (every one counts, including refused ones). */
 	toolCalls: Array<{ id: string; name: string }>;
+	/**
+	 * Isolated loop that made this call. A new sub-run, card, or coach pass gets a new id,
+	 * so the bench does not compare prefixes across those boundaries.
+	 */
+	prefixRun?: number;
+	/** SHA-256 of the outbound messages and tools of this request. */
+	prefixDigest?: string;
+	/** Outbound message count of this request. */
+	prefixMessageCount?: number;
+	/**
+	 * True when this request starts with the previous request of the same `prefixRun`.
+	 * Absent on the first call of that run.
+	 */
+	prefixEqualsPrevious?: boolean;
+	/** Prompt tokens the server reported. Absent when the server sent none. */
+	promptTokens?: number;
+	/** True when the server reported cache read or write tokens. False when it stayed silent. */
+	cacheKnown?: boolean;
+	/** Cache-read tokens. Absent when the server did not report them. */
+	cachedTokens?: number;
+	/** Cache-write tokens. Absent when the server did not report them. */
+	cacheWriteTokens?: number;
 }
 
 export interface AgentLoopOptions {
@@ -2172,7 +2159,13 @@ export interface AgentLoopOptions {
 	onModelCall?: (call: ModelCallRecord) => void;
 	onContextBadge?: (badge: { indexed: number; inContext: number }) => void;
 	/** Prompt tokens used vs context window limit (for the composer ring). */
-	onContextUsage?: (usage: { used: number; limit: number }) => void;
+	onContextUsage?: (usage: {
+		used: number;
+		limit: number;
+		cacheKnown?: boolean;
+		cachedTokens?: number;
+		cacheWriteTokens?: number;
+	}) => void;
 	/** Aggregated LLM timings for the turn (prompt of last call + sum of completion/duration). */
 	onTurnMetrics?: (metrics: {
 		promptTokens?: number;
@@ -2313,8 +2306,7 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 	let turnServerTpsDen = 0;
 	const turnReasoningParts: string[] = [];
 	const emitTurnMetrics = () => {
-		const hasTokens =
-			turnPromptTokens !== undefined || turnCompletionTokens > 0 || turnWallMs > 0;
+		const hasTokens = turnPromptTokens !== undefined || turnCompletionTokens > 0 || turnWallMs > 0;
 		const reasoning = turnReasoningParts.join('\n\n').trim() || undefined;
 		if (!hasTokens && !reasoning) return;
 		// Prefer server decode speed, then client first-token→end, never wall-clock÷tokens
@@ -2325,8 +2317,7 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 		} else if (turnCompletionTokens > 0 && turnGenerationMs > 0) {
 			tokensPerSecond = turnCompletionTokens / (turnGenerationMs / 1000);
 		}
-		const durationMs =
-			turnGenerationMs > 0 ? turnGenerationMs : turnWallMs > 0 ? turnWallMs : undefined;
+		const durationMs = turnGenerationMs > 0 ? turnGenerationMs : turnWallMs > 0 ? turnWallMs : undefined;
 		opts.onTurnMetrics?.({
 			promptTokens: turnPromptTokens,
 			completionTokens: turnCompletionTokens > 0 ? turnCompletionTokens : undefined,
@@ -2341,14 +2332,9 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 	const mcpTools = mcp?.listTools() ?? [];
 	const governance = getGovernanceStore();
 	const loadedProfile: ModelProfile =
-		opts.modelProfile ??
-		resolveProfileForRun(opts.serverId || 'default', opts.model, opts.sampling);
+		opts.modelProfile ?? resolveProfileForRun(opts.serverId || 'default', opts.model, opts.sampling);
 	const harnessOverride = process.env.CODEFORGE_HARNESS_FILE?.trim();
-	const learnedHarness = loadHarnessArtifact(
-		opts.serverId || 'default',
-		opts.model,
-		harnessOverride || undefined
-	);
+	const learnedHarness = loadHarnessArtifact(opts.serverId || 'default', opts.model, harnessOverride || undefined);
 	const runStamp = stampForProfile(
 		loadedProfile,
 		learnedHarness.revision,
@@ -2370,8 +2356,7 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 		opts.proseToolsOnly = true;
 	}
 	const contractClass = contractClassOf(opts);
-	const mutateSurface: MutationSurface =
-		opts.forceMutationSurface ?? mutationSurface(opts.model, contractClass);
+	const mutateSurface: MutationSurface = opts.forceMutationSurface ?? mutationSurface(opts.model, contractClass);
 	const weakProfile = contractClass === 'weak';
 	const largeFileLines = modelProfile.mutations.largeFileExistingLines;
 	const writeMaxLines = modelProfile.mutations.writeMaxContentLines;
@@ -2382,9 +2367,7 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 			modelProfile.weak.maxWritesWithoutBuild
 		);
 	}
-	const agentMode = opts.agentModeId
-		? getAgentModeRegistry().get(opts.agentModeId)
-		: getAgentModeRegistry().active();
+	const agentMode = opts.agentModeId ? getAgentModeRegistry().get(opts.agentModeId) : getAgentModeRegistry().active();
 	const extGateSession: GateSession = {
 		workspaceRoot: opts.workspaceRoot,
 		sessionId: opts.sessionId ?? undefined,
@@ -2395,10 +2378,7 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 	const hintedSkillIds = agentMode?.skillHints?.length
 		? skillsMatchingHints(governance.getState().skills, agentMode.skillHints).map(s => s.id)
 		: [];
-	const forceSkills = [
-		...(weakProfile ? ['skill.harness-weak-models'] : []),
-		...hintedSkillIds,
-	];
+	const forceSkills = [...(weakProfile ? ['skill.harness-weak-models'] : []), ...hintedSkillIds];
 	const forcedSkillSection = buildForcedSkillSection(forceSkills);
 	const mcpHint = formatMcpHint(mcpTools, mcpDescriptorsDir());
 	const agentsMdSection = await loadAgentsMdForPrompt();
@@ -2417,8 +2397,7 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 	let checksLock: ChecksLock | undefined = await readChecksLock(opts.workspaceRoot);
 	let lockedPaths = checksLock ? lockedScorePaths(checksLock) : [];
 	let experimentOn = !!checksLock && !opts.coachMode;
-	const agentAcceptanceMode =
-		!opts.planMode && !opts.askMode && !opts.exploreOnly && !opts.coachMode && depth === 0;
+	const agentAcceptanceMode = !opts.planMode && !opts.askMode && !opts.exploreOnly && !opts.coachMode && depth === 0;
 	// Start-test commands run off the host thread. The first model request must not wait.
 	const gateStartPromise = evaluateGateActivation({
 		workspaceRoot: opts.workspaceRoot,
@@ -2443,18 +2422,11 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 	};
 	opts.goalRun = goalRun;
 
-	const configToolGroupsEarly =
-		readAiPref<string[]>('toolGroups', []) ?? [];
+	const configToolGroupsEarly = readAiPref<string[]>('toolGroups', []) ?? [];
 	const modeToolGroupsEarly = agentMode?.toolGroups ?? [];
-	const agentBuild =
-		!opts.planMode && !opts.askMode && !opts.exploreOnly && !opts.coachMode && !statusQuestion;
-	const enabledToolGroups = agentToolGroups(
-		[...configToolGroupsEarly, ...modeToolGroupsEarly],
-		{ agentBuild }
-	);
+	const agentBuild = !opts.planMode && !opts.askMode && !opts.exploreOnly && !opts.coachMode && !statusQuestion;
+	const enabledToolGroups = agentToolGroups([...configToolGroupsEarly, ...modeToolGroupsEarly], { agentBuild });
 	const mcpAvailableEarly = mcpTools.length > 0;
-	const seedPhase: AgentPhase =
-		opts.basePhase ?? currentPhase(opts.task, { buildRed: false });
 	const workspaceStacks = await detectWorkspaceStacks(opts.workspaceRoot);
 	const savedPlanTurn =
 		!!opts.workspaceRoot && !opts.planMode && !opts.askMode && !opts.exploreOnly && !opts.isolated;
@@ -2468,19 +2440,32 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 				() => undefined
 			)
 		: undefined;
-	const seedActiveTools = withPlanTool(
-		toolNamesFor(seedPhase, opts.task, {
-			weakProfile,
-			allNames: allAgentToolNames(agentMode, workspaceStacks.stacks),
-			planMode: opts.planMode,
-			coachMode: opts.coachMode,
-			askMode: opts.askMode,
-			exploreOnly: opts.exploreOnly,
-			mcpAvailable: mcpAvailableEarly,
+	const sessionMode = prefixMode(opts);
+	const storedPrefixSession =
+		!opts.isolated && opts.sessionId && opts.sessionStore ? opts.sessionStore.get(opts.sessionId) : undefined;
+	const reusedPrefix = prefixMatches(storedPrefixSession?.promptPrefix, sessionMode, opts.model)
+		? storedPrefixSession?.promptPrefix
+		: undefined;
+	const sessionCatalog = (() => {
+		if (reusedPrefix) return new Set(reusedPrefix.toolNames);
+		const profile = opts.coachMode
+			? 'coach'
+			: opts.exploreOnly
+				? 'explore'
+				: opts.askMode
+					? 'ask'
+					: opts.planMode
+						? 'plan'
+						: 'build';
+		const names = filterToolsByProfile(allAgentToolNames(agentMode, workspaceStacks.stacks), profile, {
+			mcpAvailable: true,
 			toolGroups: enabledToolGroups,
-		}),
-		earlyPlan
-	);
+		});
+		if (profile === 'build') names.add('wiki_write');
+		if (weakProfile) names.delete('delegate_task');
+		return names;
+	})();
+	const seedActiveTools = withPlanTool(sessionCatalog, earlyPlan);
 	const toolContract = buildToolSystemContract(seedActiveTools, {
 		renameSearchRule: modelProfile.prompt.renameSearchRule,
 		shellCmdExeHints: modelProfile.prompt.shellCmdExeHints,
@@ -2495,37 +2480,37 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 				'The harness writes habits.json and regenerates how-to-work/SKILL.md.',
 			].join('\n')
 		: opts.exploreOnly
-		? [
-				'### EXPLORE MODE (active)',
-				weakProfile
-					? 'Find answers in the repo with retrieve, then one full read of each hit file. search is a follow-up for a known symbol.'
-					: 'Find answers in the repo with retrieve, then one full read of each hit file. A file that fits comes back whole; do not page it. Batch independent reads of different paths in one step.',
-				'Do not write, edit, delete, or run shell/dotnet.',
-				'Return a short findings summary and cite paths as path:startLine-endLine.',
-			].join('\n')
-		: opts.askMode
-		? [
-				'### ASK MODE (active)',
-				'Answer questions using read/search/retrieve tools. Do not edit files or run shell.',
-				seedActiveTools.has('web_search') || seedActiveTools.has('web_fetch')
-					? 'Prefer web_search / web_fetch for public docs and APIs.'
-					: '',
-			]
-				.filter(Boolean)
-				.join('\n')
-		: opts.planMode && opts.isolated
-		? 'Only exploration tools are available in this run.'
-		: opts.planMode
-		? [
-				'### PLAN MODE (active)',
-				seedActiveTools.has('wiki_write')
-					? 'Explore the repo and write the plan with wiki_write id=task-plan (checklist + Definition of Done). That saves .CodeForge/plans/<id>.plan.md; calling it again in this session updates the same plan.'
-					: 'Explore the repo and draft a plan (checklist + Definition of Done).',
-				'Draft the feature checks as test files and/or files under .CodeForge/loop/ (production app code stays read-only).',
-				'When you finish, the harness locks those check paths automatically for the next build turn — you do not write checks.lock yourself.',
-				'When the plan is saved, reply with a summary of it and the checks you wrote. That summary ends the turn: implementation starts when the user leaves Plan mode, so do not ask for permission to implement.',
-			].join('\n')
-		: '';
+			? [
+					'### EXPLORE MODE (active)',
+					weakProfile
+						? 'Find answers in the repo with retrieve, then one full read of each hit file. search is a follow-up for a known symbol.'
+						: 'Find answers in the repo with retrieve, then one full read of each hit file. A file that fits comes back whole; do not page it. Batch independent reads of different paths in one step.',
+					'Do not write, edit, delete, or run shell/dotnet.',
+					'Return a short findings summary and cite paths as path:startLine-endLine.',
+				].join('\n')
+			: opts.askMode
+				? [
+						'### ASK MODE (active)',
+						'Answer questions using read/search/retrieve tools. Do not edit files or run shell.',
+						seedActiveTools.has('web_search') || seedActiveTools.has('web_fetch')
+							? 'Prefer web_search / web_fetch for public docs and APIs.'
+							: '',
+					]
+						.filter(Boolean)
+						.join('\n')
+				: opts.planMode && opts.isolated
+					? 'Only exploration tools are available in this run.'
+					: opts.planMode
+						? [
+								'### PLAN MODE (active)',
+								seedActiveTools.has('wiki_write')
+									? 'Explore the repo and write the plan with wiki_write id=task-plan (checklist + Definition of Done). That saves .CodeForge/plans/<id>.plan.md; calling it again in this session updates the same plan.'
+									: 'Explore the repo and draft a plan (checklist + Definition of Done).',
+								'Draft the feature checks as test files and/or files under .CodeForge/loop/ (production app code stays read-only).',
+								'When you finish, the harness locks those check paths automatically for the next build turn — you do not write checks.lock yourself.',
+								'When the plan is saved, reply with a summary of it and the checks you wrote. That summary ends the turn: implementation starts when the user leaves Plan mode, so do not ask for permission to implement.',
+							].join('\n')
+						: '';
 	const systemBase = [
 		'You are CodeForge Agent, a coding agent inside a VS Code-based IDE on Windows.',
 		`Workspace root: ${opts.workspaceRoot ?? '(none — ask user to open a folder)'}`,
@@ -2574,11 +2559,7 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 		planModeHint,
 		experimentOn && !opts.planMode ? experimentSystemHint() : '',
 		agentMode
-			? [
-					`### Mode: ${agentMode.title}`,
-					agentMode.description ?? '',
-					agentMode.systemPrompt ?? '',
-				]
+			? [`### Mode: ${agentMode.title}`, agentMode.description ?? '', agentMode.systemPrompt ?? '']
 					.filter(Boolean)
 					.join('\n')
 			: '',
@@ -2616,15 +2597,17 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 			};
 		});
 	const storedSession =
-		!opts.isolated && opts.sessionId && opts.sessionStore
-			? opts.sessionStore.get(opts.sessionId)
-			: undefined;
+		!opts.isolated && opts.sessionId && opts.sessionStore ? opts.sessionStore.get(opts.sessionId) : undefined;
 	const storedTurnMap = foldLegacySteerMessages(
 		storedSession?.messages ?? [],
 		storedSession?.toolTraces ?? []
 	).oldToNew;
 	const storedProtocol = remapLegacyTurns(storedSession?.toolProtocol ?? [], storedTurnMap);
-	const history: ProtocolHistoryMessage[] = assembleProtocolHistory(visibleHistory, storedProtocol);
+	const storedPromptHistory = promptHistoryFromUnknown(storedSession?.promptHistory);
+	const history: ProtocolHistoryMessage[] =
+		storedPromptHistory && prefixMatches(storedSession?.promptPrefix, prefixMode(opts), opts.model)
+			? asProtocolHistory(storedPromptHistory)
+			: assembleProtocolHistory(visibleHistory, storedProtocol);
 
 	let facts: StableFacts = emptyStableFacts();
 	if (opts.sessionId && opts.sessionStore) {
@@ -2668,20 +2651,16 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 	const computerTurnId = `${opts.sessionId ?? 'nosession'}:${opts.turnIndex ?? 0}:${Date.now()}`;
 	clearComputerGrant(computerTurnId);
 	/** Web evidence is gathered once, after the first round, and only when prefetch is on for this turn. */
-	const webEvidenceAllowed =
-		knowledgePrefetchEnabled() && !opts.coachMode && !opts.exploreOnly && !statusQuestion;
+	const webEvidenceAllowed = knowledgePrefetchEnabled() && !opts.coachMode && !opts.exploreOnly && !statusQuestion;
 	let webEvidenceDone = !webEvidenceAllowed;
-	const system = [systemBase, lean.markdown].filter(Boolean).join('\n\n');
+	const system = reusedPrefix?.system || systemBase;
 
 	let messages: ChatMessage[] = [
 		{ role: 'system', content: system },
 		...(history as ChatMessage[]),
 		{
 			role: 'user',
-			content: buildUserContent(
-				`${opts.task}${formatEditorTurnContext(opts.editorContext)}`,
-				opts.images
-			),
+			content: buildUserContent(`${opts.task}${formatEditorTurnContext(opts.editorContext)}`, opts.images),
 		},
 	];
 	let protocolWrite: Promise<void> = Promise.resolve();
@@ -2802,8 +2781,9 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 	const createdThisRun = new Set<string>();
 	const turnStartMs = Date.now();
 	let modelCallSeq = 0;
-	const protectExistingTests =
-		readAiPref<boolean>('protectExistingTests', true) !== false;
+	const prefixRun = ++prefixRunSeq;
+	let lastOutboundPrefix: OutboundPrefixSnapshot | undefined;
+	const protectExistingTests = readAiPref<boolean>('protectExistingTests', true) !== false;
 	/** Test paths already classified as pre-existing (true) or new this turn (false). */
 	const testExistedAtStart = new Map<string, boolean>();
 	/** Content of each file before its first mutation this turn ('' when it did not exist). */
@@ -2889,10 +2869,7 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 	let refundedSteps = 0;
 	const MAX_REFUNDED_STEPS = 12;
 	const stallThreshold = resolveStallThreshold(modelProfile.loop?.stallThreshold);
-	const mistakeLimit = resolveConsecutiveMistakeLimit(
-		modelProfile.loop?.consecutiveMistakeLimit,
-		stallThreshold
-	);
+	const mistakeLimit = resolveConsecutiveMistakeLimit(modelProfile.loop?.consecutiveMistakeLimit, stallThreshold);
 	const loopDetector = createLoopDetector({
 		stallThreshold,
 		consecutiveMistakeLimit: mistakeLimit,
@@ -2926,9 +2903,7 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 	let gateFinishRejections = 0;
 	const MAX_GATE_FINISH_REJECTIONS = 2;
 	let oracleCfg =
-		opts.planMode || opts.askMode || opts.exploreOnly
-			? undefined
-			: detectOracle(opts.workspaceRoot, nodeOracleFs);
+		opts.planMode || opts.askMode || opts.exploreOnly ? undefined : detectOracle(opts.workspaceRoot, nodeOracleFs);
 	let noVerificationNudges = 0;
 	const MAX_NO_VERIFICATION_NUDGES = 2;
 	let lastProgressMarker = '';
@@ -2984,12 +2959,11 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 		);
 		lastVerifyCommand = result.commands[result.commands.length - 1] ?? result.commands.join(' → ');
 		if (!result.ok) {
-			lastVerifyError =
-				result.errors[0]
-					? `${result.errors[0].code} ${result.errors[0].file}:${result.errors[0].line} ${result.errors[0].msg}`
-					: result.failedTests[0]
-						? `test failed: ${result.failedTests[0]}`
-						: 'build/test red';
+			lastVerifyError = result.errors[0]
+				? `${result.errors[0].code} ${result.errors[0].file}:${result.errors[0].line} ${result.errors[0].msg}`
+				: result.failedTests[0]
+					? `test failed: ${result.failedTests[0]}`
+					: 'build/test red';
 			facts = mergeStableFacts(facts, {
 				openErrors: result.errors.length
 					? result.errors.slice(0, 15).map(e => `${e.file}${e.line ? `:${e.line}` : ''} ${e.code} ${e.msg}`)
@@ -3008,7 +2982,10 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 			attention: !result.ok,
 			detail: result.ok
 				? result.commands.join(' → ')
-				: [...result.errors.slice(0, 3).map(e => `${e.code} ${e.file}:${e.line}`), ...result.failedTests.slice(0, 3)].join(' | '),
+				: [
+						...result.errors.slice(0, 3).map(e => `${e.code} ${e.file}:${e.line}`),
+						...result.failedTests.slice(0, 3),
+					].join(' | '),
 		});
 		return result;
 	};
@@ -3072,7 +3049,11 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 		if (!candidate.commands.length) {
 			await opts.bridge.writeRaw(ORACLE_FILE, serializeOracleConfig(candidate));
 			oracleCfg = candidate;
-			opts.onActivity?.({ kind: 'checkpoint', label: 'Verification recorded', detail: `none: ${candidate.none}` });
+			opts.onActivity?.({
+				kind: 'checkpoint',
+				label: 'Verification recorded',
+				detail: `none: ${candidate.none}`,
+			});
 			return `Recorded in ${ORACLE_FILE}: no automated verification (${candidate.none}). The final reply will say the change is unverified.`;
 		}
 		const previous = oracleCfg;
@@ -3091,7 +3072,11 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 			);
 		}
 		await opts.bridge.writeRaw(ORACLE_FILE, serializeOracleConfig(candidate));
-		opts.onActivity?.({ kind: 'checkpoint', label: 'Verification recorded', detail: candidate.commands.join(' → ') });
+		opts.onActivity?.({
+			kind: 'checkpoint',
+			label: 'Verification recorded',
+			detail: candidate.commands.join(' → '),
+		});
 		return [
 			`Recorded in ${ORACLE_FILE}: ${candidate.commands.join(' → ')}`,
 			formatOracleResult(result, 'recorded verification'),
@@ -3113,10 +3098,7 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 			if (!t.success) continue;
 			const p =
 				typeof t.arguments?.path === 'string'
-					? String(t.arguments.path)
-							.replace(/\\/g, '/')
-							.replace(/\/+/g, '/')
-							.toLowerCase()
+					? String(t.arguments.path).replace(/\\/g, '/').replace(/\/+/g, '/').toLowerCase()
 					: '';
 			if (MUTATING.has(t.name)) {
 				// Later writes make earlier reads/lists stale.
@@ -3176,10 +3158,7 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 	// Cursor-style: light continuity — path index + few recent tool bodies (not the whole tour).
 	const priorSession =
 		opts.sessionId && opts.sessionStore && !opts.isolated ? opts.sessionStore.get(opts.sessionId) : undefined;
-	const priorTurnMap = foldLegacySteerMessages(
-		priorSession?.messages ?? [],
-		priorSession?.toolTraces ?? []
-	).oldToNew;
+	const priorTurnMap = foldLegacySteerMessages(priorSession?.messages ?? [], priorSession?.toolTraces ?? []).oldToNew;
 	const priorTraces = remapLegacyTurns(priorSession?.toolTraces ?? [], priorTurnMap);
 	const priorProtocol = remapLegacyTurns(priorSession?.toolProtocol ?? [], priorTurnMap);
 	const tracesForPrior = tracesForPriorContext(priorTraces, priorProtocol);
@@ -3253,14 +3232,8 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 	let planFinishNudges = 0;
 	let todosTouchedThisTurn = false;
 	let askedUserThisTurn = false;
-	let frozenSystem = systemWithMemory;
-	if (
-		opts.workspaceRoot &&
-		!opts.planMode &&
-		!opts.askMode &&
-		!opts.exploreOnly &&
-		!opts.isolated
-	) {
+	const frozenSystem = reusedPrefix?.system || systemBase;
+	if (opts.workspaceRoot && !opts.planMode && !opts.askMode && !opts.exploreOnly && !opts.isolated) {
 		try {
 			activeInternalPlan = await resolveCurrentPlan(opts.workspaceRoot, {
 				task: opts.task,
@@ -3268,11 +3241,7 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 			});
 			if (!activeInternalPlan && looksLikeScaffoldTask(opts.task)) {
 				// Title-only seed; try one no-tools LLM call for items+paths.
-				activeInternalPlan = await ensureScaffoldPlan(
-					opts.workspaceRoot,
-					opts.task,
-					opts.sessionId
-				);
+				activeInternalPlan = await ensureScaffoldPlan(opts.workspaceRoot, opts.task, opts.sessionId);
 				try {
 					const planPrompt = [
 						'Return ONLY JSON (no markdown) with this shape:',
@@ -3284,7 +3253,10 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 						opts,
 						`${(opts.baseUrl || defaultBase(opts.provider)).replace(/\/$/, '')}/chat/completions`,
 						[
-							{ role: 'system', content: 'You decompose scaffold tasks into ordered file slices. Reply with JSON only.' },
+							{
+								role: 'system',
+								content: 'You decompose scaffold tasks into ordered file slices. Reply with JSON only.',
+							},
 							{ role: 'user', content: planPrompt },
 						],
 						1024,
@@ -3306,30 +3278,46 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 					/* keep title-only seed */
 				}
 			}
-			if (activeInternalPlan) {
-				frozenSystem = `${frozenSystem}\n\n${formatPlanForPrompt(activeInternalPlan)}`;
-			}
 		} catch {
 			/* best-effort */
 		}
 	}
+	const memoryTail = systemWithMemory.startsWith(system)
+		? systemWithMemory.slice(system.length).trim()
+		: systemWithMemory;
+	const variableTail = formatVariableTail([
+		lean.markdown,
+		memoryTail,
+		activeInternalPlan ? formatPlanForPrompt(activeInternalPlan) : '',
+	]);
+	if (variableTail) {
+		messages.push({ role: 'user', content: variableTail });
+	}
 	// Freeze messages[0] for the whole run — never reassign (packet/plan/compact/nuke reuse this string).
 	messages[0] = { role: 'system', content: frozenSystem };
+	if (!opts.isolated && opts.sessionId && opts.sessionStore) {
+		const prefix: SessionPromptPrefix = {
+			mode: prefixMode(opts),
+			model: opts.model,
+			system: frozenSystem,
+			toolNames: [...seedActiveTools],
+			skillCatalog: formatSkillCatalogForTool(),
+		};
+		if (typeof opts.sessionStore.setPromptPrefix === 'function') {
+			await opts.sessionStore.setPromptPrefix(opts.sessionId, prefix);
+		}
+	}
 	void cleanupToolOutputSpill(opts.workspaceRoot);
 	const contextBudget = getContextBudget(opts.numCtx);
 	let toolCap = toolResultCharCap(contextBudget);
-	const exploreSubagentOn =
-		readAiPref<boolean>('exploreSubagent', false) === true;
+	const exploreSubagentOn = readAiPref<boolean>('exploreSubagent', false) === true;
 	const mcpAvailable = mcpAvailableEarly;
-	const frozenSkillCatalog = formatSkillCatalogForTool();
-	const compactEvery = compactEveryNSteps(contextBudget);
-	const softCompactAt = softCompactTokenThreshold(contextBudget);
-	const midCompactAt = midCompactTokenThreshold(contextBudget);
-	const compactAt = compactTokenThreshold(contextBudget);
+	const frozenSkillCatalog = reusedPrefix?.skillCatalog || formatSkillCatalogForTool();
+	const compactAt = compactTokenThreshold(contextBudget, completionMaxTokens(contextBudget));
 	opts.onActivity?.({
 		kind: 'context',
 		label: `contextBudget ${contextBudget}`,
-		detail: `num_ctx=${contextBudget}; soft@${softCompactAt} mid@${midCompactAt} hard@${compactAt}; tool cap ${toolCap}; priorTx ${priorTranscriptCharBudget(contextBudget)}`,
+		detail: `num_ctx=${contextBudget}; hard@${compactAt}; tool cap ${toolCap}; priorTx ${priorTranscriptCharBudget(contextBudget)}`,
 	});
 	const fitTools = toolsForRound(
 		seedActiveTools,
@@ -3342,16 +3330,14 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 		mutateSurface
 	);
 	const historyFit = fitHistoryToPromptBudget(messages as ProtocolHistoryMessage[], {
-		promptBudget: promptTokenBudget(contextBudget),
+		promptBudget: compactAt,
 		toolCap,
 		toolSchemaChars: JSON.stringify(fitTools).length,
 	});
 	replaceMessages(historyFit.messages as ChatMessage[]);
 	if (historyFit.compactedDigest && opts.sessionId && opts.sessionStore && !opts.isolated) {
 		const previous = opts.sessionStore.get(opts.sessionId)?.rollingSummary?.trim();
-		const summary = previous
-			? `${previous}\n\n${historyFit.compactedDigest}`
-			: historyFit.compactedDigest;
+		const summary = previous ? `${previous}\n\n${historyFit.compactedDigest}` : historyFit.compactedDigest;
 		await opts.sessionStore.setRollingSummary(opts.sessionId, summary);
 	}
 
@@ -3385,9 +3371,7 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 		handoffDone = true;
 		try {
 			const rolling =
-				opts.sessionId && opts.sessionStore
-					? opts.sessionStore.get(opts.sessionId)?.rollingSummary
-					: undefined;
+				opts.sessionId && opts.sessionStore ? opts.sessionStore.get(opts.sessionId)?.rollingSummary : undefined;
 			const note = [durableNote, rolling].find(t => t && looksLikeStructuredSummary(t));
 			if (note) {
 				await saveWorkRecord(opts.workspaceRoot, { body: note, task: opts.task, sessionId: opts.sessionId });
@@ -3464,8 +3448,9 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 				return 'Cancelled.';
 			}
 
+			const schemaTokens = Math.ceil(JSON.stringify(fitTools).length / 4);
 			const tokEst = Math.max(
-				calibratedTokens(estimateTokens(messages), tokenCalibration),
+				calibratedTokens(estimateTokens(messages) + schemaTokens, tokenCalibration),
 				lastRealPromptTokens
 			);
 
@@ -3481,18 +3466,21 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 					toolStatus: 'running',
 					toolCallId: 'phase:compact',
 				});
-				replaceMessages(await compactWithLlm(
-					opts,
-					frozenSystem,
-					messages,
-					actions,
-					textHistoryForCompaction(history),
-					facts,
-					gates.compactStickyExtra(),
-					buildReadLedger(),
-					lastToolSymptom,
-					buildVerificationLedger()
-				));
+				replaceMessages(
+					await compactWithLlm(
+						opts,
+						frozenSystem,
+						messages,
+						actions,
+						textHistoryForCompaction(history),
+						facts,
+						gates.compactStickyExtra(),
+						buildReadLedger(),
+						lastToolSymptom,
+						buildVerificationLedger(),
+						fitTools
+					)
+				);
 				opts.onActivity?.({
 					kind: 'compact',
 					label: 'Context compacted',
@@ -3501,71 +3489,17 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 					detail: `budget ${contextBudget}`,
 				});
 				sm.transition('executing');
-			} else if (tokEst > midCompactAt) {
-				sm.transition('compacting');
-				traceLoop('compact', { step: step + 1, rung: 'mid', tokensBefore: tokEst });
-				opts.onActivity?.({
-					kind: 'compact',
-					label: 'Compacting context',
-					toolStatus: 'running',
-					toolCallId: 'phase:compact',
-				});
-				const structured = await tryStructuredMidCompact(
-					opts,
-					url,
-					messages,
-					frozenSystem,
-					buildReadLedger(),
-					activeInternalPlan
-						? formatPlanForPrompt(activeInternalPlan).slice(0, 400)
-						: undefined,
-					toolsForRound(
-						activeToolNames,
-						agentMode,
-						opts.model,
-						frozenSkillCatalog,
-						frozenShellHints,
-						opts.workspaceRoot,
-						contractClass,
-						mutateSurface
-					),
-					buildVerificationLedger()
-				);
-				replaceMessages((structured
-					? structured
-					: midCompactMessages(
-							messages as Parameters<typeof midCompactMessages>[0],
-							frozenSystem,
-							{ readLedger: buildReadLedger() }
-						)) as ChatMessage[]);
-				opts.onActivity?.({
-					kind: 'compact',
-					label: 'Context compacted',
-					toolStatus: 'ok',
-					toolCallId: 'phase:compact',
-				});
-				sm.transition('executing');
-			} else if (
-				tokEst > softCompactAt ||
-				(step > 0 && step % compactEvery === 0 && tokEst > Math.floor(softCompactAt * 0.85))
-			) {
-				const trimmed = softCompactToolResults(
-					messages as Parameters<typeof softCompactToolResults>[0],
-					Math.floor(toolCap * 0.55)
-				) as ChatMessage[];
-				if (!sameToolResultText(messages, trimmed)) {
-					sm.transition('compacting');
-					traceLoop('compact', { step: step + 1, rung: 'soft', tokensBefore: tokEst });
-					// Soft trim is silent in the chat (Codex/Cline only surface LLM compaction).
-					replaceMessages(trimmed);
-					sm.transition('executing');
+				if (
+					!opts.isolated &&
+					opts.sessionId &&
+					opts.sessionStore &&
+					typeof opts.sessionStore.setPromptHistory === 'function'
+				) {
+					await opts.sessionStore.setPromptHistory(opts.sessionId, historyWithoutSystem(messages));
 				}
 			}
 
-			opts.onStatus?.(
-				`Thinking… (step ${step + 1}/${stepBudget}${adaptive ? `, cap ${hardCap}` : ''})`,
-				'chat'
-			);
+			opts.onStatus?.(`Thinking… (step ${step + 1}/${stepBudget}${adaptive ? `, cap ${hardCap}` : ''})`, 'chat');
 			opts.onActivity?.({
 				kind: 'thinking',
 				label: `Thinking… step ${step + 1}/${stepBudget}`,
@@ -3610,29 +3544,19 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 				});
 				opts.onActivity?.({
 					kind: 'context',
-					label: knowledge.usedWeb
-						? 'Web evidence ready'
-						: `Repo evidence · ${knowledge.repoHits ?? 0} hits`,
+					label: knowledge.usedWeb ? 'Web evidence ready' : `Repo evidence · ${knowledge.repoHits ?? 0} hits`,
 					toolCallId: 'phase:prefetch',
 					toolStatus: 'ok',
 					detail: knowledge.markdown.slice(0, 200),
 				});
 				if (knowledge.markdown) {
-					if (opts.humanInLoop) {
-						// IDE chat: no extra user turn. The evidence rides on the last tool result.
-						replaceMessages(attachEvidenceToLastToolResult(
-							messages,
-							`Evidence gathered for this task after your first step:\n${knowledge.markdown}`
-						));
-					} else {
-						replaceMessages([
-							...messages,
-							{
-								role: 'user',
-								content: `Evidence gathered for this task after your first step (web and repo):\n${knowledge.markdown}`,
-							},
-						]);
-					}
+					replaceMessages([
+						...messages,
+						{
+							role: 'user',
+							content: `Evidence gathered for this task after your first step${opts.humanInLoop ? '' : ' (web and repo)'}:\n${knowledge.markdown}`,
+						},
+					]);
 				}
 			}
 			const llmStart = Date.now();
@@ -3676,7 +3600,7 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 				lastPhase = phase;
 			}
 			const roundTools = toolsForRound(
-				activeToolNames,
+				seedActiveTools,
 				agentMode,
 				opts.model,
 				frozenSkillCatalog,
@@ -3715,12 +3639,26 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 				keepReasoningThisTurn = true;
 				emitProtocol('escalatedRounds', '1');
 			}
-			const preparedRound = prepareAgentRound({
+			prepareAgentRound({
 				messages,
 				keepReasoning: keepReasoningThisTurn,
 				drainSteering: opts.drainSteering,
 				sanitize: sanitizeMessages,
 			});
+			const thinkStampInput = {
+				model: opts.model,
+				thinkingSupported: opts.modelProfile?.thinking?.supported,
+				planMode: !!opts.planMode,
+				withTools: true,
+				proseToolsOnly: !!opts.proseToolsOnly,
+				reasoningEffort: opts.modelProfile?.thinking?.reasoningEffort,
+				toolRoundThinking: opts.modelProfile?.thinking?.toolRounds === true,
+				escalatedThinking: escalatedThisRound,
+			};
+			if (shouldDisableThinking(thinkStampInput) || shouldEnableThinking(thinkStampInput)) {
+				const stamped = stampThinkTagOnLastUser(messages, shouldDisableThinking(thinkStampInput));
+				messages.splice(0, messages.length, ...stamped);
+			}
 			const steerSignal = opts.beginSteerRound?.();
 			const roundOpts: AgentLoopOptions = steerSignal
 				? { ...opts, abortSignal: combineAbortSignals(opts.abortSignal, steerSignal) }
@@ -3730,12 +3668,13 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 				round = await postAgentRound(
 					roundOpts,
 					url,
-					preparedRound.outbound,
+					messages,
 					roundMaxTokens,
 					roundTools,
 					'auto',
 					escalatedThisRound,
-					''
+					'',
+					keepReasoningThisTurn
 				);
 			} catch (err) {
 				if (
@@ -3779,25 +3718,21 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 				if (isContextOverflowError(round.status, errText) && contextOverflowRetries < 2) {
 					contextOverflowRetries += 1;
 					const over = parseOverflowTokens(errText);
-					tokenCalibration = updateTokenCalibration(
-						tokenCalibration,
-						sentTokenEstimate,
-						over.prompt
-					);
+					tokenCalibration = updateTokenCalibration(tokenCalibration, sentTokenEstimate, over.prompt);
 					const aggressive = contextOverflowRetries > 1;
-					replaceMessages(midCompactMessages(
-						softCompactToolResults(
-							messages as Parameters<typeof softCompactToolResults>[0],
-							aggressive ? 700 : Math.floor(toolCap * 0.35),
-							aggressive ? 0 : 3,
-							aggressive ? 900 : 1800
-						),
-						frozenSystem,
-						{ readLedger: buildReadLedger() }
-					) as ChatMessage[]);
-					normalizeToolProtocolHistory(
-						messages as Parameters<typeof normalizeToolProtocolHistory>[0]
+					replaceMessages(
+						midCompactMessages(
+							softCompactToolResults(
+								messages as Parameters<typeof softCompactToolResults>[0],
+								aggressive ? 700 : Math.floor(toolCap * 0.35),
+								aggressive ? 0 : 3,
+								aggressive ? 900 : 1800
+							),
+							frozenSystem,
+							{ readLedger: buildReadLedger() }
+						) as ChatMessage[]
 					);
+					normalizeToolProtocolHistory(messages as Parameters<typeof normalizeToolProtocolHistory>[0]);
 					opts.onStatus?.(
 						`Context full${over.prompt && over.ctx ? ` (${over.prompt}/${over.ctx})` : ''} — compacting and retrying…`
 					);
@@ -3846,9 +3781,7 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 						messages as Parameters<typeof normalizeToolProtocolHistory>[0]
 					);
 					opts.onStatus?.(
-						n
-							? `Tool history repaired (${n}) — retrying…`
-							: 'Invalid tool history — retrying…'
+						n ? `Tool history repaired (${n}) — retrying…` : 'Invalid tool history — retrying…'
 					);
 					opts.onActivity?.({
 						kind: 'checkpoint',
@@ -3874,9 +3807,7 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 							'{"tool_calls":[{"id":"call_1","type":"function","function":{"name":"retrieve","arguments":{"query":"relevant files"}}}]}',
 						].join('\n'),
 					});
-					opts.onStatus?.(
-						`Model has no native tools (${opts.model}) — continuing in JSON mode…`
-					);
+					opts.onStatus?.(`Model has no native tools (${opts.model}) — continuing in JSON mode…`);
 					opts.onActivity?.({
 						kind: 'checkpoint',
 						label: 'Switched to prose tool mode',
@@ -3894,11 +3825,7 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 							preview: errText.slice(0, 2000),
 						})
 					);
-					const note = truncatedToolJsonNote(
-						contractClass,
-						mutateSurface,
-						truncatedToolRetries >= 3
-					);
+					const note = truncatedToolJsonNote(contractClass, mutateSurface, truncatedToolRetries >= 3);
 					messages.push({ role: 'user', content: note });
 					opts.onStatus?.(
 						truncatedToolRetries >= 3
@@ -3932,21 +3859,22 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 				}
 				if (isBrokenToolHistoryError(round.status, errText) && !compactedOnce) {
 					compactedOnce = true;
-					replaceMessages(await compactWithLlm(
-						opts,
-						frozenSystem,
-						messages,
-						actions,
-						textHistoryForCompaction(history),
-						facts,
-						gates.compactStickyExtra(),
-						buildReadLedger(),
-						lastToolSymptom,
-						buildVerificationLedger()
-					));
-					normalizeToolProtocolHistory(
-						messages as Parameters<typeof normalizeToolProtocolHistory>[0]
+					replaceMessages(
+						await compactWithLlm(
+							opts,
+							frozenSystem,
+							messages,
+							actions,
+							textHistoryForCompaction(history),
+							facts,
+							gates.compactStickyExtra(),
+							buildReadLedger(),
+							lastToolSymptom,
+							buildVerificationLedger(),
+							fitTools
+						)
 					);
+					normalizeToolProtocolHistory(messages as Parameters<typeof normalizeToolProtocolHistory>[0]);
 					opts.onStatus?.('Gateway lost context — retrying with compacted history…');
 					if (tryRefundContinue()) continue;
 				}
@@ -3997,33 +3925,37 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 			}
 			const usedTokens = lastRealPromptTokens || calibratedTokens(sentTokenEstimate, tokenCalibration);
 			const limitTokens = opts.numCtx && opts.numCtx > 0 ? opts.numCtx : 0;
+			const cacheUsage = readPromptCacheUsage(data.usage, data.timings);
 			if (limitTokens > 0 && usedTokens > 0) {
-				opts.onContextUsage?.({ used: usedTokens, limit: limitTokens });
+				opts.onContextUsage?.({
+					used: usedTokens,
+					limit: limitTokens,
+					cacheKnown: cacheUsage.known,
+					...(cacheUsage.cachedTokens !== undefined ? { cachedTokens: cacheUsage.cachedTokens } : {}),
+					...(cacheUsage.cacheWriteTokens !== undefined
+						? { cacheWriteTokens: cacheUsage.cacheWriteTokens }
+						: {}),
+				});
 			}
-
 			trace?.llm({
 				label: `step ${step + 1}`,
 				durationMs: Date.now() - llmStart,
 				tokensIn: data.usage?.prompt_tokens ?? data.usage?.input_tokens,
 				tokensOut: data.usage?.completion_tokens ?? data.usage?.output_tokens,
+				detail: formatPromptCacheTrace(cacheUsage),
 			});
 
 			const callDuration = Date.now() - llmStart;
 			turnWallMs += callDuration;
 			const tokensInCall = Number(data.usage?.prompt_tokens ?? data.usage?.input_tokens ?? 0) || 0;
-			const tokensOutCall =
-				Number(data.usage?.completion_tokens ?? data.usage?.output_tokens ?? 0) || 0;
+			const tokensOutCall = Number(data.usage?.completion_tokens ?? data.usage?.output_tokens ?? 0) || 0;
 			if (tokensInCall > 0) turnPromptTokens = tokensInCall;
 			if (tokensOutCall > 0) turnCompletionTokens += tokensOutCall;
 			const serverTps = Number(data.timings?.predicted_per_second);
 			if (Number.isFinite(serverTps) && serverTps > 0 && tokensOutCall > 0) {
 				turnServerTpsNum += serverTps * tokensOutCall;
 				turnServerTpsDen += tokensOutCall;
-			} else if (
-				typeof data.generationMs === 'number' &&
-				data.generationMs > 0 &&
-				tokensOutCall > 0
-			) {
+			} else if (typeof data.generationMs === 'number' && data.generationMs > 0 && tokensOutCall > 0) {
 				turnGenerationMs += data.generationMs;
 			} else if (
 				typeof data.timings?.predicted_ms === 'number' &&
@@ -4040,18 +3972,33 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 			const finishReason = String(
 				data.choices?.[0]?.finish_reason ?? data.choices?.[0]?.stop_reason ?? ''
 			).toLowerCase();
-			const tokensOut =
-				Number(data.usage?.completion_tokens ?? data.usage?.output_tokens ?? 0) || 0;
+			const tokensOut = Number(data.usage?.completion_tokens ?? data.usage?.output_tokens ?? 0) || 0;
 
 			let toolCalls = normalizeToolCalls(msg.tool_calls ?? []);
 			modelCallSeq += 1;
+			const outboundPrefix = round.outboundPrefix;
+			const prefixEqualsPrevious =
+				lastOutboundPrefix && outboundPrefix
+					? outboundPrefixContinues(lastOutboundPrefix, outboundPrefix)
+					: undefined;
+			if (outboundPrefix) lastOutboundPrefix = outboundPrefix;
 			opts.onModelCall?.({
 				index: modelCallSeq,
 				requestStartMs: llmStart - turnStartMs,
 				firstTokenMs: data.firstTokenAt !== undefined ? data.firstTokenAt - turnStartMs : undefined,
-				requestToFirstTokenMs:
-					data.firstTokenAt !== undefined ? data.firstTokenAt - llmStart : undefined,
+				requestToFirstTokenMs: data.firstTokenAt !== undefined ? data.firstTokenAt - llmStart : undefined,
 				toolCalls: toolCalls.map(c => ({ id: c.id, name: c.function.name })),
+				prefixRun,
+				...(outboundPrefix
+					? { prefixDigest: outboundPrefix.digest, prefixMessageCount: outboundPrefix.messageJson.length }
+					: {}),
+				...(prefixEqualsPrevious !== undefined ? { prefixEqualsPrevious } : {}),
+				...(realIn > 0 ? { promptTokens: realIn } : {}),
+				cacheKnown: cacheUsage.known,
+				...(cacheUsage.cachedTokens !== undefined ? { cachedTokens: cacheUsage.cachedTokens } : {}),
+				...(cacheUsage.cacheWriteTokens !== undefined
+					? { cacheWriteTokens: cacheUsage.cacheWriteTokens }
+					: {}),
 			});
 			const hadNativeToolCalls = toolCalls.length > 0;
 			// Some local models put text in alternate fields or return huge empty generations
@@ -4092,10 +4039,13 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 				} else if (looksLikeToolJson(content) && proseToolParseRetries < 3) {
 					proseToolParseRetries += 1;
 					emitProtocol('badArgs', '1');
-					emitProtocol('sample', JSON.stringify({
-						reason: 'tool_json_parse_failed',
-						preview: content.slice(0, 2000),
-					}));
+					emitProtocol(
+						'sample',
+						JSON.stringify({
+							reason: 'tool_json_parse_failed',
+							preview: content.slice(0, 2000),
+						})
+					);
 					trace?.error('tool_json_parse_failed', content.slice(0, 400));
 					opts.onActivity?.({
 						kind: 'checkpoint',
@@ -4130,9 +4080,7 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 
 			// When tools came from prose JSON, don't keep the raw JSON as assistant chat content.
 			// Never keep <think> / CoT in the message history (bloats the next round).
-			const strippedContent = stripThinkBlocks(
-				toolCalls.length && looksLikeToolJson(content) ? '' : content
-			);
+			const strippedContent = stripThinkBlocks(toolCalls.length && looksLikeToolJson(content) ? '' : content);
 			const visible = visibleToolRoundText({
 				content: strippedContent,
 				thought: thoughtRaw,
@@ -4194,8 +4142,7 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 							role: 'tool',
 							tool_call_id: tc.id,
 							name: tc.function.name,
-							content:
-								'Not run: arguments were cut at the output limit. Retry with a smaller tool call.',
+							content: 'Not run: arguments were cut at the output limit. Retry with a smaller tool call.',
 						});
 						actions.push(`${tc.function.name} blocked (truncated-args)`);
 					}
@@ -4244,15 +4191,14 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 					messages.length > 2 &&
 					typeof lastHarnessNote.content === 'string' &&
 					content.trim() !== '' &&
-					content.trim() === lastHarnessNote.content.trim();
+					stripThinkSwitchTag(content) === stripThinkSwitchTag(lastHarnessNote.content);
 				const ackEcho = isHarnessAckEcho(content);
 				const trivial = isTrivialAssistantContent(content) || echoesHarnessNote || ackEcho;
 				const hitLengthCap =
 					finishReason === 'length' ||
 					tokensOut >= 7500 ||
 					(content.length >= 12000 && !looksLikeToolJson(content));
-				const partialTool =
-					looksLikeToolJson(content) || /<tool_call>|<function\s*=/i.test(content);
+				const partialTool = looksLikeToolJson(content) || /<tool_call>|<function\s*=/i.test(content);
 				const maxLengthRetries = partialTool ? TOOL_LENGTH_RETRIES : PROSE_LENGTH_RETRIES;
 
 				// Completion budget ran out mid-answer: limited continuations (opencode-style).
@@ -4261,9 +4207,7 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 					lengthTruncationNudges += 1;
 					emitProtocol('lengthExits', '1');
 					messages.push({ role: 'assistant', content: clipData(content || '(truncated)', 1500) });
-					const note = partialTool
-						? lengthCapNote(contractClass, mutateSurface)
-						: LENGTH_CAP_SUMMARY_NOTE;
+					const note = partialTool ? lengthCapNote(contractClass, mutateSurface) : LENGTH_CAP_SUMMARY_NOTE;
 					if (!partialTool) preferShortCompletion = true;
 					trace?.info('harness', String(note.length));
 					messages.push({ role: 'user', content: note });
@@ -4369,12 +4313,7 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 					opts.onStatus?.('State only what a tool result showed.');
 					continue;
 				}
-				if (
-					isUserInputPunt(summary) &&
-					canvasInputNudges < 1 &&
-					step + 1 < stepBudget &&
-					!opts.askMode
-				) {
+				if (isUserInputPunt(summary) && canvasInputNudges < 1 && step + 1 < stepBudget && !opts.askMode) {
 					canvasInputNudges += 1;
 					messages.push({ role: 'assistant', content: summary });
 					messages.push({ role: 'user', content: CANVAS_INPUT_NOTE });
@@ -4493,7 +4432,9 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 					messages.push({ role: 'user', content: note });
 					opts.onActivity?.({
 						kind: 'checkpoint',
-						label: planRefuse ? 'Plan has open items — continuing' : 'Checklist has open items — continuing',
+						label: planRefuse
+							? 'Plan has open items — continuing'
+							: 'Checklist has open items — continuing',
 						detail: nextLabel,
 					});
 					opts.onStatus?.(planRefuse ? `Continue plan: ${nextLabel}` : `Continue checklist: ${nextLabel}`);
@@ -4631,9 +4572,7 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 								? `${note}\n\nExperiment loop: this round was undone. Start the next attempt from the clean tree.`
 								: note,
 						});
-						opts.onStatus?.(
-							`Oracle red — continuing (${oracleRejections}/${MAX_ORACLE_REJECTIONS})…`
-						);
+						opts.onStatus?.(`Oracle red — continuing (${oracleRejections}/${MAX_ORACLE_REJECTIONS})…`);
 						continue;
 					}
 					if (!result.ok) {
@@ -4738,12 +4677,7 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 				// round here felt like lag; the harness records a stop point in recordHandoff().
 
 				// Ask/Explore never mutate; finish gates would only stall the UI after a correct answer.
-				if (
-					!blocked &&
-					!opts.askMode &&
-					!opts.exploreOnly &&
-					!opts.coachMode
-				) {
+				if (!blocked && !opts.askMode && !opts.exploreOnly && !opts.coachMode) {
 					const finishDecision = await decideGates(
 						enabledGates(getGateRegistry().list(), governance.getState().guardrails),
 						extGateSession
@@ -4752,7 +4686,7 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 						let accepted = false;
 						if (finishDecision.action === 'require-approval') {
 							const approval = await ApprovalDialog.show({
-					sessionTitle: opts.sessionTitle,
+								sessionTitle: opts.sessionTitle,
 								tool: 'finish',
 								arguments: {},
 								risk: 'medium',
@@ -4766,10 +4700,7 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 							accepted = approval.approved;
 						}
 						if (!accepted) {
-							if (
-								gateFinishRejections < MAX_GATE_FINISH_REJECTIONS &&
-								step + 1 < stepBudget
-							) {
+							if (gateFinishRejections < MAX_GATE_FINISH_REJECTIONS && step + 1 < stepBudget) {
 								gateFinishRejections += 1;
 								const note = `Not finished: ${finishDecision.reason}`;
 								trace?.info('harness', String(note.length));
@@ -4850,10 +4781,7 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 						askedUser: askedUserThisTurn,
 						effectfulWriteCount: successfulWriteCount,
 						pendingPlanItems: planWorkThisTurn ? openPlanItems.length : 0,
-						pendingTodos:
-							todosTouchedThisTurn || successfulWriteCount > 0
-								? openTodos.length
-								: 0,
+						pendingTodos: todosTouchedThisTurn || successfulWriteCount > 0 ? openTodos.length : 0,
 						verificationOutstanding,
 						submitted: false,
 					}) &&
@@ -4890,9 +4818,7 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 						maxFindings: 5,
 						writeReport: false,
 					});
-					const findings = (reviewed ?? '')
-						.split('\n')
-						.filter(line => /^-\s+\S+:\d+\s+—/.test(line));
+					const findings = (reviewed ?? '').split('\n').filter(line => /^-\s+\S+:\d+\s+—/.test(line));
 					if (findings.length) {
 						messages.push({ role: 'assistant', content: summary });
 						messages.push({
@@ -4918,8 +4844,7 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 						turnBlockedReason = closed;
 					}
 				}
-				turnBlockedReason =
-					blocked ?? (stillRed ? 'oracle still red' : turnBlockedReason);
+				turnBlockedReason = blocked ?? (stillRed ? 'oracle still red' : turnBlockedReason);
 				opts.onTaskUpdate?.({
 					id: taskId,
 					name: truncateHistory(opts.task, 60),
@@ -4941,23 +4866,19 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 					durableNote = finalProse;
 					const tldr = tldrFromSummary(finalProse);
 					if (tldr && opts.sessionId && stateDbEnabled()) {
-						try { setSessionTldr(opts.sessionId, tldr); } catch { /* search still uses the message body */ }
+						try {
+							setSessionTldr(opts.sessionId, tldr);
+						} catch {
+							/* search still uses the message body */
+						}
 					}
 				}
 				let transcriptTail = doneNote;
-				if (
-					experimentOn &&
-					!blocked &&
-					!opts.coachMode &&
-					!opts.planMode &&
-					depth === 0
-				) {
+				if (experimentOn && !blocked && !opts.coachMode && !opts.planMode && depth === 0) {
 					const rounds = await readRoundResults(opts.workspaceRoot);
 					const lockForCoach = await readChecksLock(opts.workspaceRoot);
 					const habitsFile = await readHabitsFile(opts.workspaceRoot);
-					const featureKey = lockForCoach
-						? featureKeyFromLock(lockForCoach)
-						: opts.task || '';
+					const featureKey = lockForCoach ? featureKeyFromLock(lockForCoach) : opts.task || '';
 					if (
 						shouldRunCoach(rounds, {
 							featureKey,
@@ -4982,15 +4903,9 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 								maxSteps: 4,
 								depth: depth + 1,
 								onStatus: text => opts.onStatus?.(`[coach] ${text}`, 'log'),
-								onActivity: ev =>
-									opts.onActivity?.({ ...ev, label: `[coach] ${ev.label}` }),
+								onActivity: ev => opts.onActivity?.({ ...ev, label: `[coach] ${ev.label}` }),
 							});
-							const applied = await applyCoachReply(
-								opts.workspaceRoot,
-								coachReply,
-								rounds,
-								lockForCoach
-							);
+							const applied = await applyCoachReply(opts.workspaceRoot, coachReply, rounds, lockForCoach);
 							transcriptTail += `\n\n### Method coach\n${applied.summary}`;
 						} catch (err) {
 							const msg = err instanceof Error ? err.message : String(err);
@@ -5014,9 +4929,7 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 				role: 'assistant',
 				content: assistantContent || '',
 				tool_calls: toolCalls,
-				...(keepReasoningThisTurn && visible.thought
-					? { reasoning_content: visible.thought }
-					: {}),
+				...(keepReasoningThisTurn && visible.thought ? { reasoning_content: visible.thought } : {}),
 			});
 			if (assistantContent.trim() && !toolCalls.length) {
 				proseSoFar = assistantContent.trim();
@@ -5152,7 +5065,8 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 					}
 				}
 				if (!success) loopDetector.recordFailure(output);
-				else if (name === 'write' || name === 'edit' || name === 'apply_patch') loopDetector.recordSuccessfulWrite();
+				else if (name === 'write' || name === 'edit' || name === 'apply_patch')
+					loopDetector.recordSuccessfulWrite();
 				anyToolCount += 1;
 				{
 					const cmdForCap =
@@ -5205,11 +5119,7 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 							runtimeObserveCount += 1;
 						}
 					}
-					if (
-						name === 'browser_click' ||
-						name === 'browser_type' ||
-						name === 'browser_navigate'
-					) {
+					if (name === 'browser_click' || name === 'browser_type' || name === 'browser_navigate') {
 						if (/UI changed after action/i.test(output)) {
 							uiChangeCount += 1;
 							unchangedStreak = 0;
@@ -5251,11 +5161,7 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 						emitProtocol('sample', sample);
 						trace?.info('sample', sample);
 					}
-					if (
-						name === 'browser_click' ||
-						name === 'browser_type' ||
-						name === 'browser_navigate'
-					) {
+					if (name === 'browser_click' || name === 'browser_type' || name === 'browser_navigate') {
 						unchangedStreak = 0;
 					}
 					if (isRuntimeObserveTool(name)) {
@@ -5273,9 +5179,7 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 					const cmdStr = name === 'dotnet' ? dotnetCommandLine(args) : String(args.command ?? '');
 					// Timeouts are not build evidence — do not flip progressMarker via buildRed.
 					const timedOut = /\[Timeout\]/i.test(output) || /^exit\s+124\b/m.test(output);
-					const buildAdvice = timedOut
-						? undefined
-						: gates.onShellResult(cmdStr, success, output);
+					const buildAdvice = timedOut ? undefined : gates.onShellResult(cmdStr, success, output);
 					if (gates.buildRed && gates.lastBuildErrors.length) {
 						facts = mergeStableFacts(facts, { openErrors: gates.lastBuildErrors });
 						if (buildAdvice) {
@@ -5331,10 +5235,7 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 							}
 						} else {
 							try {
-								const cleared = await learnFromShellSuccess(
-									opts.workspaceRoot,
-									original
-								);
+								const cleared = await learnFromShellSuccess(opts.workspaceRoot, original);
 								if (cleared) {
 									opts.onActivity?.({
 										kind: 'checkpoint',
@@ -5398,9 +5299,13 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 											'Keep editing'
 										);
 										if (choice === 'Lock checks') {
-											const lock = await writeChecksLock(opts.workspaceRoot, [...checksWrittenThisTurn], {
-												feature: opts.task.slice(0, 200),
-											});
+											const lock = await writeChecksLock(
+												opts.workspaceRoot,
+												[...checksWrittenThisTurn],
+												{
+													feature: opts.task.slice(0, 200),
+												}
+											);
 											if (lock) {
 												checksLock = lock;
 												lockedPaths = lockedScorePaths(lock);
@@ -5410,9 +5315,13 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 											}
 										}
 									} else {
-										const lock = await writeChecksLock(opts.workspaceRoot, [...checksWrittenThisTurn], {
-											feature: opts.task.slice(0, 200),
-										});
+										const lock = await writeChecksLock(
+											opts.workspaceRoot,
+											[...checksWrittenThisTurn],
+											{
+												feature: opts.task.slice(0, 200),
+											}
+										);
 										if (lock) {
 											checksLock = lock;
 											lockedPaths = lockedScorePaths(lock);
@@ -5425,7 +5334,11 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 							}
 						}
 					}
-					if (activeInternalPlan && typeof args.path === 'string' && planListsPath(activeInternalPlan, args.path)) {
+					if (
+						activeInternalPlan &&
+						typeof args.path === 'string' &&
+						planListsPath(activeInternalPlan, args.path)
+					) {
 						planWorkThisTurn = true;
 					}
 					if (opts.workspaceRoot && writtenPaths.size && !opts.isolated) {
@@ -5453,9 +5366,7 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 					if (pk) readThisTurn.add(pk);
 				}
 				if ((name === 'delete' || name === 'rename') && success) {
-					gates.onSuccessfulWrite(
-						name === 'rename' ? args.newPath ?? args.path : args.path
-					);
+					gates.onSuccessfulWrite(name === 'rename' ? (args.newPath ?? args.path) : args.path);
 					successfulWriteCount += 1;
 					writesSinceOracle += 1;
 					failedFingerprints.clear();
@@ -5475,14 +5386,7 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 					statusUpdated = true;
 				}
 
-				facts = extractFactsFromTool(
-					facts,
-					name,
-					args,
-					output,
-					success,
-					opts.workspaceRoot
-				);
+				facts = extractFactsFromTool(facts, name, args, output, success, opts.workspaceRoot);
 
 				if (toolAdvice.length) {
 					const advice = toolAdvice.join('\n\n');
@@ -5494,8 +5398,7 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 					await getSessionWikiStore().pushTool(opts.sessionId, name);
 				}
 
-				const spillCap =
-					name === 'read' && readCoversWholeFile(output) ? output.length : toolCap;
+				const spillCap = name === 'read' && readCoversWholeFile(output) ? output.length : toolCap;
 				const spilled = await getArtifactStore().maybeSpill(output, {
 					maxChars: spillCap,
 					name: `${name}-${Date.now()}.txt`,
@@ -5538,8 +5441,7 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 						? `${name} missing ${String(args.path ?? '')}`.trim()
 						: success
 							? `${name} ${String(args.path ?? args.oldPath ?? args.command ?? args.tool ?? args.task ?? args.query ?? '')}`.trim()
-							: name === 'shell' &&
-								  isShellNoiseFailure(String(args.command ?? ''), output)
+							: name === 'shell' && isShellNoiseFailure(String(args.command ?? ''), output)
 								? 'shell failed (cmd-noise)'
 								: `${name} failed`
 				);
@@ -5643,19 +5545,12 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 					output = noteIdenticalCall(fingerprint, output, name);
 				}
 
-				const clipMax =
-					name === 'read' && readCoversWholeFile(output) ? output.length : toolCap + 400;
+				const clipMax = name === 'read' && readCoversWholeFile(output) ? output.length : toolCap + 400;
 				messages.push({
 					role: 'tool',
 					tool_call_id: call.id,
 					name,
-					content: await clipWithSpill(
-						opts.workspaceRoot,
-						name,
-						output,
-						clipMax,
-						clipToolOutput
-					),
+					content: await clipWithSpill(opts.workspaceRoot, name, output, clipMax, clipToolOutput),
 				});
 				if (success) {
 					evidenceBlob = `${evidenceBlob}\n${output}`.slice(-12_000);
@@ -5732,8 +5627,7 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 				try {
 					args = parseToolArguments(call.function.arguments || '{}');
 				} catch (parseErr) {
-					const detail =
-						parseErr instanceof Error ? parseErr.message : String(parseErr);
+					const detail = parseErr instanceof Error ? parseErr.message : String(parseErr);
 					emitProtocol('badArgs', '1');
 					emitProtocol(
 						'sample',
@@ -5769,17 +5663,12 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 				if (call.function.name === 'shell' || call.function.name === 'dotnet') {
 					try {
 						const cmdPreview =
-							call.function.name === 'dotnet'
-								? dotnetCommandLine(args)
-								: String(args.command ?? '');
+							call.function.name === 'dotnet' ? dotnetCommandLine(args) : String(args.command ?? '');
 						const lessons = await getExtendedLessons(opts.workspaceRoot);
 						const matched = lessonsForCommand(lessons, cmdPreview, 3);
 						if (matched.length) {
 							toolAdvice.push(
-								[
-									'(lessons matching this command)',
-									...matched.map(formatLessonItem),
-								].join('\n')
+								['(lessons matching this command)', ...matched.map(formatLessonItem)].join('\n')
 							);
 						}
 					} catch {
@@ -5811,18 +5700,14 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 						})
 					);
 					await flushLane();
-					const notePrefix = normalized.notes.length
-						? `${normalized.notes.join(' ')}\n`
-						: '';
+					const notePrefix = normalized.notes.length ? `${normalized.notes.join(' ')}\n` : '';
 					messages.push({
 						role: 'tool',
 						tool_call_id: call.id,
 						name: normalized.name || call.function.name,
 						content: `${notePrefix}${normalized.error}`,
 					});
-					actions.push(
-						`${call.function.name} blocked (${unknown ? 'unknown tool' : 'bad-args'})`
-					);
+					actions.push(`${call.function.name} blocked (${unknown ? 'unknown tool' : 'bad-args'})`);
 					continue;
 				}
 				let name = normalized.name;
@@ -5941,16 +5826,11 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 						content: toolOut,
 					});
 					actions.push(
-						decision.action === 'done'
-							? 'submit_and_exit ok'
-							: `submit_and_exit ${decision.action}`
+						decision.action === 'done' ? 'submit_and_exit ok' : `submit_and_exit ${decision.action}`
 					);
 					opts.onActivity?.({
 						kind: 'tool',
-						label:
-							decision.action === 'done'
-								? 'submit_and_exit'
-								: `submit_and_exit (${decision.action})`,
+						label: decision.action === 'done' ? 'submit_and_exit' : `submit_and_exit (${decision.action})`,
 						// The summary is the answer bubble. The chat row stays one line.
 						detail: decision.action === 'done' ? '' : toolOut.slice(0, 400),
 						tool: name,
@@ -6118,7 +5998,9 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 					const isRoot = !listPath || listPath === '.' || listPath === '/';
 					if (Boolean(args.recursive) && isRoot) {
 						args.recursive = false;
-						toolAdvice.push('(recursive listing of the workspace root is shallow — list a subfolder for more)');
+						toolAdvice.push(
+							'(recursive listing of the workspace root is shallow — list a subfolder for more)'
+						);
 					}
 				}
 
@@ -6158,14 +6040,10 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 				const priorFails = failedFingerprints.get(fingerprint) ?? 0;
 
 				// Same path + covered window tracking (fresh disk read always; unchanged marker after commit).
-				const readStart = Math.max(
-					1,
-					Number(args.startLine ?? args.offset ?? 1) || 1
-				);
+				const readStart = Math.max(1, Number(args.startLine ?? args.offset ?? 1) || 1);
 				const readLimit = Math.max(1, Math.min(400, Number(args.limit ?? 120) || 120));
 				const readAliases = readAliasesFor(pathKey);
-				const readWindowKey =
-					name === 'read' && pathKey ? `${pathKey}@${readStart}@${readLimit}` : '';
+				const readWindowKey = name === 'read' && pathKey ? `${pathKey}@${readStart}@${readLimit}` : '';
 
 				// Identical failed command: not re-run (same input, same failure) unless files changed since.
 				if (
@@ -6185,12 +6063,8 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 					continue;
 				}
 				// Identical edit/write/apply_patch that already failed (or duplicate in this step batch).
-				const dupInStep =
-					stepFingerprints.filter(f => f === fingerprint).length >= 2;
-				if (
-					(priorFails >= 1 || dupInStep) &&
-					(name === 'edit' || name === 'write' || name === 'apply_patch')
-				) {
+				const dupInStep = stepFingerprints.filter(f => f === fingerprint).length >= 2;
+				if ((priorFails >= 1 || dupInStep) && (name === 'edit' || name === 'write' || name === 'apply_patch')) {
 					const pk = canonicalizePathKey(String(args.path ?? ''));
 					// Treat as failed so later identical calls in this run stay blocked.
 					failedFingerprints.set(fingerprint, Math.max(priorFails, 1));
@@ -6251,9 +6125,7 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 					const qKey = q ? `${name}:${q}` : '';
 					if (qKey && retrieveQueriesSeen.has(qKey)) {
 						await flushLane();
-						const content = repeatedExploreRefusal(
-							`(identical ${name} query already explored this run)`
-						);
+						const content = repeatedExploreRefusal(`(identical ${name} query already explored this run)`);
 						messages.push({
 							role: 'tool',
 							tool_call_id: call.id,
@@ -6277,10 +6149,7 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 				if (name === 'search') {
 					const searchPath = pathKey || '.';
 					const pattern = String(args.pattern ?? args.query ?? '');
-					if (
-						waveSearchPaths.has(searchPath) ||
-						searchRepeat.decide(searchPath, pattern) === 'refuse'
-					) {
+					if (waveSearchPaths.has(searchPath) || searchRepeat.decide(searchPath, pattern) === 'refuse') {
 						messages.push({
 							role: 'tool',
 							tool_call_id: call.id,
@@ -6316,8 +6185,7 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 				const readEnd = readHasLimit ? readStart + Math.floor(Number(readLimitRaw)) - 1 : readStart;
 				const wholeBanned =
 					readAliases.some(k => fullyReadPaths.has(k)) && wholeReadIntactFor(messages, readAliases);
-				const windowBanned =
-					readHasLimit && rangeStillInContext(messages, readAliases, readStart, readEnd);
+				const windowBanned = readHasLimit && rangeStillInContext(messages, readAliases, readStart, readEnd);
 				if (
 					name === 'read' &&
 					pathKey &&
@@ -6385,10 +6253,7 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 
 				const extDef = getToolRegistry().get(name);
 				if (extDef && !AGENT_TOOL_NAMES.has(name) && !toolVisibleInMode(extDef, agentMode)) {
-					await refuse(
-						`Tool "${name}" is not available in mode ${agentMode?.title ?? 'this mode'}.`,
-						'mode'
-					);
+					await refuse(`Tool "${name}" is not available in mode ${agentMode?.title ?? 'this mode'}.`, 'mode');
 					continue;
 				}
 
@@ -6569,7 +6434,7 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 				let gateApproved = false;
 				if (gateDecision.action === 'require-approval') {
 					const approval = await ApprovalDialog.show({
-					sessionTitle: opts.sessionTitle,
+						sessionTitle: opts.sessionTitle,
 						tool: name,
 						arguments: summarizeArgs(name, args),
 						risk: approvalLevelForRisk(riskForAgentTool(name)),
@@ -6611,26 +6476,25 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 						if (getApprovalPolicy().globalAllowAllEnabled()) {
 							grantComputerTurn(computerTurnId);
 						} else {
-						const approval = await ApprovalDialog.show({
-					sessionTitle: opts.sessionTitle,
-							tool: 'computer_session',
-							arguments: {},
-							risk: 'high',
-							reason:
-								'This turn may control the mouse and keyboard of this PC until it ends. That bypasses the shell sandbox.',
-						});
-						if (!approval.approved) {
-							await flushLane();
-							messages.push({
-								role: 'tool',
-								tool_call_id: call.id,
-								name,
-								content: 'Denied by user: computer_session',
+							const approval = await ApprovalDialog.show({
+								sessionTitle: opts.sessionTitle,
+								tool: 'computer_session',
+								arguments: {},
+								risk: 'high',
+								reason: 'This turn may control the mouse and keyboard of this PC until it ends. That bypasses the shell sandbox.',
 							});
-							actions.push(`${name} denied`);
-							continue;
-						}
-						grantComputerTurn(computerTurnId);
+							if (!approval.approved) {
+								await flushLane();
+								messages.push({
+									role: 'tool',
+									tool_call_id: call.id,
+									name,
+									content: 'Denied by user: computer_session',
+								});
+								actions.push(`${name} denied`);
+								continue;
+							}
+							grantComputerTurn(computerTurnId);
 						}
 					}
 				} else if (isSystemTool(name)) {
@@ -6641,7 +6505,7 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 						(sys.autoApprovable && (gateApproved || policy.isAutoApproved(name)));
 					if (sys.needed && !autoOk) {
 						const approval = await ApprovalDialog.show({
-					sessionTitle: opts.sessionTitle,
+							sessionTitle: opts.sessionTitle,
 							tool: name,
 							arguments: summarizeArgs(name, args),
 							risk: sys.risk,
@@ -6686,7 +6550,7 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 							);
 						}
 						const approval = await ApprovalDialog.show({
-					sessionTitle: opts.sessionTitle,
+							sessionTitle: opts.sessionTitle,
 							tool: name,
 							arguments: summarizeArgs(name, args),
 							risk: name === 'shell' || name === 'delete' ? 'high' : 'medium',
@@ -6773,8 +6637,7 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 
 				if (name === 'write' || name === 'edit' || name === 'apply_patch') {
 					const policy = getApprovalPolicy();
-					const previewEdits =
-						readAiPref<boolean>('previewEdits', false) === true;
+					const previewEdits = readAiPref<boolean>('previewEdits', false) === true;
 					// Cursor-like: if edits are auto-approved (or user already accepted), skip DiffPreview
 					// unless previewEdits is explicitly enabled.
 					let previewArgs: Record<string, unknown> | undefined = args;
@@ -6938,8 +6801,7 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 
 			// Ask/Explore/Plan: two no-effect rounds wrap. Agent: drop explore and keep
 			// going (edit/write/shell) until the step budget — no "paused because re-read" wrap.
-			const canForceEffect =
-				!opts.exploreOnly && !opts.askMode && !opts.planMode && step + 1 < stepBudget;
+			const canForceEffect = !opts.exploreOnly && !opts.askMode && !opts.planMode && step + 1 < stepBudget;
 			if (
 				shouldRecoverNoEffect({ noEffectRounds, recovered: noEffectRecovered }) &&
 				canForceEffect &&
@@ -6960,12 +6822,7 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 				opts.onStatus?.('Continue: edit/write/shell, or reply blocked:…');
 				continue;
 			}
-			if (
-				shouldStopNoEffect(noEffectRounds) &&
-				step >= 1 &&
-				!canForceEffect &&
-				!noEffectRecovered
-			) {
+			if (shouldStopNoEffect(noEffectRounds) && step >= 1 && !canForceEffect && !noEffectRecovered) {
 				loopExit = 'stuck';
 				stuckCause = 'two rounds with no effect (think, refused explore, or unchanged browser)';
 				opts.onActivity?.({
@@ -7016,10 +6873,7 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 				opts.onStatus?.('Continue: edit/write/shell, or reply blocked:…');
 				continue;
 			}
-			if (
-				(closedExploreSteps >= mistakeLimit || (loopDetector.shouldStop() && step >= 2)) &&
-				step >= 2
-			) {
+			if ((closedExploreSteps >= mistakeLimit || (loopDetector.shouldStop() && step >= 2)) && step >= 2) {
 				loopExit = 'stuck';
 				stuckCause =
 					closedExploreSteps >= mistakeLimit
@@ -7088,10 +6942,7 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 					: 'Step budget exhausted — final status without tools…';
 		const wrapFallback =
 			loopExit === 'stuck'
-				? [
-						summarizeActionsForLlm(actions),
-						'Next: edit or run a check on the remaining work.',
-					]
+				? [summarizeActionsForLlm(actions), 'Next: edit or run a check on the remaining work.']
 						.filter(Boolean)
 						.join('\n\n')
 				: loopExit === 'length'
@@ -7125,7 +6976,7 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 				sanitizeMessages(messages, keepReasoningThisTurn),
 				SHORT_COMPLETION_TOKENS,
 				toolsForRound(
-					activeToolNames,
+					seedActiveTools,
 					agentMode,
 					opts.model,
 					frozenSkillCatalog,
@@ -7134,7 +6985,10 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 					contractClass,
 					mutateSurface
 				),
-				'none'
+				'none',
+				false,
+				'',
+				keepReasoningThisTurn
 			);
 			if (wrap.ok) {
 				const msg = wrap.data.choices?.[0]?.message;
@@ -7151,10 +7005,7 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 								: 'maximum steps reached';
 					answer =
 						loopExit === 'stuck'
-							? [
-									summarizeActionsForLlm(actions),
-									'Next: edit or run a check on the remaining work.',
-								]
+							? [summarizeActionsForLlm(actions), 'Next: edit or run a check on the remaining work.']
 									.filter(Boolean)
 									.join('\n\n')
 							: [
@@ -7190,18 +7041,12 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 		} catch {
 			/* fall through */
 		}
-		turnOutcome =
-			loopExit === 'stuck' ? 'stuck' : loopExit === 'length' ? 'max-steps' : 'max-steps';
+		turnOutcome = loopExit === 'stuck' ? 'stuck' : loopExit === 'length' ? 'max-steps' : 'max-steps';
 		opts.onTaskUpdate?.({
 			id: taskId,
 			name: truncateHistory(opts.task, 60),
 			status: 'failed',
-			result:
-				loopExit === 'stuck'
-					? 'stuck tools'
-					: loopExit === 'length'
-						? 'length exhausted'
-						: 'max steps',
+			result: loopExit === 'stuck' ? 'stuck tools' : loopExit === 'length' ? 'length exhausted' : 'max steps',
 			elapsed: Date.now() - started,
 		});
 
@@ -7233,6 +7078,15 @@ export async function runAgentWithTools(opts: AgentLoopOptions): Promise<string>
 		throw err;
 	} finally {
 		await flushProtocol();
+		if (!opts.isolated && opts.sessionId && opts.sessionStore && messages.length) {
+			try {
+				if (typeof opts.sessionStore.setPromptHistory === 'function') {
+					await opts.sessionStore.setPromptHistory(opts.sessionId, historyWithoutSystem(messages));
+				}
+			} catch {
+				/* best-effort */
+			}
+		}
 		endAgentTurn();
 		removeScratchDir(scratchDir);
 		// Fire-and-forget so the chat bubble can settle before git/status I/O.
@@ -7338,9 +7192,7 @@ async function executeTool(
 	caps?: { gitAvailable?: boolean; touchedPaths?: Iterable<string> }
 ): Promise<string> {
 	if (!name.startsWith('browser_')) return executeToolCall(opts, name, args, callId, depth, caps);
-	return withBrowserOwner(opts.sessionId ?? undefined, () =>
-		executeToolCall(opts, name, args, callId, depth, caps)
-	);
+	return withBrowserOwner(opts.sessionId ?? undefined, () => executeToolCall(opts, name, args, callId, depth, caps));
 }
 
 async function executeToolCall(
@@ -7369,12 +7221,14 @@ async function executeToolCall(
 			}
 			case 'diagnostics':
 				return (
-					await opts.bridge.execute({
-						id: callId,
-						name: 'diagnostics',
-						arguments: args,
-					})
-				).output || 'No diagnostics';
+					(
+						await opts.bridge.execute({
+							id: callId,
+							name: 'diagnostics',
+							arguments: args,
+						})
+					).output || 'No diagnostics'
+				);
 			case 'symbols':
 				if (args.query) {
 					return await lsp.workspaceSymbols(String(args.query));
@@ -7384,17 +7238,9 @@ async function executeToolCall(
 				}
 				return 'Provide path or query';
 			case 'references':
-				return await lsp.findReferences(
-					String(args.path),
-					Number(args.line ?? 1),
-					Number(args.character ?? 0)
-				);
+				return await lsp.findReferences(String(args.path), Number(args.line ?? 1), Number(args.character ?? 0));
 			case 'definition':
-				return await lsp.gotoDefinition(
-					String(args.path),
-					Number(args.line ?? 1),
-					Number(args.character ?? 0)
-				);
+				return await lsp.gotoDefinition(String(args.path), Number(args.line ?? 1), Number(args.character ?? 0));
 			case 'git_status':
 			case 'git_diff':
 			case 'git_log':
@@ -7443,7 +7289,10 @@ async function executeToolCall(
 							arguments: { path: cand },
 						});
 						if (result.success && !String(result.output).startsWith('FILE_NOT_FOUND:')) {
-							return [`("${id}" is a workspace file, not a wiki id — showing ${cand})`, result.output].join('\n');
+							return [
+								`("${id}" is a workspace file, not a wiki id — showing ${cand})`,
+								result.output,
+							].join('\n');
 						}
 					}
 				}
@@ -7455,7 +7304,7 @@ async function executeToolCall(
 						: 'No wiki documents yet. For cards use read on docs/*.md.',
 				].join('\n');
 			}
-		case 'search_history': {
+			case 'search_history': {
 				if (!stateDbEnabled()) return 'No earlier chats are searchable in this run.';
 				const query = String(args.query ?? '').trim();
 				if (!query) return 'Error: query is required.';
@@ -7481,7 +7330,7 @@ async function executeToolCall(
 					)
 					.join('\n\n');
 			}
-		case 'wiki_write': {
+			case 'wiki_write': {
 				if (String(args.id) === 'task-plan' && opts.workspaceRoot && !opts.isolated) {
 					const current = opts.planMode ? undefined : await readCurrentPlan(opts.workspaceRoot);
 					const ownsCurrent =
@@ -7529,9 +7378,7 @@ async function executeToolCall(
 			}
 			case 'wiki_facts': {
 				const facts = getProjectWikiStore().currentFacts();
-				return facts.length
-					? facts.map(f => `- ${f.key}: ${f.value}`).join('\n')
-					: 'No current facts.';
+				return facts.length ? facts.map(f => `- ${f.key}: ${f.value}`).join('\n') : 'No current facts.';
 			}
 			case 'update_status': {
 				const files = Array.isArray(args.files) ? args.files.map(f => String(f)) : [];
@@ -7592,10 +7439,7 @@ async function executeToolCall(
 					dy: args.dy != null ? Number(args.dy) : undefined,
 				});
 			case 'browser_tabs':
-				return await browser.browserTabs(
-					String(args.action ?? 'list'),
-					args.id ? String(args.id) : undefined
-				);
+				return await browser.browserTabs(String(args.action ?? 'list'), args.id ? String(args.id) : undefined);
 			case 'computer_screenshot':
 				return await computer.computerScreenshot(opts.sessionId ?? undefined);
 			case 'computer_click':
@@ -7680,9 +7524,7 @@ async function executeToolCall(
 					tool: 'retrieve',
 					success: true,
 				});
-				return hits.length
-					? formatRetrievedBlock(hits)
-					: `No snippets for "${query}"`;
+				return hits.length ? formatRetrievedBlock(hits) : `No snippets for "${query}"`;
 			}
 			case 'web_search':
 				return await webSearch(String(args.query ?? ''), Number(args.max_results ?? 8));
@@ -7727,9 +7569,7 @@ async function executeToolCall(
 				return file ? `${result.output}\nTerminal snapshot: ${file}` : result.output;
 			}
 			case 'git_add':
-				return await git.gitAdd(
-					Array.isArray(args.paths) ? args.paths.map(String) : undefined
-				);
+				return await git.gitAdd(Array.isArray(args.paths) ? args.paths.map(String) : undefined);
 			case 'git_commit':
 				return await git.gitCommit(String(args.message ?? ''));
 			case 'git_push':
@@ -7804,13 +7644,11 @@ async function executeToolCall(
 					const modeRaw = String(args.mode ?? 'general').toLowerCase();
 					const wantBugbot = modeRaw === 'bugbot';
 					const wantSecurity = modeRaw === 'security-review';
-					const custom = !wantBugbot && !wantSecurity && !['explore', 'general', 'plan'].includes(modeRaw)
-						? await findCustomAgent(modeRaw, opts.workspaceRoot)
-						: undefined;
-					if (
-						!custom &&
-						!['explore', 'general', 'plan', 'bugbot', 'security-review'].includes(modeRaw)
-					) {
+					const custom =
+						!wantBugbot && !wantSecurity && !['explore', 'general', 'plan'].includes(modeRaw)
+							? await findCustomAgent(modeRaw, opts.workspaceRoot)
+							: undefined;
+					if (!custom && !['explore', 'general', 'plan', 'bugbot', 'security-review'].includes(modeRaw)) {
 						return `Error: unknown delegate_task mode "${modeRaw}". Use explore, general, plan, bugbot, security-review, or a custom agent name.`;
 					}
 					const wantExplore = modeRaw === 'explore' || wantBugbot || wantSecurity;
@@ -7848,15 +7686,13 @@ async function executeToolCall(
 						task: reviewLead
 							? `${reviewLead}\n\n${String(args.task)}`
 							: wantExplore
-							? parentWeak
-								? `${String(args.task)}\n\n(Explore mode: read-only. Start with retrieve. Read each file once, in full. End with findings and path:startLine-endLine cites.)`
-								: `${String(args.task)}\n\n(Explore mode: read-only. Start with retrieve. Read each file once, in full when it fits. Do not page a file that fits. End with findings and path:startLine-endLine cites.)`
-							: String(args.task),
+								? parentWeak
+									? `${String(args.task)}\n\n(Explore mode: read-only. Start with retrieve. Read each file once, in full. End with findings and path:startLine-endLine cites.)`
+									: `${String(args.task)}\n\n(Explore mode: read-only. Start with retrieve. Read each file once, in full when it fits. Do not page a file that fits. End with findings and path:startLine-endLine cites.)`
+								: String(args.task),
 						forceContractClass: parentClass,
 						forceMutationSurface: parentSurface,
-						history: args.context
-							? [{ role: 'user', content: String(args.context) }]
-							: [],
+						history: args.context ? [{ role: 'user', content: String(args.context) }] : [],
 						depth: depth + 1,
 						maxSteps: wantExplore ? exploreStepBudget(args.thoroughness) : wantPlan ? 12 : 16,
 						planMode: wantPlan,
@@ -7883,7 +7719,9 @@ async function executeToolCall(
 						},
 					};
 					let childOk = false;
-					const childExit = { value: 'error' as 'budget' | 'stuck' | 'length' | 'done' | 'cancelled' | 'error' };
+					const childExit = {
+						value: 'error' as 'budget' | 'stuck' | 'length' | 'done' | 'cancelled' | 'error',
+					};
 					let childReply: string;
 					try {
 						childReply = await runAgentWithTools({
@@ -7919,7 +7757,9 @@ async function executeToolCall(
 				return `Goal set: ${text}`;
 			}
 			case 'update_goal': {
-				const action = String(args.action ?? '').trim().toLowerCase();
+				const action = String(args.action ?? '')
+					.trim()
+					.toLowerCase();
 				if (!opts.sessionId || !opts.sessionStore) {
 					return 'Error: update_goal needs an open chat session.';
 				}
@@ -7975,7 +7815,10 @@ async function executeToolCall(
 						trace: {
 							record: partial =>
 								getTrace()?.record({
-									type: (partial.type as 'info' | 'tool' | 'error' | 'approval' | 'compact' | 'llm' | 'state') || 'info',
+									type:
+										(partial.type as
+											'info' | 'tool' | 'error' | 'approval' | 'compact' | 'llm' | 'state') ||
+										'info',
 									label: partial.label,
 									detail: partial.detail,
 									durationMs: partial.durationMs,
@@ -7983,7 +7826,7 @@ async function executeToolCall(
 						},
 						approve: async req => {
 							const approval = await ApprovalDialog.show({
-					sessionTitle: opts.sessionTitle,
+								sessionTitle: opts.sessionTitle,
 								tool: req.tool,
 								arguments: summarizeArgs(req.tool, req.arguments),
 								risk: req.risk,
@@ -8012,10 +7855,7 @@ async function executeToolCall(
 	}
 }
 
-async function maybeShowWriteDiff(
-	bridge: VSCodeAIBridge,
-	args: Record<string, unknown>
-): Promise<boolean> {
+async function maybeShowWriteDiff(bridge: VSCodeAIBridge, args: Record<string, unknown>): Promise<boolean> {
 	const filePath = String(args.path ?? '');
 	const newContent = String(args.content ?? '');
 	if (!filePath) return true;
@@ -8042,106 +7882,6 @@ async function maybeShowWriteDiff(
 
 /** Soft/mid compact helpers live in ./toolHistory (pure, unit-tested). */
 
-/** Mid-loop structured compaction; returns undefined to fall back to mechanical digest. */
-async function tryStructuredMidCompact(
-	opts: AgentLoopOptions,
-	openaiUrl: string,
-	previous: ChatMessage[],
-	systemContent: string,
-	readLedger: string,
-	planHint: string | undefined,
-	tools: typeof AGENT_TOOLS,
-	verificationLedger?: VerificationLedger
-): Promise<ChatMessage[] | undefined> {
-	try {
-		const hasCheckpoint = previous.some(
-			m => m.role === 'user' && /### Checkpoint \(compacted context\)/.test(contentToPlainText(m.content))
-		);
-		const digestSource = previous
-			.slice(1, Math.max(1, previous.length - 10))
-			.map(m => {
-				const text = contentToPlainText(m.content);
-				if (m.role === 'tool') {
-					return `tool:${m.name || '?'}: ${clipToolOutput(m.name || '', text, 400)}`;
-				}
-				if (m.role === 'assistant' && m.tool_calls?.length) {
-					return `assistant tools: ${m.tool_calls.map(t => t.function.name).join(', ')}`;
-				}
-				return `${m.role}: ${clipData(text, 500)}`;
-			})
-			.join('\n');
-		const prompt = buildCompactionPrompt({ update: hasCheckpoint, planHint });
-		const round = await postAgentRound(
-			opts,
-			openaiUrl,
-			[
-				{ role: 'system', content: 'You write structured checkpoints for coding agents. No tools.' },
-				{
-					role: 'user',
-					content: `Task: ${opts.task}\n\nOlder turns:\n${clipData(digestSource, 8000)}\n\n${prompt}`,
-				},
-			],
-			1200,
-			tools,
-			'none'
-		);
-		if (!round.ok) return undefined;
-		let summary = coerceMessageContent(round.data.choices?.[0]?.message?.content).trim();
-		if (!looksLikeStructuredSummary(summary)) {
-			const retry = await postAgentRound(
-				opts,
-				openaiUrl,
-				[
-					{ role: 'system', content: 'You write structured checkpoints for coding agents. No tools.' },
-					{ role: 'user', content: `Task: ${opts.task}\n\nOlder turns:\n${clipData(digestSource, 8000)}\n\n${prompt}` },
-					{ role: 'assistant', content: summary || '(empty)' },
-					{ role: 'user', content: COMPACTION_NUDGE },
-				],
-				1200,
-				tools,
-				'none'
-			);
-			if (retry.ok) {
-				summary = coerceMessageContent(retry.data.choices?.[0]?.message?.content).trim();
-			}
-		}
-		if (!looksLikeStructuredSummary(summary)) return undefined;
-		await saveWorkRecord(opts.workspaceRoot, { body: summary, task: opts.task, sessionId: opts.sessionId });
-		const system =
-			previous.find(m => m.role === 'system') ??
-			({ role: 'system' as const, content: systemContent });
-		const preferFrom = Math.max(1, previous.length - 14);
-		const tailStart = safeMidCompactTailStart(
-			previous as Parameters<typeof safeMidCompactTailStart>[0],
-			preferFrom
-		);
-		const tail = previous.slice(tailStart);
-		const next: ChatMessage[] = [
-			{
-				role: 'system',
-				content: typeof system.content === 'string' ? system.content : systemContent,
-			},
-			{
-				role: 'user',
-				content: buildUserContent(
-					formatCheckpointUserMessage(
-						summary,
-						readLedger,
-						activeTranscriptFile(opts),
-						verificationLedger
-					),
-					opts.images
-				),
-			},
-			...tail.filter(m => m.role !== 'system'),
-		];
-		normalizeToolProtocolHistory(next as Parameters<typeof normalizeToolProtocolHistory>[0]);
-		return next;
-	} catch {
-		return undefined;
-	}
-}
-
 async function compactWithLlm(
 	opts: AgentLoopOptions,
 	system: string,
@@ -8152,7 +7892,8 @@ async function compactWithLlm(
 	stickyExtra = '',
 	readLedger = '',
 	lastToolSymptom = '',
-	verificationLedger?: VerificationLedger
+	verificationLedger?: VerificationLedger,
+	tools: typeof AGENT_TOOLS = AGENT_TOOLS
 ): Promise<ChatMessage[]> {
 	const trace = getTrace();
 	trace?.record({ type: 'compact', label: 'rolling summary' });
@@ -8164,6 +7905,23 @@ async function compactWithLlm(
 	try {
 		const base = (opts.baseUrl || defaultBase(opts.provider)).replace(/\/$/, '');
 		const prompt = buildCompactionPrompt({ update: false });
+		const compactMessages = [
+			...outboundMessages(previous, false),
+			{
+				role: 'user' as const,
+				content: [
+					`Task: ${opts.task}`,
+					formatStableFactsBlock(facts),
+					summarizeActionsForLlm(actions),
+					recentTools,
+					readLedger ? `### FILES ALREADY READ\n${readLedger}` : '',
+					'',
+					prompt,
+				]
+					.filter(Boolean)
+					.join('\n'),
+			},
+		];
 		const res = await slotFetch(opts, `${base}/chat/completions`, {
 			method: 'POST',
 			headers: {
@@ -8178,26 +7936,8 @@ async function compactWithLlm(
 				max_tokens: 1200,
 				...llmContextOptions(getContextBudget(opts.numCtx)),
 				...llmJsonOptions(opts.forceJson),
-				messages: [
-					{
-						role: 'system',
-						content: 'You write structured checkpoints for coding agents. No tools.',
-					},
-					{
-						role: 'user',
-						content: [
-							`Task: ${opts.task}`,
-							formatStableFactsBlock(facts),
-							summarizeActionsForLlm(actions),
-							recentTools,
-							readLedger ? `### FILES ALREADY READ\n${readLedger}` : '',
-							'',
-							prompt,
-						]
-							.filter(Boolean)
-							.join('\n'),
-					},
-				],
+				...(tools.length ? { tools, tool_choice: 'none' } : {}),
+				messages: compactMessages,
 			}),
 		});
 		if (res.ok) {
@@ -8216,7 +7956,16 @@ async function compactWithLlm(
 	}
 
 	if (!rolling) {
-		rolling = summarizeActionsForLlm(actions);
+		return midCompactMessages(
+			softCompactToolResults(
+				previous as Parameters<typeof softCompactToolResults>[0],
+				Math.floor(toolResultCharCap(getContextBudget(opts.numCtx)) * 0.55),
+				3,
+				1800
+			),
+			system,
+			{ readLedger }
+		) as ChatMessage[];
 	}
 
 	if (opts.sessionId && opts.sessionStore) {
@@ -8280,10 +8029,14 @@ async function compactWithLlm(
 	]
 		.filter(Boolean)
 		.join('\n');
-	return [
+	const preferFrom = Math.max(1, previous.length - 14);
+	const keepFrom = compactTailStart(previous, preferFrom);
+	return rebuildAfterCompact(
 		{ role: 'system', content: system },
 		{ role: 'user', content: buildUserContent(summaryText, opts.images) },
-	];
+		previous,
+		keepFrom
+	);
 }
 
 function makeRerankFn(opts: AgentLoopOptions): (prompt: string) => Promise<string> {
@@ -8340,8 +8093,7 @@ function isNativeAnthropic(opts: AgentLoopOptions): boolean {
  * otherwise `codeforge.ai.maxParallelRuns` (default 1).
  */
 function modelSlotLimit(opts: AgentLoopOptions): number {
-	const probed =
-		opts.serverId && opts.model ? cachedLlamaSlots(opts.serverId, opts.model)?.parallel : undefined;
+	const probed = opts.serverId && opts.model ? cachedLlamaSlots(opts.serverId, opts.model)?.parallel : undefined;
 	if (probed && probed >= 1) return probed;
 	const configured = readAiPref<number>('maxParallelRuns', 1);
 	return typeof configured === 'number' && configured >= 1 ? Math.floor(configured) : 1;
@@ -8366,7 +8118,8 @@ async function postAgentRound(
 	tools: typeof AGENT_TOOLS = AGENT_TOOLS,
 	toolChoice: 'auto' | 'none' = 'auto',
 	escalatedThinking = false,
-	streamBaseline = ''
+	streamBaseline = '',
+	keepReasoning?: boolean
 ): ReturnType<typeof postAgentRoundUnslotted> {
 	return withModelSlot(
 		`${opts.serverId ?? opts.provider}|${opts.model}`,
@@ -8380,7 +8133,8 @@ async function postAgentRound(
 				tools,
 				toolChoice,
 				escalatedThinking,
-				streamBaseline
+				streamBaseline,
+				keepReasoning
 			),
 		opts.abortSignal
 	);
@@ -8396,12 +8150,14 @@ async function postAgentRoundUnslotted(
 	toolChoice: 'auto' | 'none' = 'auto',
 	escalatedThinking = false,
 	/** Prose already shown this turn (earlier rounds) — streamed text is appended to it. */
-	streamBaseline = ''
+	streamBaseline = '',
+	keepReasoning?: boolean
 ): Promise<{
 	ok: boolean;
 	status: number;
 	errorText: string;
 	data: ChatCompletionData;
+	outboundPrefix?: OutboundPrefixSnapshot;
 }> {
 	if (isNativeAnthropic(opts)) {
 		return postAnthropicRound(opts, messages, maxTokens, tools, toolChoice);
@@ -8455,17 +8211,14 @@ async function postAgentRoundUnslotted(
 	);
 	const disableThink = shouldDisableThinking(thinkInput);
 	const enableThink = shouldEnableThinking(thinkInput);
-	let outbound = stripReasoningFromMessages(messages, {
-		keepCurrentTurn: toolRoundThinking || escalatedThinking,
-	});
 	if (disableThink || enableThink) {
-		outbound = applySoftThinkSwitch(outbound, disableThink);
+		const stamped = stampThinkTagOnLastUser(messages, disableThink);
+		messages.splice(0, messages.length, ...stamped);
 	}
+	const outbound = outboundMessages(messages, keepReasoning ?? (toolRoundThinking || escalatedThinking));
 
-	const toolPayload =
-		opts.proseToolsOnly || tools.length === 0
-			? {}
-			: { tools, tool_choice: toolChoice };
+	const toolPayload = opts.proseToolsOnly || tools.length === 0 ? {} : { tools, tool_choice: toolChoice };
+	let sentTools: unknown = 'tools' in toolPayload ? toolPayload.tools : null;
 	// Plano A: a profiled family may flag its streaming tool-call parser as fragile
 	// (`ModelFamilyProfile.preferNonStreamTools`) — buffer the whole reply instead when this
 	// round actually offers tools. `readChatCompletionResponse` already branches on the real
@@ -8491,6 +8244,7 @@ async function postAgentRoundUnslotted(
 			...(useStream ? { stream_options: { include_usage: true } } : {}),
 			...toolPayload,
 			...llmContextOptions(getContextBudget(opts.numCtx)),
+			...requestCacheHints(opts),
 			...llmJsonOptions(opts.forceJson),
 			...universalThinkingFields(familyProfile?.thinkingFormat, thinkInput),
 		}),
@@ -8517,6 +8271,7 @@ async function postAgentRoundUnslotted(
 					stream: true,
 					stream_options: { include_usage: true },
 					...llmContextOptions(getContextBudget(opts.numCtx)),
+					...requestCacheHints(opts),
 					...llmJsonOptions(opts.forceJson),
 					...universalThinkingFields(familyProfile?.thinkingFormat, {
 						model: opts.model,
@@ -8528,6 +8283,7 @@ async function postAgentRoundUnslotted(
 					}),
 				}),
 			});
+			sentTools = null;
 		} else {
 			return { ok: false, status: response.status, errorText: errText, data: {} };
 		}
@@ -8545,7 +8301,13 @@ async function postAgentRoundUnslotted(
 			},
 			{ profile: familyProfile, toolNames: tools.map(t => t.function.name) }
 		);
-		return { ok: true, status: 200, errorText: '', data };
+		return {
+			ok: true,
+			status: 200,
+			errorText: '',
+			data,
+			outboundPrefix: snapshotOutboundPrefix(outbound, sentTools),
+		};
 	} catch (err) {
 		const message = err instanceof Error ? err.message : String(err);
 		return { ok: false, status: 502, errorText: message, data: {} };
@@ -8579,6 +8341,10 @@ type ChatCompletionData = {
 		completion_tokens?: number;
 		input_tokens?: number;
 		output_tokens?: number;
+		cached_tokens?: number;
+		cache_read_input_tokens?: number;
+		cache_creation_input_tokens?: number;
+		prompt_tokens_details?: { cached_tokens?: number };
 	};
 	timings?: ServerLlmTimings;
 	/** Client-measured decode window (first streamed token → end), ms. */
@@ -8654,10 +8420,7 @@ async function streamSseChatCompletion(
 	let buffer = '';
 	let content = '';
 	let reasoning = '';
-	const toolMap = new Map<
-		number,
-		{ id: string; type: 'function'; function: { name: string; arguments: string } }
-	>();
+	const toolMap = new Map<number, { id: string; type: 'function'; function: { name: string; arguments: string } }>();
 	let usage: ChatCompletionData['usage'];
 	let timings: ServerLlmTimings | undefined;
 	let finishReason: string | null | undefined;
@@ -8819,8 +8582,7 @@ async function streamSseChatCompletion(
 		if (shownContent) onDelta?.(splitThinkContent(shownContent).content);
 	}
 
-	const generationMs =
-		firstTokenAt !== undefined ? Math.max(1, Date.now() - firstTokenAt) : undefined;
+	const generationMs = firstTokenAt !== undefined ? Math.max(1, Date.now() - firstTokenAt) : undefined;
 
 	const tool_calls = [...toolMap.entries()]
 		.sort((a, b) => a[0] - b[0])
@@ -8929,10 +8691,7 @@ function liftProseToolsFromCompletion(data: ChatCompletionData, recovery?: Famil
 function aggregateSseChatCompletion(raw: string, recovery?: FamilyRecoveryContext): ChatCompletionData {
 	let content = '';
 	let reasoning = '';
-	const toolMap = new Map<
-		number,
-		{ id: string; type: 'function'; function: { name: string; arguments: string } }
-	>();
+	const toolMap = new Map<number, { id: string; type: 'function'; function: { name: string; arguments: string } }>();
 	let usage: ChatCompletionData['usage'];
 	let timings: ServerLlmTimings | undefined;
 	let finishReason: string | null | undefined;
@@ -9142,8 +8901,14 @@ async function postAnthropicRound(
 	errorText: string;
 	data: {
 		choices?: Array<{ message?: { content?: string | null; tool_calls?: ToolCall[] } }>;
-		usage?: { input_tokens?: number; output_tokens?: number };
+		usage?: {
+			input_tokens?: number;
+			output_tokens?: number;
+			cache_read_input_tokens?: number;
+			cache_creation_input_tokens?: number;
+		};
 	};
+	outboundPrefix?: OutboundPrefixSnapshot;
 }> {
 	const system = messages
 		.filter(m => m.role === 'system')
@@ -9151,11 +8916,13 @@ async function postAnthropicRound(
 		.join('\n');
 	const safeConverted = toAnthropicChatMessages(messages);
 
-	const tools = activeTools.map(t => ({
-		name: t.function.name,
-		description: t.function.description,
-		input_schema: t.function.parameters,
-	}));
+	const tools = anthropicToolsWithCache(
+		activeTools.map(t => ({
+			name: t.function.name,
+			description: t.function.description,
+			input_schema: t.function.parameters,
+		}))
+	);
 
 	const response = await fetch('https://api.anthropic.com/v1/messages', {
 		method: 'POST',
@@ -9168,7 +8935,7 @@ async function postAnthropicRound(
 		body: JSON.stringify({
 			model: opts.model,
 			max_tokens: maxTokens,
-			system: system || undefined,
+			system: anthropicSystemBlocks(system),
 			messages: safeConverted,
 			...(activeTools.length
 				? {
@@ -9185,7 +8952,12 @@ async function postAnthropicRound(
 
 	const raw = (await response.json()) as {
 		content?: Array<{ type: string; text?: string; id?: string; name?: string; input?: Record<string, unknown> }>;
-		usage?: { input_tokens?: number; output_tokens?: number };
+		usage?: {
+			input_tokens?: number;
+			output_tokens?: number;
+			cache_read_input_tokens?: number;
+			cache_creation_input_tokens?: number;
+		};
 	};
 
 	const textParts = (raw.content ?? []).filter(c => c.type === 'text').map(c => c.text ?? '');
@@ -9199,6 +8971,7 @@ async function postAnthropicRound(
 		},
 	}));
 
+	const anthropicTools = activeTools.length ? tools : null;
 	return {
 		ok: true,
 		status: 200,
@@ -9214,6 +8987,10 @@ async function postAnthropicRound(
 			],
 			usage: raw.usage,
 		},
+		outboundPrefix: snapshotOutboundPrefix(safeConverted, {
+			system: anthropicSystemBlocks(system),
+			tools: anthropicTools,
+		}),
 	};
 }
 
@@ -9225,14 +9002,8 @@ function isBrokenToolHistoryError(status: number, errText: string): boolean {
 }
 
 /** Ensure every tool_call from the last assistant turn has a matching tool message. */
-function ensureToolResultsForCalls(
-	messages: ChatMessage[],
-	toolCalls: ToolCall[],
-	reason: string
-): void {
-	const have = new Set(
-		messages.filter(m => m.role === 'tool' && m.tool_call_id).map(m => m.tool_call_id as string)
-	);
+function ensureToolResultsForCalls(messages: ChatMessage[], toolCalls: ToolCall[], reason: string): void {
+	const have = new Set(messages.filter(m => m.role === 'tool' && m.tool_call_id).map(m => m.tool_call_id as string));
 	for (const call of toolCalls) {
 		if (have.has(call.id)) continue;
 		messages.push({
@@ -9302,10 +9073,9 @@ export function parseToolArguments(raw: string): Record<string, unknown> {
 }
 
 function sanitizeMessages(messages: ChatMessage[], keepCurrentTurnReasoning = false): ChatMessage[] {
-	return stripReasoningFromMessages(
+	return outboundMessages(
 		messages.map(m => {
-			const content =
-				typeof m.content === 'string' ? stripThinkBlocks(m.content) : (m.content ?? '');
+			const content = typeof m.content === 'string' ? stripThinkBlocks(m.content) : (m.content ?? '');
 			const next: ChatMessage = { role: m.role, content };
 			if (m.tool_call_id) next.tool_call_id = m.tool_call_id;
 			if (m.name) next.name = m.name;
@@ -9320,7 +9090,7 @@ function sanitizeMessages(messages: ChatMessage[], keepCurrentTurnReasoning = fa
 			}
 			return next;
 		}),
-		{ keepCurrentTurn: keepCurrentTurnReasoning }
+		keepCurrentTurnReasoning
 	);
 }
 
@@ -9451,7 +9221,7 @@ async function runProseToolFallback(
 		}
 		if (MUTATING.has(call.function.name)) {
 			const approval = await ApprovalDialog.show({
-					sessionTitle: opts.sessionTitle,
+				sessionTitle: opts.sessionTitle,
 				tool: call.function.name,
 				arguments: summarizeArgs(call.function.name, args),
 				risk: 'medium',
@@ -9526,9 +9296,7 @@ function summarizeActionsForLlm(actions: string[]): string {
 	if (!actions.length) {
 		return 'Progress: (no tools yet)';
 	}
-	const writes = actions.filter(
-		a => a.startsWith('write ') || a.startsWith('edit ') || a.startsWith('apply_patch ')
-	);
+	const writes = actions.filter(a => a.startsWith('write ') || a.startsWith('edit ') || a.startsWith('apply_patch '));
 	const deletes = actions.filter(a => a.startsWith('delete '));
 	const shellsOk = actions.filter(
 		a => a.startsWith('shell ') && a !== 'shell failed' && !/blocked|denied|threw/.test(a)
@@ -9594,9 +9362,7 @@ function normalizeToolCalls(raw: ToolCall[] | undefined): ToolCall[] {
 			if (!name) return null;
 			const rawArgs = tc.function.arguments as unknown;
 			const argumentsJson =
-				rawArgs && typeof rawArgs === 'object'
-					? JSON.stringify(rawArgs)
-					: String(rawArgs ?? '{}');
+				rawArgs && typeof rawArgs === 'object' ? JSON.stringify(rawArgs) : String(rawArgs ?? '{}');
 			return {
 				id: tc.id || `call_${i}`,
 				type: 'function' as const,
@@ -9728,9 +9494,7 @@ function tryParseJsonObject(text: string): Record<string, unknown> | null {
 			if (typeof v === 'string') {
 				const inner = v.trim();
 				if (inner.startsWith('{') || inner.startsWith('[')) {
-					v = JSON.parse(
-						balanceJsonBrackets(repairJsonStringEscapes(stripTrailingCommas(inner)))
-					);
+					v = JSON.parse(balanceJsonBrackets(repairJsonStringEscapes(stripTrailingCommas(inner))));
 				}
 			}
 			if (v && typeof v === 'object' && !Array.isArray(v)) {
@@ -9758,9 +9522,7 @@ function tryParseJsonArray(text: string): unknown[] | null {
 			if (typeof v === 'string') {
 				const inner = v.trim();
 				if (inner.startsWith('[')) {
-					v = JSON.parse(
-						balanceJsonBrackets(repairJsonStringEscapes(stripTrailingCommas(inner)))
-					);
+					v = JSON.parse(balanceJsonBrackets(repairJsonStringEscapes(stripTrailingCommas(inner))));
 				}
 			}
 			if (Array.isArray(v)) return v as unknown[];
@@ -9844,12 +9606,7 @@ export function parseProseToolCalls(text: string, recovery?: FamilyRecoveryConte
 	const cleaned = stripMarkdownFences(stripThinkForProtocol(text));
 	const span = extractJsonObjectSpan(cleaned) ?? cleaned;
 
-	const asToolCall = (
-		name: string,
-		args: unknown,
-		id: string,
-		index: number
-	): ToolCall | null => {
+	const asToolCall = (name: string, args: unknown, id: string, index: number): ToolCall | null => {
 		if (!name) return null;
 		let argumentsJson: string;
 		if (typeof args === 'string') {
@@ -9950,10 +9707,7 @@ export function parseProseToolCalls(text: string, recovery?: FamilyRecoveryConte
 	const writeMatch =
 		/"name"\s*:\s*"write"[\s\S]*?"path"\s*:\s*"((?:\\.|[^"\\])*)"[\s\S]*?"content"\s*:\s*"((?:\\.|[^"\\])*)"/i.exec(
 			cleaned
-		) ||
-		/write[\s\S]*?"path"\s*:\s*"((?:\\.|[^"\\])*)"[\s\S]*?"content"\s*:\s*"((?:\\.|[^"\\])*)"/i.exec(
-			cleaned
-		);
+		) || /write[\s\S]*?"path"\s*:\s*"((?:\\.|[^"\\])*)"[\s\S]*?"content"\s*:\s*"((?:\\.|[^"\\])*)"/i.exec(cleaned);
 	if (writeMatch) {
 		const unescape = (s: string) => {
 			try {
@@ -9977,8 +9731,7 @@ export function parseProseToolCalls(text: string, recovery?: FamilyRecoveryConte
 		];
 	}
 
-	const shellMatch =
-		/"name"\s*:\s*"shell"[\s\S]*?"command"\s*:\s*"((?:\\.|[^"\\])*)"/i.exec(cleaned);
+	const shellMatch = /"name"\s*:\s*"shell"[\s\S]*?"command"\s*:\s*"((?:\\.|[^"\\])*)"/i.exec(cleaned);
 	if (shellMatch) {
 		const unescape = (s: string) => {
 			try {
@@ -9999,8 +9752,7 @@ export function parseProseToolCalls(text: string, recovery?: FamilyRecoveryConte
 		];
 	}
 
-	const listMatch =
-		/"name"\s*:\s*"list"[\s\S]*?"path"\s*:\s*"((?:\\.|[^"\\])*)"/i.exec(cleaned);
+	const listMatch = /"name"\s*:\s*"list"[\s\S]*?"path"\s*:\s*"((?:\\.|[^"\\])*)"/i.exec(cleaned);
 	if (listMatch) {
 		const unescape = (s: string) => {
 			try {
@@ -10164,11 +9916,7 @@ function formatToolActivityLabel(name: string, args: Record<string, unknown>): s
 	)
 		.replace(/\s+/g, ' ')
 		.trim();
-	const clipped = primary
-		? primary.length > 64
-			? primary.slice(0, 61) + '…'
-			: primary
-		: '';
+	const clipped = primary ? (primary.length > 64 ? primary.slice(0, 61) + '…' : primary) : '';
 	switch (name) {
 		case 'read':
 		case 'open':

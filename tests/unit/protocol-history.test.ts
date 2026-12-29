@@ -15,14 +15,11 @@ import {
 	type ProtocolHistoryMessage,
 } from '../../extensions/codeforge/src/agent/protocolHistory';
 import { buildPriorAgentTranscript } from '../../extensions/codeforge/src/agent/priorContext';
-import { promptTokenBudget, toAnthropicChatMessages, toolResultCharCap } from '../../extensions/codeforge/src/agent/agentLoop';
+import { toAnthropicChatMessages, toolResultCharCap } from '../../extensions/codeforge/src/agent/agentLoop';
+import { compactTokenThreshold } from '../../extensions/codeforge/src/agent/compactThresholds';
 import { llmVisibleHistory } from '../../extensions/codeforge/src/views/chatView';
 import type { ChatSession, ToolTraceEntry } from '../../extensions/codeforge/src/sessions/sessionStore';
-import {
-	closeStateDbForTests,
-	loadAllSessions,
-	replaceSession,
-} from '../../extensions/codeforge/src/storage/stateDb';
+import { closeStateDbForTests, loadAllSessions, replaceSession } from '../../extensions/codeforge/src/storage/stateDb';
 
 jest.mock('vscode', () => require('../support/vscodeFsMock'));
 
@@ -115,7 +112,10 @@ function requestFrom(history: ProtocolHistoryMessage[], system = 'sys'): Protoco
 	return [{ role: 'system', content: system }, ...history, { role: 'user', content: 'continue' }];
 }
 
-function turnsOf(count: number, bodyChars: number): { visible: Array<{ role: 'user' | 'assistant'; content: string }>; protocol: ProtocolEntry[] } {
+function turnsOf(
+	count: number,
+	bodyChars: number
+): { visible: Array<{ role: 'user' | 'assistant'; content: string }>; protocol: ProtocolEntry[] } {
 	const visible: Array<{ role: 'user' | 'assistant'; content: string }> = [];
 	const protocol: ProtocolEntry[] = [];
 	for (let turn = 0; turn < count; turn++) {
@@ -184,16 +184,20 @@ describe('protocol history', () => {
 		expect(tools.find(message => message.tool_call_id === 'call_fail')?.content).toBe(FAIL);
 		expect(tools.find(message => message.tool_call_id === 'call_refuse')?.content).toMatch(/Refused/);
 		expect(tools.find(message => message.tool_call_id === 'call_cancel')?.content).toBe('Cancelled by user');
-		const emptyCall = history.find(message => message.role === 'assistant' && message.tool_calls?.[0]?.id === 'call_web');
+		const emptyCall = history.find(
+			message => message.role === 'assistant' && message.tool_calls?.[0]?.id === 'call_web'
+		);
 		expect(emptyCall?.content).toBe('');
 		expect(JSON.stringify(history)).not.toContain('(no answer was given for this turn)');
-		expect(history.find(message => message.role === 'tool' && message.name === 'read' && message.content === WHOLE)).toBeTruthy();
+		expect(
+			history.find(message => message.role === 'tool' && message.name === 'read' && message.content === WHOLE)
+		).toBeTruthy();
 	});
 
 	it('keeps the whole-file read when the request fits and fits a small window', () => {
 		const history = assembleProtocolHistory(visibleTurn(), protocolFixture());
 		const request = requestFrom(history, 'system '.repeat(20));
-		const largeBudget = promptTokenBudget(80_000);
+		const largeBudget = compactTokenThreshold(80_000);
 		const fittedLarge = fitHistoryToPromptBudget(request, {
 			promptBudget: largeBudget,
 			toolCap: toolResultCharCap(80_000),
@@ -202,7 +206,7 @@ describe('protocol history', () => {
 		expect(fittedLarge.messages.some(message => message.role === 'tool' && message.content === WHOLE)).toBe(true);
 		expect(estimateHistoryTokens(fittedLarge.messages, 200)).toBeLessThanOrEqual(largeBudget);
 
-		const smallBudget = promptTokenBudget(8_000);
+		const smallBudget = compactTokenThreshold(8_000);
 		const many = turnsOf(6, 8000);
 		const smallRequest = requestFrom(assembleProtocolHistory(many.visible, many.protocol), 'sys');
 		const fittedSmall = fitHistoryToPromptBudget(smallRequest, {
@@ -211,17 +215,23 @@ describe('protocol history', () => {
 			toolSchemaChars: 400,
 		});
 		expect(estimateHistoryTokens(fittedSmall.messages, 400)).toBeLessThanOrEqual(smallBudget);
-		expect(fittedSmall.messages.some(message => message.role === 'user' && message.content === 'request 5')).toBe(true);
+		expect(fittedSmall.messages.some(message => message.role === 'user' && message.content === 'request 5')).toBe(
+			true
+		);
 		const first = fittedSmall.messages.find(message => message.role !== 'system');
 		expect(first?.role).toBe('user');
 
 		const fittedWide = fitHistoryToPromptBudget(smallRequest, {
-			promptBudget: promptTokenBudget(80_000),
+			promptBudget: compactTokenThreshold(80_000),
 			toolCap: toolResultCharCap(80_000),
 			toolSchemaChars: 400,
 		});
-		const usersSmall = fittedSmall.messages.filter(message => message.role === 'user' && /^request /.test(String(message.content))).length;
-		const usersWide = fittedWide.messages.filter(message => message.role === 'user' && /^request /.test(String(message.content))).length;
+		const usersSmall = fittedSmall.messages.filter(
+			message => message.role === 'user' && /^request /.test(String(message.content))
+		).length;
+		const usersWide = fittedWide.messages.filter(
+			message => message.role === 'user' && /^request /.test(String(message.content))
+		).length;
 		expect(usersWide).toBeGreaterThan(usersSmall);
 	});
 
@@ -242,10 +252,14 @@ describe('protocol history', () => {
 
 	it('pairs Anthropic tool_use with tool_result after assembly', () => {
 		const history = assembleProtocolHistory(visibleTurn(), protocolFixture());
-		const converted = toAnthropicChatMessages(requestFrom(history) as Parameters<typeof toAnthropicChatMessages>[0]);
+		const converted = toAnthropicChatMessages(
+			requestFrom(history) as Parameters<typeof toAnthropicChatMessages>[0]
+		);
 		const uses = converted.flatMap(message =>
 			Array.isArray(message.content)
-				? (message.content as Array<{ type?: string; id?: string }>).filter(part => part.type === 'tool_use').map(part => part.id)
+				? (message.content as Array<{ type?: string; id?: string }>)
+						.filter(part => part.type === 'tool_use')
+						.map(part => part.id)
 				: []
 		);
 		const results = converted.flatMap(message =>

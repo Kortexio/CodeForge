@@ -21,7 +21,7 @@ describe('tool groups (phase 4)', () => {
 		const names = tools.map(t => t.function?.name).filter(Boolean) as string[];
 		expect(names.length).toBeGreaterThan(0);
 		for (const n of names) {
-			expect([...CORE, 'mcp_call', ...BROWSER_CORE, 'web_search', 'web_fetch', 'web_download']).toContain(n);
+			expect([...CORE, 'mcp_call', 'wiki_write', ...BROWSER_CORE, 'web_search', 'web_fetch', 'web_download']).toContain(n);
 		}
 		expect(names).not.toContain('git_status');
 		expect(names).toContain('web_search');

@@ -1087,7 +1087,13 @@ export function getChatViewHtml(assets: ChatViewAssets): string {
     ctxArc.setAttribute('stroke-dasharray', String(circ));
     ctxArc.setAttribute('stroke-dashoffset', String(circ - (circ * pct) / 100));
     ctxPct.textContent = pct + '%';
-    ctxRing.title = used + ' / ' + limit + ' tokens';
+    let title = used + ' / ' + limit + ' tokens';
+    if (contextUsage && contextUsage.cacheKnown === true && typeof contextUsage.cachedTokens === 'number') {
+      title += ' · cache ' + contextUsage.cachedTokens;
+    } else if (contextUsage && contextUsage.cacheKnown === false) {
+      title += ' · cache unknown';
+    }
+    ctxRing.title = title;
     ctxRing.classList.add('visible');
   }
 

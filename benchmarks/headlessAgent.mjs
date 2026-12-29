@@ -12,6 +12,7 @@ import Module from 'node:module';
 import { createRequire } from 'node:module';
 import { resolveBenchLayout } from './layout.mjs';
 import { computeEditFirstStep } from './editFirst.mjs';
+import { summarizePrefixCache } from './prefixCache.mjs';
 
 const LAYOUT = resolveBenchLayout();
 const HERE = LAYOUT.here;
@@ -440,6 +441,7 @@ async function main() {
 		// Measurement fields (not a score). A field the server did not stream stays absent from the JSON.
 		firstCallMs: modelCalls[0]?.firstTokenMs,
 		cachedCallMs: modelCalls[1]?.requestToFirstTokenMs,
+		...summarizePrefixCache(modelCalls),
 		modelCallCount: modelCalls.length,
 		toolCallCount: modelCalls.reduce((n, c) => n + c.toolCalls.length, 0),
 		toolCallCounts: countToolCalls(modelCalls),

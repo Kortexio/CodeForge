@@ -34,6 +34,8 @@ In the app: **CodeForge Settings → Benchmark** (pick Model → Run). Suite pac
 
 Headless results include `loopExit`, `steps`, `refusals`, `protocol` (parse/tool-name failures), and `toolCallMode` (`native` | `content` | `none`). Protocol counters are also appended to `~/.CodeForge/ai/model-profiles/<server>/<model>/runs.jsonl` (rollup in `rollup.json`).
 
+Headless results also record the session prefix and the prompt cache. `prefixStablePairs` counts consecutive calls in the same isolated run whose outbound request starts with the previous request. `prefixBreaks` counts pairs that rewrote that prefix (compaction, a new tool list, a rewritten message). A new card or sub-run starts a new prefix and is not a break. `cachedTokensCall2` is the cache-read tokens of the second call of the first run, and only when the server reported them. A silent server sets `cacheCall2Known` to false and leaves `cachedTokensCall2` absent. `cachedCallMs` stays the time to the first token of call 2. These fields are measured and not scored.
+
 Score (0–100): hidden 60 · visible 15 · protected untouched 10 · checks 10 · no junk files 5.
 
 ### Long and review (`fixtures/router-cards`, `fixtures/billing-bugs`) — CS5–CS6

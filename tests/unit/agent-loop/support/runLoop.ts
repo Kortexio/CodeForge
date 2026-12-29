@@ -68,6 +68,7 @@ export type RunLoopOptions = {
 	onStatusCapture?: (text: string) => void;
 	/** Capture every model call record (the benchmark measurement surface). */
 	onModelCall?: (call: import('../../../../extensions/codeforge/src/agent/agentLoop').ModelCallRecord) => void;
+	drainSteering?: () => string[];
 };
 
 export type RunLoopResult = {
@@ -291,6 +292,7 @@ export async function runLoop(opts: RunLoopOptions): Promise<RunLoopResult> {
 			sessionStore: opts.sessionStore,
 			goalJudge: opts.goalJudge,
 			turnIndex: opts.turnIndex,
+			drainSteering: opts.drainSteering,
 		};
 		const orchestrated = opts.orchestrated
 			? await runOrchestrated(agentOpts, { forced: false })
