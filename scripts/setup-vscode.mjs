@@ -92,6 +92,11 @@ run('node', [path.join('scripts', 'sync-builtin-extension.mjs')], root);
 if (!skipInstall) {
 	console.log('\nInstalling Code-OSS dependencies (this can take 10–20 minutes)...');
 	console.log('Requires: Node matching vscode/.nvmrc, VS C++ tools + Spectre libs');
+	// @vscode/ripgrep reads GITHUB_TOKEN during postinstall. GH_TOKEN is the
+	// name used by the GitHub CLI; copy it so local and CI installs authenticate.
+	if (!process.env.GITHUB_TOKEN && process.env.GH_TOKEN) {
+		process.env.GITHUB_TOKEN = process.env.GH_TOKEN;
+	}
 	// Explicit flag in case .npmrc is ignored by a future npm default change.
 	run('npm', ['install', '--legacy-peer-deps'], vscodeDir);
 } else {
