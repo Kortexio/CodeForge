@@ -1,0 +1,29 @@
+# GitHub cancels a hosted macOS job after about 15 minutes when no runner is
+# acquired. Re-run only those CI jobs, and only for a few attempts.
+name: Retry CI
+
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+
+permissions:
+  actions: write
+  contents: read
+
+jobs:
+  retry:
+    if: github.event.workflow_run.conclusion == 'failure'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24.22.0'
+
+      - name: Re-run CI jobs that never got a hosted runner
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GITHUB_TOKEN: ${{ github.token }}
+        run: node scripts/release-macos-runner.mjs retry --run-id "${{ github.event.workflow_run.id }}" --attempt "${{ github.event.workflow_run.run_attempt }}"

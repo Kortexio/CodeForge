@@ -102,10 +102,26 @@ describe('macOS packaging contract', () => {
 		expect(workflow).toMatch(/needs:\s*\[windows,\s*linux,\s*macos\]/);
 		expect(workflow).toMatch(/macos-latest/);
 		expect(workflow).toMatch(/macos-15-intel/);
+		expect(workflow).toMatch(/wait-for-ci-macos/);
+		expect(workflow).toMatch(/scripts\/release-macos-runner\.mjs wait-ci/);
+		expect(workflow).toMatch(/GITHUB_TOKEN:\s*\$\{\{\s*github\.token\s*\}\}/);
+		const setupBlocks = workflow.split('name: Setup Code-OSS');
+		expect(setupBlocks.length).toBe(4);
+		for (const block of setupBlocks.slice(1)) {
+			const step = block.split(/\n      - name:/)[0];
+			expect(step).toMatch(/GITHUB_TOKEN:\s*\$\{\{\s*github\.token\s*\}\}/);
+		}
 		expect(workflow).toMatch(/\*\.dmg/);
 		expect(workflow).toMatch(/scripts\/publish-github-release\.mjs/);
 		expect(workflow).not.toMatch(/softprops\/action-gh-release/);
 		expect(workflow).not.toMatch(/needs:\s*\[windows,\s*linux\]/);
+	});
+
+	it('setup-vscode authenticates ripgrep downloads with GITHUB_TOKEN', () => {
+		const src = fs.readFileSync(path.join(root, 'scripts/setup-vscode.mjs'), 'utf8');
+		expect(src).toMatch(/GITHUB_TOKEN/);
+		expect(src).toMatch(/GH_TOKEN/);
+		expect(src).toMatch(/process\.env\.GITHUB_TOKEN = process\.env\.GH_TOKEN/);
 	});
 
 	it('package-macos refuses to run on Windows so a host tree cannot fake a Mac build', () => {

@@ -23,6 +23,8 @@ on:
 jobs:
   windows:
     runs-on: windows-latest
+    env:
+      GITHUB_TOKEN: ${{ github.token }}
     outputs:
       release_tag: ${{ steps.ver.outputs.tag }}
     steps:
@@ -61,6 +63,9 @@ jobs:
           # Override via repo variable VSCODE_REF. Default in setup-vscode.mjs is the
           # last npm-era SHA — upstream main is pnpm-only and breaks this workflow.
           VSCODE_REF: ${{ vars.VSCODE_REF }}
+          # @vscode/ripgrep postinstall calls api.github.com. Unauthenticated
+          # GitHub Actions IPs hit the 60/hour limit and fail with 403.
+          GITHUB_TOKEN: ${{ github.token }}
 
       - name: Build extensions
         run: npm run build:extensions
@@ -79,6 +84,8 @@ jobs:
 
   linux:
     runs-on: ubuntu-latest
+    env:
+      GITHUB_TOKEN: ${{ github.token }}
     steps:
       - uses: actions/checkout@v4
 
@@ -108,6 +115,7 @@ jobs:
         run: npm run vscode:setup
         env:
           VSCODE_REF: ${{ vars.VSCODE_REF }}
+          GITHUB_TOKEN: ${{ github.token }}
 
       - name: Build extensions
         run: npm run build:extensions
@@ -125,7 +133,32 @@ jobs:
             dist/codeforge-linux-x64/*.zip
             dist/codeforge-linux-x64/*.txt
 
+  wait-for-ci-macos:
+    # Master push starts CI and Release together. Both request macos-latest.
+    # GitHub cancels a hosted macOS job after about 15 minutes if no runner is
+    # acquired, which skips publish and leaves the GitHub Release unchanged.
+    if: github.event_name == 'push' && github.ref == 'refs/heads/master'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      actions: read
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24.22.0'
+
+      - name: Wait until CI macOS finishes
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GITHUB_TOKEN: ${{ github.token }}
+        run: node scripts/release-macos-runner.mjs wait-ci
+
   macos:
+    needs: [wait-for-ci-macos]
+    if: always() && (needs.wait-for-ci-macos.result == 'success' || needs.wait-for-ci-macos.result == 'skipped')
     strategy:
       fail-fast: false
       matrix:
@@ -135,6 +168,8 @@ jobs:
           - arch: x64
             runner: macos-15-intel
     runs-on: ${{ matrix.runner }}
+    env:
+      GITHUB_TOKEN: ${{ github.token }}
     steps:
       - uses: actions/checkout@v4
 
@@ -153,6 +188,7 @@ jobs:
         run: npm run vscode:setup
         env:
           VSCODE_REF: ${{ vars.VSCODE_REF }}
+          GITHUB_TOKEN: ${{ github.token }}
 
       - name: Build extensions
         run: npm run build:extensions
