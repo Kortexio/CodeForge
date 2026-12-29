@@ -15,8 +15,11 @@
  * - firstCallMs: candidate > baseline + firstCallToleranceMs (turn start → first token of call 1)
  * - thrash counters in `protocol`: exploreCalls, exploreQueryRepeats, exploreCapHits increased
  *
- * Read, not gated: elapsedMs, cachedCallMs, modelCallCount, toolCallCounts (per tool). They are
- * in the JSON and the A/B report. A tool going up while the total goes down is not a regression.
+ * Read, not gated: elapsedMs, cachedCallMs, modelCallCount, toolCallCounts (per tool),
+ * prefixPairs, prefixStablePairs, prefixBreaks, cacheKnownCalls, cacheUnknownCalls,
+ * promptTokensCall2, cachedTokensCall2. They are in the JSON and the A/B report.
+ * A tool going up while the total goes down is not a regression. Cache tokens depend
+ * on the server; a silent server leaves them absent.
  *
  * A task is skipped when either side is notRun or infrastructureError. A gate that compared no
  * task is not a pass: it returns `notRun` with the reason.

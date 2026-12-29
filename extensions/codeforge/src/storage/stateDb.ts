@@ -244,7 +244,21 @@ function migrate(database: SqlDatabase): void {
 		`);
 		version = 9;
 	}
+	if (version < 10) {
+		database.exec(`ALTER TABLE sessions ADD COLUMN prompt_prefix_json TEXT;`);
+		database.exec(`ALTER TABLE sessions ADD COLUMN prompt_history_json TEXT;`);
+		version = 10;
+	}
 	database.exec(`PRAGMA user_version = ${version}`);
+}
+
+function parseJsonColumn<T>(value: string | undefined): T | undefined {
+	if (!value) return undefined;
+	try {
+		return JSON.parse(value) as T;
+	} catch {
+		return undefined;
+	}
 }
 
 function str(row: Record<string, unknown>, key: string): string {
@@ -285,15 +299,17 @@ export function replaceSession(session: ChatSession): void {
 
 function upsertHeader(database: SqlDatabase, session: ChatSession): void {
 	database.prepare(
-		`INSERT INTO sessions (id, workspace, title, task, state, model, server, created_at, updated_at, rolling_summary, stable_facts, tldr, goal_text, goal_status, chat_mode)
-		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		`INSERT INTO sessions (id, workspace, title, task, state, model, server, created_at, updated_at, rolling_summary, stable_facts, tldr, goal_text, goal_status, chat_mode, prompt_prefix_json, prompt_history_json)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		 ON CONFLICT(id) DO UPDATE SET
 		   workspace=excluded.workspace, title=excluded.title, task=excluded.task, state=excluded.state,
 		   model=excluded.model, server=excluded.server, updated_at=excluded.updated_at,
 		   rolling_summary=excluded.rolling_summary, stable_facts=excluded.stable_facts,
 		   tldr=coalesce(excluded.tldr, sessions.tldr),
 		   goal_text=excluded.goal_text, goal_status=excluded.goal_status,
-		   chat_mode=excluded.chat_mode`
+		   chat_mode=excluded.chat_mode,
+		   prompt_prefix_json=excluded.prompt_prefix_json,
+		   prompt_history_json=excluded.prompt_history_json`
 	).run(
 		session.id,
 		session.workspaceFolder ?? null,
@@ -309,7 +325,9 @@ function upsertHeader(database: SqlDatabase, session: ChatSession): void {
 		session.tldr ?? null,
 		session.goal?.text ?? null,
 		session.goal?.status ?? null,
-		session.mode ?? null
+		session.mode ?? null,
+		session.promptPrefix ? JSON.stringify(session.promptPrefix) : null,
+		session.promptHistory ? JSON.stringify(session.promptHistory) : null
 	);
 }
 
@@ -482,6 +500,8 @@ function hydrate(database: SqlDatabase, header: Record<string, unknown>): ChatSe
 		serverName: opt(header, 'server'),
 		tldr: opt(header, 'tldr'),
 		mode: parseChatModeColumn(opt(header, 'chat_mode')),
+		promptPrefix: parseJsonColumn(opt(header, 'prompt_prefix_json')),
+		promptHistory: parseJsonColumn(opt(header, 'prompt_history_json')),
 		goal: opt(header, 'goal_text')
 			? {
 					text: String(opt(header, 'goal_text')),

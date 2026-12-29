@@ -17,6 +17,7 @@ export type ScriptedStepResult = {
 	finish_reason?: string;
 	prompt_tokens?: number;
 	completion_tokens?: number;
+	cached_tokens?: number;
 	/** When set, a streaming request emits this content in these SSE pieces instead of one body. */
 	streamPieces?: string[];
 };
@@ -105,6 +106,9 @@ function sseResponse(step: ScriptedStepResult): Response {
 				usage: {
 					prompt_tokens: step.prompt_tokens ?? 100,
 					completion_tokens: step.completion_tokens ?? 50,
+					...(typeof step.cached_tokens === 'number'
+						? { prompt_tokens_details: { cached_tokens: step.cached_tokens } }
+						: {}),
 				},
 			});
 			controller.enqueue(encoder.encode('data: [DONE]\n\n'));
@@ -163,6 +167,9 @@ async function scriptedFetch(input: string | URL | { url: string }, init?: Reque
 			prompt_tokens: step.prompt_tokens ?? 100,
 			completion_tokens: step.completion_tokens ?? 50,
 			total_tokens: (step.prompt_tokens ?? 100) + (step.completion_tokens ?? 50),
+			...(typeof step.cached_tokens === 'number'
+				? { prompt_tokens_details: { cached_tokens: step.cached_tokens } }
+				: {}),
 		},
 	});
 }

@@ -13,6 +13,7 @@ import { getSessionWikiStore } from '../memory/sessionWiki';
 import { salvageSessionProgress } from '../agent/projectStatus';
 import { appendTranscript, removeTranscript, transcriptPath } from '../agent/transcriptLog';
 import type { ProtocolEntry } from '../agent/protocolHistory';
+import type { PrefixMessage, SessionPromptPrefix } from '../agent/sessionPrefix';
 import {
 	dataVersion,
 	deleteSessionRows,
@@ -109,6 +110,10 @@ export interface ChatSession {
 	serverName?: string;
 	/** Chip for this conversation. Absent on sessions saved before per-session mode. */
 	mode?: SessionChatMode;
+	/** Frozen system + tool names for this mode and model. */
+	promptPrefix?: SessionPromptPrefix;
+	/** Prompt history without the system row, reused on the next turn. */
+	promptHistory?: PrefixMessage[];
 	/** Objective and next move from the latest structured summary. */
 	tldr?: string;
 	/** Goal kept until update_goal marks it done. */
@@ -439,6 +444,8 @@ export class SessionStore {
 			checkpoints: [],
 			rollingSummary: source.rollingSummary,
 			stableFacts: source.stableFacts ? normalizeFacts(source.stableFacts) : undefined,
+			promptPrefix: source.promptPrefix,
+			promptHistory: source.promptHistory,
 			workspaceFolder: source.workspaceFolder,
 			createdAt: now,
 			updatedAt: now,
@@ -522,6 +529,28 @@ export class SessionStore {
 		this.cache = all;
 		await this.persistChanged(id);
 		return checkpoint;
+	}
+
+	async setPromptPrefix(id: string, prefix: SessionPromptPrefix): Promise<void> {
+		await this.ensureReady();
+		const all = this.list();
+		const session = all.find(s => s.id === id);
+		if (!session) return;
+		session.promptPrefix = prefix;
+		session.updatedAt = new Date().toISOString();
+		this.cache = all;
+		await this.persistChanged(id);
+	}
+
+	async setPromptHistory(id: string, history: PrefixMessage[]): Promise<void> {
+		await this.ensureReady();
+		const all = this.list();
+		const session = all.find(s => s.id === id);
+		if (!session) return;
+		session.promptHistory = history;
+		session.updatedAt = new Date().toISOString();
+		this.cache = all;
+		await this.persistChanged(id);
 	}
 
 	async setRollingSummary(id: string, summary: string): Promise<void> {
@@ -823,6 +852,8 @@ function normalizeSession(s: ChatSession): ChatSession {
 		stableFacts: s.stableFacts ? normalizeFacts(s.stableFacts) : undefined,
 		goal: normalizeGoal(s.goal),
 		mode: parseSessionChatMode(s.mode),
+		promptPrefix: s.promptPrefix,
+		promptHistory: s.promptHistory,
 	};
 }
 

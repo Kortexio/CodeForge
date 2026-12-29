@@ -306,6 +306,7 @@ describe('edit-first wiring stays additive', () => {
 
 	it('the packaged calibrate suite ships editFirst.mjs that headlessAgent imports', () => {
 		expect(read('scripts', 'sync-calibrate-bench.mjs')).toContain("'editFirst.mjs'");
+		expect(read('scripts', 'sync-calibrate-bench.mjs')).toContain("'prefixCache.mjs'");
 	});
 
 	it('revise, calibrate scoring and the CI workflow do not read it', () => {

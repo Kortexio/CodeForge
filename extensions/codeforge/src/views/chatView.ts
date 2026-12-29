@@ -287,7 +287,13 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
 	private _mode: AgentMode = 'agent';
 	private _permissions: Permissions = 'default';
 	private _contextBadge = { indexed: 0, inContext: 0 };
-	private _contextUsage: { used: number; limit: number } | null = null;
+	private _contextUsage: {
+		used: number;
+		limit: number;
+		cacheKnown?: boolean;
+		cachedTokens?: number;
+		cacheWriteTokens?: number;
+	} | null = null;
 	private _editSummary: JournalSummary | null = null;
 	private _notepadNotes: Array<{ id: string; title: string; slug: string }> = [];
 	private _weakHarness = false;
