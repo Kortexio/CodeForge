@@ -4,7 +4,7 @@
  * On a master push, CI and Release both request macos-latest. GitHub cancels a
  * hosted job after about 15 minutes if no runner is acquired. This script:
  *   wait-ci  — wait until the CI macOS job for this commit finishes
- *   retry    — re-run a failed Release when a job was cancelled with no runner
+ *   retry    — re-run a failed CI or Release run when a job was cancelled with no runner
  *
  * Usage:
  *   node scripts/release-macos-runner.mjs wait-ci
@@ -167,12 +167,12 @@ export async function retryReleaseIfRunnerMissing({
 	const payload = await fetchJson(`/repos/${repo}/actions/runs/${runId}/jobs?filter=latest&per_page=50`);
 	const jobs = payload.jobs ?? [];
 	if (!shouldRetryRelease({ jobs, runAttempt, maxAttempts })) {
-		console.log('Release did not fail because a hosted runner was missing; no retry');
+		console.log('Workflow did not fail because a hosted runner was missing; no retry');
 		return { retried: false };
 	}
 
 	console.log(
-		`Release run ${runId} attempt ${runAttempt} lost a hosted runner; retrying failed jobs in ${delayMs}ms`,
+		`Run ${runId} attempt ${runAttempt} lost a hosted runner; retrying failed jobs in ${delayMs}ms`,
 	);
 	await sleepFn(delayMs);
 	rerun(repo, runId);

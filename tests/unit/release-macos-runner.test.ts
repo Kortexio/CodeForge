@@ -136,5 +136,9 @@ describe('Release macOS runner recovery', () => {
 		expect(retry).toMatch(/scripts\/release-macos-runner\.mjs retry/);
 		expect(retry).toMatch(/actions:\s*write/);
 		expect(retry).toMatch(/run_attempt/);
+		const ciRetry = fs.readFileSync(path.join(root, '.github/workflows/ci-retry.yml'), 'utf8');
+		expect(ciRetry).toMatch(/workflows:\s*\[CI\]/);
+		expect(ciRetry).toMatch(/scripts\/release-macos-runner\.mjs retry/);
+		expect(ciRetry).toMatch(/actions:\s*write/);
 	});
 });

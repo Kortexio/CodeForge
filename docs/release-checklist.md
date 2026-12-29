@@ -32,6 +32,7 @@ Do not ship with stubs, fake Pass results, or intent enrichers.
 - A push to `master` also runs `.github/workflows/release.yml`, which rebuilds Windows, Linux, and macOS assets for the current `package.json` version. Publish waits for every job.
 - On a `master` push, Release waits for the CI macOS job of the same commit before requesting `macos-latest`, so the two workflows do not compete for one hosted Mac.
 - If GitHub cancels a Release job that never received a runner, `.github/workflows/release-retry.yml` re-runs the failed jobs, up to four attempts.
+- If GitHub cancels a CI job that never received a runner, `.github/workflows/ci-retry.yml` re-runs the failed jobs, up to four attempts.
 - `vscode:setup` on Release jobs sets `GITHUB_TOKEN` so `@vscode/ripgrep` can download its binary without hitting the unauthenticated GitHub API 403.
 - Publish uploads one Release asset at a time with `scripts/publish-github-release.mjs` (`gh release upload --clobber`, timeout, retries). It fails if a required asset is missing or the remote size does not match.
 
