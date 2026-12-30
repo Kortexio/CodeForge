@@ -805,35 +805,23 @@ function cmdRun(taskKey, flags) {
 		timeout: 3_600_000,
 		env: agentEnv,
 	});
-	if (agent.status === 2) {
+	if (agent.status !== 0) {
 		process.stdout.write(agent.stdout || '');
 		process.stderr.write(agent.stderr || '');
+		const reason = headlessFailReason(agent);
 		if (flags.softFail) {
 			return {
 				pass: false,
 				score: 0,
 				infrastructureError: true,
 				notRun: true,
+				reason,
 				loopExit: 'error',
 				task: taskKey,
 			};
 		}
-		process.exit(2);
-	}
-	if (agent.status !== 0) {
-		if (flags.softFail) {
-			return {
-				pass: false,
-				score: 0,
-				infrastructureError: true,
-				notRun: true,
-				loopExit: 'error',
-				task: taskKey,
-			};
-		}
-		console.error(agent.stdout);
-		console.error(agent.stderr);
-		throw new Error(`headless agent exited ${agent.status}`);
+		if (agent.status === 2) process.exit(2);
+		throw new Error(reason);
 	}
 	process.stdout.write(agent.stdout || '');
 
@@ -1221,6 +1209,17 @@ function cmdReport() {
 	);
 }
 
+function headlessFailReason(agent) {
+	const text = `${agent.stderr || ''}\n${agent.stdout || ''}\n${agent.error?.message || ''}`.trim();
+	const line = text
+		.split(/\r?\n/)
+		.map(s => s.trim())
+		.find(Boolean);
+	if (line) return line.slice(0, 400);
+	if (agent.status == null) return 'headless agent did not exit';
+	return `headless agent exited ${agent.status}`;
+}
+
 function modelSafe(raw) {
 	return String(raw ?? '')
 		.trim()
@@ -1283,6 +1282,9 @@ function runCalibrateArm(model, serverId, suite, reps, flags, labelBase, overrid
 					profileOverride: JSON.stringify(override),
 				});
 				results.push({ ...r, task: r.task || task, calibrateLabel: `${labelBase}-${task}-r${rep}` });
+				if (r.notRun || r.infrastructureError) {
+					console.error(`NotRun: ${labelBase}-${task}-r${rep}: ${r.reason || 'agent did not run'}`);
+				}
 			} catch (err) {
 				console.error(err);
 				results.push({
@@ -1293,6 +1295,7 @@ function runCalibrateArm(model, serverId, suite, reps, flags, labelBase, overrid
 					calibrateLabel: `${labelBase}-${task}-r${rep}`,
 					infrastructureError: true,
 					notRun: true,
+					reason: String(err?.message || err),
 				});
 			}
 		}
@@ -1319,7 +1322,12 @@ function calibrateArmStats(results) {
 		escalatedRounds: 0,
 		thinkToolCalls: 0,
 		elapsedMs: 0,
-		unscored: results.filter(r => r.notRun || r.infrastructureError).map(r => r.calibrateLabel || r.task),
+		unscored: results
+			.filter(r => r.notRun || r.infrastructureError)
+			.map(r => {
+				const label = r.calibrateLabel || r.task;
+				return r.reason ? `${label} (${r.reason})` : label;
+			}),
 		labels: results.map(r => r.calibrateLabel).filter(Boolean),
 		byTask: {},
 		/** Tool calls per scored run (cost for the explore-cap gate). */
