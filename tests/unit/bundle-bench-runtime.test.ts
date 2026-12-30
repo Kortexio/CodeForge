@@ -52,12 +52,15 @@ describe('bundle bench runtime copy', () => {
 		writePkg('ajv', {});
 		writePkg('playwright', { 'playwright-core': '1.0.0' });
 		writePkg('playwright-core', {});
+		writePkg('minimatch', { 'brace-expansion': '1.0.0' });
+		writePkg('brace-expansion', {});
 		fs.writeFileSync(path.join(from, 'playwright', 'cli.js'), 'console.log("cli");\n');
 
 		const script = pathToFileURL(path.resolve(process.cwd(), 'scripts/bundle-bench-runtime.mjs')).href;
 		const runner = `
 			import { copyBundledRuntime, BUNDLED_RUNTIME_PACKAGES } from ${JSON.stringify(script)};
 			if (!BUNDLED_RUNTIME_PACKAGES.includes('playwright')) throw new Error('playwright is not a packaged runtime');
+			if (!BUNDLED_RUNTIME_PACKAGES.includes('minimatch')) throw new Error('minimatch is not a packaged runtime');
 			copyBundledRuntime(${JSON.stringify(from)}, ${JSON.stringify(dest)});
 		`;
 		const result = spawnSync(process.execPath, ['--input-type=module', '-e', runner], {
@@ -69,6 +72,66 @@ describe('bundle bench runtime copy', () => {
 		expect(fs.existsSync(path.join(dest, 'playwright', 'cli.js'))).toBe(true);
 		expect(fs.existsSync(path.join(dest, 'playwright-core', 'package.json'))).toBe(true);
 		expect(fs.existsSync(path.join(dest, 'ajv', 'package.json'))).toBe(true);
+		expect(fs.existsSync(path.join(dest, 'minimatch', 'package.json'))).toBe(true);
+		expect(fs.existsSync(path.join(dest, 'brace-expansion', 'package.json'))).toBe(true);
 		fs.rmSync(root, { recursive: true, force: true });
+	});
+
+	it('loads the vscode mock with only the packaged runtime packages', () => {
+		const root = fs.mkdtempSync(path.join(os.tmpdir(), 'cf-bench-mock-'));
+		const mockSrc = path.resolve(process.cwd(), 'tests/support/vscodeFsMock.js');
+		const mockDir = path.join(root, 'resources', 'calibrate-bench', 'support');
+		fs.mkdirSync(mockDir, { recursive: true });
+		fs.copyFileSync(mockSrc, path.join(mockDir, 'vscodeFsMock.js'));
+
+		const from = path.resolve(process.cwd(), 'extensions/codeforge/node_modules');
+		const dest = path.join(root, 'node_modules');
+		fs.mkdirSync(dest, { recursive: true });
+		fs.cpSync(path.join(from, 'minimatch'), path.join(dest, 'minimatch'), { recursive: true });
+		const brace = fs.existsSync(path.join(from, 'brace-expansion', 'package.json'))
+			? path.join(from, 'brace-expansion')
+			: path.join(from, 'minimatch', 'node_modules', 'brace-expansion');
+		fs.cpSync(brace, path.join(dest, 'brace-expansion'), { recursive: true });
+		const balanced = fs.existsSync(path.join(from, 'balanced-match', 'package.json'))
+			? path.join(from, 'balanced-match')
+			: path.join(from, 'brace-expansion', 'node_modules', 'balanced-match');
+		fs.cpSync(balanced, path.join(dest, 'balanced-match'), { recursive: true });
+		const runner = `
+			import { createRequire } from 'node:module';
+			const require = createRequire(${JSON.stringify(path.join(mockDir, 'vscodeFsMock.js'))});
+			const resolved = require.resolve('minimatch');
+			if (!resolved.startsWith(${JSON.stringify(dest)})) {
+				throw new Error('minimatch resolved outside the packaged runtime: ' + resolved);
+			}
+			const mock = require(${JSON.stringify(path.join(mockDir, 'vscodeFsMock.js'))});
+			if (!mock || typeof mock !== 'object') throw new Error('vscode mock did not load');
+		`;
+		const isolatedEnv = { ...process.env, NODE_PATH: '' };
+		const result = spawnSync(process.execPath, ['--input-type=module', '-e', runner], {
+			encoding: 'utf8',
+			env: isolatedEnv,
+		});
+		expect(result.status).toBe(0);
+		expect(result.stderr).toBe('');
+
+		fs.rmSync(path.join(dest, 'minimatch'), { recursive: true, force: true });
+		const missing = spawnSync(process.execPath, ['--input-type=module', '-e', runner], {
+			encoding: 'utf8',
+			env: isolatedEnv,
+		});
+		expect(missing.status).not.toBe(0);
+		expect(`${missing.stderr}${missing.stdout}`).toMatch(/Cannot find module 'minimatch'/);
+		fs.rmSync(root, { recursive: true, force: true });
+	});
+
+	it('records the headless loader error on a soft-failed calibrate run', () => {
+		const bench = fs.readFileSync(path.resolve(process.cwd(), 'benchmarks/bench.mjs'), 'utf8');
+		expect(bench).toContain('function headlessFailReason');
+		expect(bench).toContain('reason,');
+		expect(bench).toContain('NotRun: ${labelBase}-${task}-r${rep}:');
+		const mock = fs.readFileSync(path.resolve(process.cwd(), 'tests/support/vscodeFsMock.js'), 'utf8');
+		expect(mock).toContain("require('minimatch')");
+		const bundle = fs.readFileSync(path.resolve(process.cwd(), 'scripts/bundle-bench-runtime.mjs'), 'utf8');
+		expect(bundle).toContain("'minimatch'");
 	});
 });

@@ -397,7 +397,7 @@ export class AiSettingsPanel {
 				onLine: line => {
 					const noteworthy =
 						line.startsWith('===') ||
-						/^(PASS|FAIL|Merged|Wrote|# Calibration)/.test(line) ||
+						/^(PASS|FAIL|Merged|Wrote|# Calibration|NotRun:|Error:|headless agent)/.test(line) ||
 						line.startsWith('| ');
 					if (noteworthy) {
 						void this.panel.webview.postMessage({
@@ -1336,7 +1336,7 @@ export class AiSettingsPanel {
 					onLine: line => {
 						const noteworthy =
 							line.startsWith('===') ||
-							/^(PASS|FAIL|KEPT|REVERTED|Diagnosis|Harness file|Harness revision|Selection suite|Protocol )/.test(
+							/^(PASS|FAIL|KEPT|REVERTED|Diagnosis|Harness file|Harness revision|Selection suite|Protocol |NotRun:|Error:|headless agent)/.test(
 								line
 							);
 						if (noteworthy) {
@@ -1402,7 +1402,7 @@ export class AiSettingsPanel {
 						// Skip bulky headless JSON dumps; keep suite progress lines for the UI.
 						const noteworthy =
 							line.startsWith('===') ||
-							/^(PASS|FAIL|Merged|Wrote|# Calibration)/.test(line) ||
+							/^(PASS|FAIL|Merged|Wrote|# Calibration|NotRun:|Error:|headless agent)/.test(line) ||
 							line.startsWith('| ');
 						if (noteworthy) {
 							void this.panel.webview.postMessage({ type: 'calibrateProgress', message: line });

@@ -38,8 +38,12 @@ function copyPackage(name, fromNm, destNm, seen) {
 	}
 }
 
-/** Runtime packages the Windows zip and installer must contain. Playwright stays external to the esbuild bundle. */
-export const BUNDLED_RUNTIME_PACKAGES = ['ajv', 'playwright'];
+/**
+ * Runtime packages the Windows zip and installer must contain.
+ * Playwright stays external to the esbuild bundle. The vscode mock used by
+ * the headless calibrate suite requires minimatch.
+ */
+export const BUNDLED_RUNTIME_PACKAGES = ['ajv', 'playwright', 'minimatch'];
 
 /** Selftests ship fixture tokens (sk-…, ghp_…) and are not part of the product. */
 export function isBenchSelftestOutput(filePath) {
@@ -136,6 +140,9 @@ export function bundleBenchRuntime(portableRoot) {
 	installPackagedChromium(extDest);
 	if (!fs.existsSync(path.join(destNm, 'ajv', 'package.json'))) {
 		throw new Error('ajv was not copied into the packaged extension');
+	}
+	if (!fs.existsSync(path.join(destNm, 'minimatch', 'package.json'))) {
+		throw new Error('minimatch was not copied into the packaged extension');
 	}
 	if (!fs.existsSync(path.join(destNm, 'playwright', 'cli.js'))) {
 		throw new Error('playwright was not copied into the packaged extension');
