@@ -96,11 +96,13 @@ describe('bundle bench runtime copy', () => {
 			? path.join(from, 'balanced-match')
 			: path.join(from, 'brace-expansion', 'node_modules', 'balanced-match');
 		fs.cpSync(balanced, path.join(dest, 'balanced-match'), { recursive: true });
+		const destReal = fs.realpathSync(dest);
 		const runner = `
+			import fs from 'node:fs';
 			import { createRequire } from 'node:module';
 			const require = createRequire(${JSON.stringify(path.join(mockDir, 'vscodeFsMock.js'))});
-			const resolved = require.resolve('minimatch');
-			if (!resolved.startsWith(${JSON.stringify(dest)})) {
+			const resolved = fs.realpathSync(require.resolve('minimatch'));
+			if (!resolved.startsWith(${JSON.stringify(destReal)})) {
 				throw new Error('minimatch resolved outside the packaged runtime: ' + resolved);
 			}
 			const mock = require(${JSON.stringify(path.join(mockDir, 'vscodeFsMock.js'))});
@@ -111,8 +113,11 @@ describe('bundle bench runtime copy', () => {
 			encoding: 'utf8',
 			env: isolatedEnv,
 		});
-		expect(result.status).toBe(0);
-		expect(result.stderr).toBe('');
+		expect({ status: result.status, stderr: result.stderr, stdout: result.stdout }).toEqual({
+			status: 0,
+			stderr: '',
+			stdout: '',
+		});
 
 		fs.rmSync(path.join(dest, 'minimatch'), { recursive: true, force: true });
 		const missing = spawnSync(process.execPath, ['--input-type=module', '-e', runner], {
